@@ -84,7 +84,7 @@ int main(int argc, char **argv)
     size_t filled=0;
     double deadline=0;
     char status[96]="Choose reading or a tool.";
-    int result=0, display_open=0;
+    int result=0, display_open=0, cleanup_confirmed=0;
     unsigned int enabled;
     if(parse_options(argc,argv,&o)<0) {
         fprintf(stderr,"usage: ereaderos-home [--reader PROGRAM] [--terminal PROGRAM] [--files PROGRAM] [--settings PROGRAM] [--book FILE] [--library DIR] [--session PROGRAM] [--input DEVICE] [--seconds N]\n");
@@ -191,9 +191,10 @@ reopen:
         if(ereaderos_input_close(&input)<0) { result=125; break; }
         if(ereaderos_display_close()<0) { display_open=0; result=125; break; }
         display_open=0;
-        selected=ereaderos_run_app(o.session,program,argument,deadline,&stop_signal,&result);
+        selected=ereaderos_run_app(o.session,program,argument,deadline,&stop_signal,
+                                   &result,&cleanup_confirmed);
         fprintf(stderr,"ereaderos-home: app exit=%d home exit=%d\n",selected,result);
-        if(selected==125) {
+        if(!cleanup_confirmed) {
             fprintf(stderr,"ereaderos-home: app session failed; cleanup not confirmed\n");
             result=125; goto done;
         }

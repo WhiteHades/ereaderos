@@ -410,7 +410,7 @@ static int launch_entry(const struct options *options, struct browser *browser,
 {
     char path[PATH_MAX];
     struct stat file_status;
-    int result = 0, app_status;
+    int result = 0, app_status, cleanup_confirmed = 0;
     const char *labels[6];
     char label_text[6][FILES_LABEL_SIZE];
     if (index >= browser->count)
@@ -459,8 +459,9 @@ static int launch_entry(const struct options *options, struct browser *browser,
     }
     *display_open = 0;
     app_status = ereaderos_run_app(options->session, options->reader, path,
-                                   deadline, &stop_signal, &result);
-    if (app_status == 125)
+                                   deadline, &stop_signal, &result,
+                                   &cleanup_confirmed);
+    if (!cleanup_confirmed)
         return -1;
     if (result != 0 || stop_signal)
         return -2;

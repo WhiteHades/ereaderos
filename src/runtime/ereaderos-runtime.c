@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _POSIX_C_SOURCE 200809L
 #include "ereaderos-runtime.h"
+#include "ereaderos-session.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -135,33 +136,57 @@ int ereaderos_hit_action(const struct ereaderos_geometry *g,
  * runs. Signals and the optional session deadline start bounded supervision. */
 int ereaderos_run_app(const char *manager, const char *program,
                       const char *argument, double deadline,
-                      volatile sig_atomic_t *stop, int *home_result)
+                      volatile sig_atomic_t *stop, int *home_result,
+                      int *cleanup_confirmed)
 {
     sigset_t signals, previous;
     pid_t child;
     int status, stopping=0, result=125;
+    int report[2], flags;
+    char descriptor[32];
     double cleanup_deadline=0;
     *home_result=0;
+    *cleanup_confirmed=0;
     sigemptyset(&signals);
     sigaddset(&signals,SIGCHLD); sigaddset(&signals,SIGINT); sigaddset(&signals,SIGTERM);
     sigaddset(&signals,SIGHUP);
     if (sigprocmask(SIG_BLOCK,&signals,&previous)<0) return 125;
+    if(pipe(report)<0) goto done;
+    if(fcntl(report[0],F_SETFD,FD_CLOEXEC)<0 ||
+       fcntl(report[1],F_SETFD,FD_CLOEXEC)<0) goto close_pipe;
+    flags=fcntl(report[0],F_GETFL);
+    if(flags<0 || fcntl(report[0],F_SETFL,flags|O_NONBLOCK)<0) goto close_pipe;
+    (void)snprintf(descriptor,sizeof(descriptor),"%d",report[1]);
     child=fork();
-    if(child<0) goto done;
+    if(child<0) goto close_pipe;
     if(child==0) {
+        (void)close(report[0]);
+        if(fcntl(report[1],F_SETFD,0)<0) _exit(125);
         (void)sigprocmask(SIG_SETMASK,&previous,NULL);
         if(argument)
-            execlp(manager,manager,program,argument,(char *)NULL);
-        else execlp(manager,manager,program,(char *)NULL);
+            execlp(manager,manager,EREADEROS_CLEANUP_OPTION,descriptor,"--",
+                   program,argument,(char *)NULL);
+        else execlp(manager,manager,EREADEROS_CLEANUP_OPTION,descriptor,"--",
+                    program,(char *)NULL);
         _exit(errno==ENOENT?127:126);
     }
+    (void)close(report[1]);
     for(;;) {
         pid_t waited=waitpid(child,&status,WNOHANG);
         double current=ereaderos_now(), limit;
         int signo;
         struct timespec remaining, *timeout=NULL;
         if(waited==child) {
+            char confirmation[2];
+            ssize_t count;
             result=WIFEXITED(status)?WEXITSTATUS(status):128+WTERMSIG(status);
+            do { count=read(report[0],confirmation,sizeof(confirmation)); }
+            while(count<0 && errno==EINTR);
+            if(count==1 && confirmation[0]==EREADEROS_CLEANUP_CONFIRMED) {
+                do { count=read(report[0],confirmation,sizeof(confirmation)); }
+                while(count<0 && errno==EINTR);
+                *cleanup_confirmed=count==0;
+            }
             break;
         }
         if(waited<0 && errno==EINTR) continue;
@@ -184,6 +209,11 @@ int ereaderos_run_app(const char *manager, const char *program,
         if(signo==SIGINT || signo==SIGTERM || signo==SIGHUP) *stop=signo;
         else if(signo<0 && errno!=EAGAIN && errno!=EINTR) break;
     }
+    goto close_reader;
+close_pipe:
+    (void)close(report[1]);
+close_reader:
+    (void)close(report[0]);
 done:
     (void)sigprocmask(SIG_SETMASK,&previous,NULL);
     return result;

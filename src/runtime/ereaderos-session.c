@@ -1,6 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
+#include "ereaderos-session.h"
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8,6 +11,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/prctl.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -35,22 +39,33 @@ static int group_has_live_members(pid_t group, pid_t leader)
         long pid = strtol(entry->d_name, &end, 10);
         char path[64], line[4096], state;
         long parent, process_group;
+        size_t length;
         FILE *stat_file;
 
         if (*entry->d_name == '\0' || *end != '\0' || pid <= 0 || pid == leader)
             continue;
         (void)snprintf(path, sizeof(path), "/proc/%ld/stat", pid);
         stat_file = fopen(path, "r");
-        if (stat_file == NULL)
-            continue;
-        if (fgets(line, sizeof(line), stat_file) != NULL) {
-            char *fields = strrchr(line, ')');
-            if (fields != NULL &&
-                sscanf(fields + 1, " %c %ld %ld", &state, &parent,
-                       &process_group) == 3 &&
-                process_group == (long)group && state != 'Z' && state != 'X')
+        if (stat_file == NULL) {
+            if (errno != ENOENT && errno != ESRCH)
                 found = 1;
+            if (found)
+                break;
+            continue;
         }
+        /* comm may legally contain newlines; a line read is not a full stat. */
+        length = fread(line, 1, sizeof(line) - 1, stat_file);
+        if (length > 0 && length < sizeof(line) - 1 && !ferror(stat_file)) {
+            line[length] = '\0';
+            char *fields = strrchr(line, ')');
+            if (fields == NULL ||
+                sscanf(fields + 1, " %c %ld %ld", &state, &parent,
+                       &process_group) != 3)
+                found = 1;
+            else if (process_group == (long)group && state != 'Z' && state != 'X')
+                found = 1;
+        } else
+            found = 1;
         (void)fclose(stat_file);
         if (found)
             break;
@@ -105,6 +120,7 @@ static int scan_owned_children(pid_t leader, int signo, int *live, int *reaped_a
     char path[96];
     FILE *children;
     long raw_pid;
+    int converted;
 
     (void)snprintf(path, sizeof(path), "/proc/self/task/%ld/children",
                    (long)getpid());
@@ -113,7 +129,7 @@ static int scan_owned_children(pid_t leader, int signo, int *live, int *reaped_a
         return -1;
     *live = 0;
     *reaped_any = 0;
-    while (fscanf(children, "%ld", &raw_pid) == 1) {
+    while ((converted = fscanf(children, "%ld", &raw_pid)) == 1) {
         pid_t child = (pid_t)raw_pid;
         siginfo_t info;
         pid_t reaped;
@@ -150,7 +166,8 @@ static int scan_owned_children(pid_t leader, int signo, int *live, int *reaped_a
             return -1;
         }
     }
-    if (ferror(children)) {
+    if (converted != EOF || ferror(children)) {
+        errno = EIO;
         (void)fclose(children);
         return -1;
     }
@@ -239,9 +256,63 @@ static int child_status(const siginfo_t *info)
     return 128 + info->si_status;
 }
 
+static int cleanup_descriptor(const char *text)
+{
+    const char *cursor;
+    char *end;
+    long value;
+    int flags, descriptor_flags;
+    struct stat info;
+
+    if (!*text)
+        return -1;
+    for (cursor = text; *cursor; ++cursor)
+        if (*cursor < '0' || *cursor > '9')
+            return -1;
+    errno = 0;
+    value = strtol(text, &end, 10);
+    if (errno || *end || value < 3 || value > INT_MAX)
+        return -1;
+    flags = fcntl((int)value, F_GETFL);
+    descriptor_flags = fcntl((int)value, F_GETFD);
+    if (flags < 0 || descriptor_flags < 0 ||
+        (flags & O_ACCMODE) != O_WRONLY ||
+        fstat((int)value, &info) < 0 || !S_ISFIFO(info.st_mode) ||
+        fcntl((int)value, F_SETFD, descriptor_flags | FD_CLOEXEC) < 0 ||
+        fcntl((int)value, F_SETFL, flags | O_NONBLOCK) < 0)
+        return -1;
+    return (int)value;
+}
+
+static int confirm_cleanup(int fd)
+{
+    struct sigaction ignore;
+    const char confirmation = EREADEROS_CLEANUP_CONFIRMED;
+    ssize_t count;
+
+    if (fd < 0)
+        return 0;
+    /* This disposition is installed only after the application is gone. */
+    memset(&ignore, 0, sizeof(ignore));
+    ignore.sa_handler = SIG_IGN;
+    sigemptyset(&ignore.sa_mask);
+    if (sigaction(SIGPIPE, &ignore, NULL) < 0)
+        return -1;
+    do {
+        count = write(fd, &confirmation, 1);
+    } while (count < 0 && errno == EINTR);
+    if (count != 1) {
+        if (count >= 0)
+            errno = EIO;
+        return -1;
+    }
+    return close(fd);
+}
+
 int main(int argc, char **argv)
 {
     int ready[2];
+    int cleanup_fd = -1, program_index = 1;
     sigset_t signals, previous_mask;
     struct sigaction previous_sigchld, default_sigchld;
     siginfo_t info;
@@ -252,6 +323,14 @@ int main(int argc, char **argv)
     if (argc < 2) {
         fprintf(stderr, "usage: ereaderos-session PROGRAM [ARGS...]\n");
         return 2;
+    }
+    if (strcmp(argv[1], EREADEROS_CLEANUP_OPTION) == 0) {
+        if (argc < 5 || strcmp(argv[3], "--") != 0 ||
+            (cleanup_fd = cleanup_descriptor(argv[2])) < 0) {
+            fprintf(stderr, "ereaderos-session: invalid cleanup descriptor or arguments\n");
+            return 125;
+        }
+        program_index = 4;
     }
     if (pipe(ready) < 0) {
         perror("ereaderos-session: pipe");
@@ -290,6 +369,8 @@ int main(int argc, char **argv)
     if (child == 0) {
         int saved_errno;
         struct sigaction defaults;
+        if (cleanup_fd >= 0)
+            close(cleanup_fd);
         close(ready[0]);
         if (setsid() < 0) {
             result = 'E';
@@ -308,10 +389,10 @@ int main(int argc, char **argv)
         (void)sigaction(SIGHUP, &defaults, NULL);
         (void)sigaction(SIGCHLD, &previous_sigchld, NULL);
         (void)sigprocmask(SIG_SETMASK, &previous_mask, NULL);
-        execvp(argv[1], &argv[1]);
+        execvp(argv[program_index], &argv[program_index]);
         saved_errno = errno;
         (void)dprintf(STDERR_FILENO, "ereaderos-session: exec %s: %s\n",
-                      argv[1], strerror(saved_errno));
+                      argv[program_index], strerror(saved_errno));
         _exit(saved_errno == ENOENT ? 127 : 126);
     }
 
@@ -346,6 +427,10 @@ int main(int argc, char **argv)
             perror("ereaderos-session: waitpid");
             return 125;
         }
+    }
+    if (confirm_cleanup(cleanup_fd) < 0) {
+        perror("ereaderos-session: cleanup confirmation");
+        return 125;
     }
     return child_status(&info);
 }
