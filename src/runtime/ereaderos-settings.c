@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ereaderos-runtime.h"
 #include "ereaderos-hardware.h"
+#include "ereaderos-frontlight.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -69,55 +70,73 @@ static const char *battery_status(enum ereaderos_battery_status status)
     return "Unknown";
 }
 
-static int draw_settings(const struct options *options)
+static int valid_frontlight_level(int level)
+{
+    return level >= 0 && level <= 24;
+}
+
+static int read_frontlight_level(const struct options *options, int *level)
+{
+    struct ereaderos_frontlight_result result;
+    if (ereaderos_frontlight_pw4_day_get(options->sysfs, &result) == 0 &&
+        result.code == EREAD_FL_OK && valid_frontlight_level(result.level)) {
+        *level = result.level;
+        return 0;
+    }
+    *level = -1;
+    return -1;
+}
+
+static int draw_settings(const struct options *options, int use_level_override,
+                         int level_override, const char *operation_status)
 {
     struct ereaderos_pw4_battery battery;
-    struct ereaderos_pw4_backlight light;
     char labels[EREADEROS_ACTION_COUNT][128];
+    char status[128];
     const char *view[EREADEROS_ACTION_COUNT];
     size_t index;
-    int unavailable = 0;
+    int level = -1;
+    unsigned int enabled = (1U << 0) | (1U << 1) |
+                           (1U << 4) | (1U << 5);
+    const char *charge;
 
     (void)ereaderos_hardware_read_pw4_battery(options->sysfs, &battery);
-    (void)ereaderos_hardware_read_pw4_backlight(options->sysfs, &light);
     if (battery.capacity_error.code == EREAD_HARDWARE_OK) {
         (void)snprintf(labels[0], sizeof(labels[0]), "Battery %d%%",
                        battery.capacity_percent);
     } else {
         (void)snprintf(labels[0], sizeof(labels[0]), "Battery unavailable");
-        unavailable = 1;
     }
-    if (battery.status_error.code == EREAD_HARDWARE_OK) {
-        (void)snprintf(labels[1], sizeof(labels[1]), "%s",
-                       battery_status(battery.status));
+    if (use_level_override) {
+        if (valid_frontlight_level(level_override)) level = level_override;
     } else {
-        (void)snprintf(labels[1], sizeof(labels[1]), "Charge state unavailable");
-        unavailable = 1;
+        (void)read_frontlight_level(options, &level);
     }
-    if (light.brightness_error.code == EREAD_HARDWARE_OK &&
-        light.max_error.code == EREAD_HARDWARE_OK) {
-        (void)snprintf(labels[2], sizeof(labels[2]), "Frontlight raw %d / %d",
-                       light.brightness, light.max_brightness);
+    if (valid_frontlight_level(level)) {
+        (void)snprintf(labels[1], sizeof(labels[1]), "Brightness %d / 24", level);
     } else {
-        (void)snprintf(labels[2], sizeof(labels[2]), "Frontlight unavailable");
-        unavailable = 1;
+        (void)snprintf(labels[1], sizeof(labels[1]), "Brightness unavailable");
     }
-    if (light.actual_error.code == EREAD_HARDWARE_OK) {
-        (void)snprintf(labels[3], sizeof(labels[3]), "Actual light %d",
-                       light.actual_brightness);
-    } else {
-        (void)snprintf(labels[3], sizeof(labels[3]), "Actual light unavailable");
-        unavailable = 1;
-    }
+    (void)snprintf(labels[2], sizeof(labels[2]), "Dimmer");
+    (void)snprintf(labels[3], sizeof(labels[3]), "Brighter");
     (void)snprintf(labels[4], sizeof(labels[4]), "Refresh");
     (void)snprintf(labels[5], sizeof(labels[5]), "Return home");
+    if (valid_frontlight_level(level)) {
+        if (level > 0) enabled |= 1U << 2;
+        if (level < 24) enabled |= 1U << 3;
+    }
+    if (battery.status_error.code == EREAD_HARDWARE_OK)
+        charge = battery_status(battery.status);
+    else
+        charge = "Charge status unavailable";
+    if (operation_status != NULL)
+        (void)snprintf(status, sizeof(status), "%s. %s", charge,
+                       operation_status);
+    else
+        (void)snprintf(status, sizeof(status), "%s", charge);
     for (index = 0; index < EREADEROS_ACTION_COUNT; ++index)
         view[index] = labels[index];
-    return ereaderos_display_draw_menu("Settings", view,
-        unavailable ? "Some readings unavailable." : "Kernel hardware readings.",
-        /* The menu mask controls unavailable label decoration. Telemetry
-         * labels carry their own availability; rows 0..3 never dispatch. */
-        (1U << EREADEROS_ACTION_COUNT) - 1U);
+    return ereaderos_display_draw_menu("Settings", view, status, enabled);
 }
 
 int main(int argc, char **argv)
@@ -161,7 +180,7 @@ int main(int argc, char **argv)
         goto done;
     }
     if (stop_signal) goto done;
-    if (draw_settings(&options) < 0) {
+    if (draw_settings(&options, 0, -1, NULL) < 0) {
         result = 125;
         goto done;
     }
@@ -214,9 +233,51 @@ int main(int argc, char **argv)
         if (stop_signal) break;
         selected = ereaderos_hit_action(&geometry, &input, x, y);
         if (selected == 5) break;
-        if (selected == 4 && draw_settings(&options) < 0) {
-            result = 125;
-            break;
+        if (selected == 4) {
+            if (draw_settings(&options, 0, -1, NULL) < 0) {
+                result = 125;
+                break;
+            }
+        } else if (selected == 2 || selected == 3) {
+            struct ereaderos_frontlight_result change;
+            int previous_level = -1;
+            int desired_level;
+            int level_override = -1;
+            const char *message;
+
+            if (read_frontlight_level(&options, &previous_level) < 0) {
+                message = "Brightness unavailable";
+            } else if ((selected == 2 && previous_level == 0) ||
+                       (selected == 3 && previous_level == 24)) {
+                /* Enforce bounds in the event handler as well as the UI mask. */
+                continue;
+            } else {
+                desired_level = previous_level + (selected == 2 ? -1 : 1);
+                if (ereaderos_frontlight_pw4_day_set(options.sysfs,
+                        desired_level, &change) == 0 &&
+                    change.code == EREAD_FL_OK &&
+                    (change.outcome == EREAD_FL_UNCHANGED ||
+                     change.outcome == EREAD_FL_APPLIED) &&
+                    valid_frontlight_level(change.level)) {
+                    /* The checked setter returns its verified readback level. */
+                    level_override = change.level;
+                    message = NULL;
+                } else if ((change.outcome == EREAD_FL_UNCHANGED ||
+                            change.outcome == EREAD_FL_RESTORED) &&
+                           change.observed_raw >= 0 &&
+                           change.observed_raw == change.observed_actual &&
+                           valid_frontlight_level(change.level)) {
+                    /* Only the setter's confirmed snapshot can survive a race. */
+                    level_override = change.level;
+                    message = "Brightness unchanged";
+                } else {
+                    message = "Brightness update failed; state unavailable";
+                }
+            }
+            if (draw_settings(&options, 1, level_override, message) < 0) {
+                result = 125;
+                break;
+            }
         }
     }
 done:
