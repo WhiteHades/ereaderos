@@ -309,6 +309,23 @@ static int confirm_cleanup(int fd)
     return close(fd);
 }
 
+static int create_cleanup_file(const char *path)
+{
+    struct stat info;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                  S_IRUSR | S_IWUSR);
+    if (fd < 0)
+        return -1;
+    if (fstat(fd, &info) < 0 || !S_ISREG(info.st_mode) || info.st_nlink != 1 ||
+        fchmod(fd, S_IRUSR | S_IWUSR) < 0) {
+        int saved_errno = errno;
+        (void)close(fd);
+        errno = saved_errno;
+        return -1;
+    }
+    return fd;
+}
+
 int main(int argc, char **argv)
 {
     int ready[2];
@@ -328,6 +345,13 @@ int main(int argc, char **argv)
         if (argc < 5 || strcmp(argv[3], "--") != 0 ||
             (cleanup_fd = cleanup_descriptor(argv[2])) < 0) {
             fprintf(stderr, "ereaderos-session: invalid cleanup descriptor or arguments\n");
+            return 125;
+        }
+        program_index = 4;
+    } else if (strcmp(argv[1], EREADEROS_CLEANUP_FILE_OPTION) == 0) {
+        if (argc < 5 || strcmp(argv[3], "--") != 0 ||
+            (cleanup_fd = create_cleanup_file(argv[2])) < 0) {
+            fprintf(stderr, "ereaderos-session: cannot create cleanup file\n");
             return 125;
         }
         program_index = 4;

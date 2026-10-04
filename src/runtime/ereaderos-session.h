@@ -6,6 +6,12 @@
  * persistent hardware state. A consumer requires this byte followed by EOF
  * after reaping its manager before attempting fresh device acquisition. */
 #define EREADEROS_CLEANUP_OPTION "--cleanup-fd"
+#define EREADEROS_CLEANUP_FILE_OPTION "--cleanup-file"
 #define EREADEROS_CLEANUP_CONFIRMED 'C'
+
+/* Shell callers may request an exclusively created 0600 regular file in a
+ * fresh private directory outside the app's chroot. Validate exactly one C
+ * only after waiting for this manager. Never reuse a persisted confirmation
+ * to authorize another session or a rollback after restart. */
 
 #endif
