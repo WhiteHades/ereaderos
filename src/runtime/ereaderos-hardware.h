@@ -34,6 +34,15 @@ struct ereaderos_pw4_battery {
     struct ereaderos_hardware_field_error status_error;
 };
 
+struct ereaderos_pw4_backlight {
+    int brightness;        /* Valid only when brightness_error.code == OK. */
+    int actual_brightness; /* Valid only when actual_error.code == OK. */
+    int max_brightness;    /* Valid only when max_error.code == OK. */
+    struct ereaderos_hardware_field_error brightness_error;
+    struct ereaderos_hardware_field_error actual_error;
+    struct ereaderos_hardware_field_error max_error;
+};
+
 /*
  * Read only the PW4 bd71827_bat sysfs telemetry. Passing NULL selects /sys;
  * another root exists only to let filesystem fixtures exercise the same path
@@ -44,5 +53,15 @@ struct ereaderos_pw4_battery {
  */
 int ereaderos_hardware_read_pw4_battery(const char *sysfs_root,
                                         struct ereaderos_pw4_battery *out);
+
+/* Read /sys/class/backlight/bl/{brightness,actual_brightness,max_brightness}
+ * without writing. Returns 0 only when every field parses and each level is
+ * <= a positive max. Independent failures are retained. If max is invalid,
+ * otherwise-valid level fields receive EREAD_HARDWARE_ARGUMENT/EINVAL because
+ * their cross-field range cannot be established; a level's own read/parse
+ * error takes precedence. A field value is meaningful only when its error is
+ * OK. */
+int ereaderos_hardware_read_pw4_backlight(const char *sysfs_root,
+                                          struct ereaderos_pw4_backlight *out);
 
 #endif

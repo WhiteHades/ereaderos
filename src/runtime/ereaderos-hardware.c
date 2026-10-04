@@ -35,6 +35,17 @@ static void initialize_result(struct ereaderos_pw4_battery *out,
     set_error(&out->status_error, error, system_errno);
 }
 
+static void initialize_backlight(struct ereaderos_pw4_backlight *out,
+                                 enum ereaderos_hardware_error error, int system_errno)
+{
+    out->brightness = 0;
+    out->actual_brightness = 0;
+    out->max_brightness = 0;
+    set_error(&out->brightness_error, error, system_errno);
+    set_error(&out->actual_error, error, system_errno);
+    set_error(&out->max_error, error, system_errno);
+}
+
 static int path_is_within_root(const char *root, const char *path)
 {
     size_t root_len = strlen(root);
@@ -44,6 +55,7 @@ static int path_is_within_root(const char *root, const char *path)
 }
 
 static enum ereaderos_hardware_error read_attribute(const char *root,
+                                                    const char *directory,
                                                     const char *name,
                                                     char *value,
                                                     size_t value_size,
@@ -55,7 +67,7 @@ static enum ereaderos_hardware_error read_attribute(const char *root,
     int fd;
 
     if (snprintf(candidate, sizeof(candidate),
-                 "%s/class/power_supply/bd71827_bat/%s", root, name) >=
+                 "%s/%s/%s", root, directory, name) >=
         (int)sizeof(candidate)) {
         *system_errno = ENAMETOOLONG;
         return EREAD_HARDWARE_PATH;
@@ -156,14 +168,15 @@ static enum ereaderos_hardware_error parse_status(const char *text,
 }
 
 static enum ereaderos_hardware_error read_integer_field(
-    const char *root, const char *name, unsigned long max, int *out,
+    const char *root, const char *directory, const char *name,
+    unsigned long max, int *out,
     struct ereaderos_hardware_field_error *field_error)
 {
     char text[ATTRIBUTE_BYTES];
     unsigned long parsed = 0;
     int system_errno = 0;
     enum ereaderos_hardware_error error = read_attribute(
-        root, name, text, sizeof(text), &system_errno);
+        root, directory, name, text, sizeof(text), &system_errno);
 
     if (error == EREAD_HARDWARE_OK) error = parse_integer(text, max, &parsed);
     if (error == EREAD_HARDWARE_OK) *out = (int)parsed;
@@ -188,18 +201,72 @@ int ereaderos_hardware_read_pw4_battery(const char *sysfs_root,
         return -1;
     }
 
-    error = read_integer_field(resolved_root, "capacity", 100,
+    error = read_integer_field(resolved_root, "class/power_supply/bd71827_bat", "capacity", 100,
                                &out->capacity_percent, &out->capacity_error);
     if (error != EREAD_HARDWARE_OK) failed = 1;
 
-    error = read_integer_field(resolved_root, "charging", 1,
+    error = read_integer_field(resolved_root, "class/power_supply/bd71827_bat", "charging", 1,
                                &out->charging, &out->charging_error);
     if (error != EREAD_HARDWARE_OK) failed = 1;
 
-    error = read_attribute(resolved_root, "status", text, sizeof(text), &system_errno);
+    error = read_attribute(resolved_root, "class/power_supply/bd71827_bat", "status", text, sizeof(text), &system_errno);
     if (error == EREAD_HARDWARE_OK) error = parse_status(text, &out->status);
     set_error(&out->status_error, error, system_errno);
     if (error != EREAD_HARDWARE_OK) failed = 1;
 
+    return failed ? -1 : 0;
+}
+
+int ereaderos_hardware_read_pw4_backlight(const char *sysfs_root,
+                                          struct ereaderos_pw4_backlight *out)
+{
+    char resolved_root[PATH_MAX];
+    unsigned long maximum = 0;
+    int failed = 0;
+    enum ereaderos_hardware_error level_errors[2];
+
+    if (out == NULL) return -1;
+    initialize_backlight(out, EREAD_HARDWARE_ARGUMENT, EINVAL);
+    if (sysfs_root == NULL) sysfs_root = "/sys";
+    if (realpath(sysfs_root, resolved_root) == NULL) {
+        initialize_backlight(out, EREAD_HARDWARE_PATH, errno);
+        return -1;
+    }
+
+    level_errors[0] = read_integer_field(resolved_root, "class/backlight/bl",
+        "brightness", INT_MAX, &out->brightness, &out->brightness_error);
+    if (level_errors[0] != EREAD_HARDWARE_OK) failed = 1;
+    level_errors[1] = read_integer_field(resolved_root, "class/backlight/bl",
+        "actual_brightness", INT_MAX, &out->actual_brightness, &out->actual_error);
+    if (level_errors[1] != EREAD_HARDWARE_OK) failed = 1;
+    if (read_integer_field(resolved_root, "class/backlight/bl", "max_brightness",
+            INT_MAX, &out->max_brightness, &out->max_error) == EREAD_HARDWARE_OK) {
+        maximum = (unsigned long)out->max_brightness;
+        if (maximum == 0) {
+            set_error(&out->max_error, EREAD_HARDWARE_RANGE, 0);
+            failed = 1;
+        }
+    } else {
+        failed = 1;
+    }
+
+    if (out->max_error.code != EREAD_HARDWARE_OK) {
+        if (level_errors[0] == EREAD_HARDWARE_OK)
+            set_error(&out->brightness_error, EREAD_HARDWARE_ARGUMENT, EINVAL);
+        if (level_errors[1] == EREAD_HARDWARE_OK)
+            set_error(&out->actual_error, EREAD_HARDWARE_ARGUMENT, EINVAL);
+        failed = 1;
+    } else {
+        if (level_errors[0] == EREAD_HARDWARE_OK &&
+            (unsigned long)out->brightness > maximum) {
+            set_error(&out->brightness_error, EREAD_HARDWARE_RANGE, 0);
+            failed = 1;
+        }
+        if (level_errors[1] == EREAD_HARDWARE_OK &&
+            (unsigned long)out->actual_brightness > maximum) {
+            set_error(&out->actual_error, EREAD_HARDWARE_RANGE, 0);
+            failed = 1;
+        }
+    }
     return failed ? -1 : 0;
 }
