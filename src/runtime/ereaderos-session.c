@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,9 @@
 #include <sys/wait.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
+#include <sys/signalfd.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -225,7 +229,145 @@ static int cleanup_session(pid_t group, pid_t leader)
     return group_result < 0 || children_result < 0 ? -1 : 0;
 }
 
-static int wait_for_child_exit(pid_t child, siginfo_t *info, const sigset_t *signals)
+static int control_address(const char *path, struct sockaddr_un *address)
+{
+    size_t length = strlen(path);
+    if (length == 0 || length >= sizeof(address->sun_path)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    memset(address, 0, sizeof(*address));
+    address->sun_family = AF_UNIX;
+    memcpy(address->sun_path, path, length + 1);
+    return 0;
+}
+
+static int private_control_parent(const struct sockaddr_un *address)
+{
+    char parent[sizeof(address->sun_path)];
+    char *separator;
+    struct stat info;
+    memcpy(parent, address->sun_path, sizeof(parent));
+    separator = strrchr(parent, '/');
+    if (separator == NULL)
+        strcpy(parent, ".");
+    else if (separator == parent)
+        separator[1] = '\0';
+    else
+        *separator = '\0';
+    /* Caller still owns the ancestor chain and the outside-chroot boundary. */
+    if (lstat(parent, &info) < 0)
+        return -1;
+    if (!S_ISDIR(info.st_mode) || info.st_uid != geteuid() ||
+        (info.st_mode & 07777) != 0700) {
+        errno = EINVAL;
+        return -1;
+    }
+    return 0;
+}
+
+static int create_control_socket(const char *path)
+{
+    struct sockaddr_un address;
+    struct stat info;
+    int fd, saved_errno;
+    mode_t old_mask;
+    if (control_address(path, &address) < 0 || private_control_parent(&address) < 0)
+        return -1;
+    fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return -1;
+    old_mask = umask(0077);
+    int result = bind(fd, (struct sockaddr *)&address, sizeof(address));
+    saved_errno = errno;
+    (void)umask(old_mask);
+    errno = saved_errno;
+    if (result < 0)
+        goto fail;
+    if (chmod(path, S_IRUSR | S_IWUSR) < 0 || lstat(path, &info) < 0)
+        goto fail;
+    if (!S_ISSOCK(info.st_mode) || info.st_uid != geteuid() ||
+        (info.st_mode & 07777) != 0600 || info.st_nlink != 1) {
+        errno = EINVAL;
+        goto fail;
+    }
+    return fd;
+fail:
+    saved_errno = errno;
+    (void)close(fd);
+    errno = saved_errno;
+    return -1;
+}
+
+static int request_stop(const char *path)
+{
+    struct sockaddr_un address;
+    struct stat info;
+    const char request = EREADEROS_CONTROL_STOP;
+    ssize_t count;
+    int fd, saved_errno;
+    if (control_address(path, &address) < 0 || private_control_parent(&address) < 0 ||
+        lstat(path, &info) < 0)
+        return -1;
+    if (!S_ISSOCK(info.st_mode) || info.st_uid != geteuid() ||
+        (info.st_mode & 07777) != 0600 || info.st_nlink != 1) {
+        errno = EINVAL;
+        return -1;
+    }
+    fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return -1;
+    do {
+        count = sendto(fd, &request, 1, MSG_DONTWAIT | MSG_NOSIGNAL,
+                       (struct sockaddr *)&address, sizeof(address));
+    } while (count < 0 && errno == EINTR);
+    saved_errno = errno;
+    (void)close(fd);
+    if (count != 1) {
+        errno = count < 0 ? saved_errno : EIO;
+        return -1;
+    }
+    return 0;
+}
+
+static int control_signal(int control_fd, int signals_fd)
+{
+    struct pollfd fds[2] = {{signals_fd, POLLIN, 0}, {control_fd, POLLIN, 0}};
+    struct signalfd_siginfo event;
+    char request[2];
+    ssize_t count;
+    int result;
+    do {
+        result = poll(fds, 2, -1);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0)
+        return -1;
+    if ((fds[0].revents | fds[1].revents) & (POLLERR | POLLHUP | POLLNVAL)) {
+        errno = EIO;
+        return -1;
+    }
+    if (fds[0].revents & POLLIN) {
+        count = read(signals_fd, &event, sizeof(event));
+        if (count == (ssize_t)sizeof(event))
+            return (int)event.ssi_signo;
+        if (count < 0 && (errno == EINTR || errno == EAGAIN))
+            return 0;
+        errno = EIO;
+        return -1;
+    }
+    if (fds[1].revents & POLLIN) {
+        count = recv(control_fd, request, sizeof(request), MSG_TRUNC);
+        if (count == 1 && request[0] == EREADEROS_CONTROL_STOP)
+            return SIGTERM;
+        if (count >= 0 || errno == EINTR || errno == EAGAIN)
+            return 0;
+        return -1;
+    }
+    return 0;
+}
+
+static int wait_for_child_exit(pid_t child, siginfo_t *info, const sigset_t *signals,
+                              int control_fd, int signals_fd)
 {
     for (;;) {
         int exited = child_has_exited(child, info);
@@ -233,11 +375,17 @@ static int wait_for_child_exit(pid_t child, siginfo_t *info, const sigset_t *sig
 
         if (exited != 0)
             return exited > 0 ? 0 : -1;
-        signo = sigwaitinfo(signals, NULL);
+        signo = control_fd < 0 ? sigwaitinfo(signals, NULL) :
+                                control_signal(control_fd, signals_fd);
         if (signo < 0)
             return -1;
-        if (signo == SIGCHLD)
+        if (signo == 0 || signo == SIGCHLD)
             continue;
+
+        /* A request queued as the app exits must preserve its own status. */
+        exited = child_has_exited(child, info);
+        if (exited != 0)
+            return exited > 0 ? 0 : -1;
 
         (void)kill(-child, signo);
         sleep_for(TERM_GRACE_NS);
@@ -330,6 +478,8 @@ int main(int argc, char **argv)
 {
     int ready[2];
     int cleanup_fd = -1, program_index = 1;
+    int control_fd = -1, signals_fd = -1;
+    const char *control_path = NULL;
     sigset_t signals, previous_mask;
     struct sigaction previous_sigchld, default_sigchld;
     siginfo_t info;
@@ -341,6 +491,13 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: ereaderos-session PROGRAM [ARGS...]\n");
         return 2;
     }
+    if (strcmp(argv[1], EREADEROS_STOP_OPTION) == 0) {
+        if (argc != 3 || request_stop(argv[2]) < 0) {
+            fprintf(stderr, "ereaderos-session: stop request not queued\n");
+            return 125;
+        }
+        return 0;
+    }
     if (strcmp(argv[1], EREADEROS_CLEANUP_OPTION) == 0) {
         if (argc < 5 || strcmp(argv[3], "--") != 0 ||
             (cleanup_fd = cleanup_descriptor(argv[2])) < 0) {
@@ -349,12 +506,20 @@ int main(int argc, char **argv)
         }
         program_index = 4;
     } else if (strcmp(argv[1], EREADEROS_CLEANUP_FILE_OPTION) == 0) {
-        if (argc < 5 || strcmp(argv[3], "--") != 0 ||
-            (cleanup_fd = create_cleanup_file(argv[2])) < 0) {
+        if (argc >= 7 && strcmp(argv[3], EREADEROS_CONTROL_OPTION) == 0 &&
+            strcmp(argv[5], "--") == 0) {
+            control_path = argv[4];
+            program_index = 6;
+        } else if (argc >= 5 && strcmp(argv[3], "--") == 0)
+            program_index = 4;
+        else {
+            fprintf(stderr, "ereaderos-session: invalid cleanup file arguments\n");
+            return 125;
+        }
+        if ((cleanup_fd = create_cleanup_file(argv[2])) < 0) {
             fprintf(stderr, "ereaderos-session: cannot create cleanup file\n");
             return 125;
         }
-        program_index = 4;
     }
     if (pipe(ready) < 0) {
         perror("ereaderos-session: pipe");
@@ -384,6 +549,13 @@ int main(int argc, char **argv)
         perror("ereaderos-session: PR_SET_CHILD_SUBREAPER");
         return 125;
     }
+    if (control_path != NULL) {
+        signals_fd = signalfd(-1, &signals, SFD_NONBLOCK | SFD_CLOEXEC);
+        if (signals_fd < 0 || (control_fd = create_control_socket(control_path)) < 0) {
+            perror("ereaderos-session: control endpoint");
+            return 125;
+        }
+    }
 
     child = fork();
     if (child < 0) {
@@ -395,6 +567,10 @@ int main(int argc, char **argv)
         struct sigaction defaults;
         if (cleanup_fd >= 0)
             close(cleanup_fd);
+        if (control_fd >= 0)
+            close(control_fd);
+        if (signals_fd >= 0)
+            close(signals_fd);
         close(ready[0]);
         if (setsid() < 0) {
             result = 'E';
@@ -435,7 +611,7 @@ int main(int argc, char **argv)
         return 125;
     }
 
-    if (wait_for_child_exit(child, &info, &signals) < 0) {
+    if (wait_for_child_exit(child, &info, &signals, control_fd, signals_fd) < 0) {
         perror("ereaderos-session: wait for app");
         if (cleanup_session(child, 0) < 0)
             return 125;
