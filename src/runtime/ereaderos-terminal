@@ -13,4 +13,8 @@ export LD_LIBRARY_PATH=/opt/koreader/libs:/opt/koreader/common:/usr/lib:/lib
 
 mkdir -p "$EREADEROS_TERMINAL_HOME"
 cd /opt/koreader
+if [ -n "${EREADEROS_POWER_FD:-}" ]; then
+    exec /usr/bin/ereaderos-session --power-fd "$EREADEROS_POWER_FD" -- \
+        ./luajit /usr/share/ereaderos/ereaderos-terminal.lua
+fi
 exec /usr/bin/ereaderos-session ./luajit /usr/share/ereaderos/ereaderos-terminal.lua

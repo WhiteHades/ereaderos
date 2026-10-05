@@ -35,4 +35,20 @@ int ereaderos_run_app(const char *manager, const char *program,
                       volatile sig_atomic_t *stop, int *result,
                       int *cleanup_confirmed);
 
+/* Controlled form with an exclusively owned app-side power endpoint. Takes
+ * ownership of app_fd on entry and closes it on success or failure, including
+ * validation failures for descriptors >=3. Never pass a borrowed UI Input or
+ * controller descriptor. -1 selects the existing uncontrolled launch; other
+ * values below 3 are rejected without closing standard streams. The valid
+ * endpoint is connected AF_UNIX/SOCK_SEQPACKET, nonblocking, and below 1024.
+ * Caller owns the peer and sets it CLOEXEC before entering this function.
+ * No parent/manager copy of app_fd survives app startup. The controller and
+ * its worker lifetime remain caller responsibilities; EOF is not teardown
+ * proof. Caller must serialize foreground ownership and finish hardware
+ * restoration before it resumes a freshly acquired foreground display. */
+int ereaderos_run_app_power(const char *manager, const char *program,
+                            const char *argument, double deadline,
+                            volatile sig_atomic_t *stop, int *result,
+                            int *cleanup_confirmed, int app_fd);
+
 #endif

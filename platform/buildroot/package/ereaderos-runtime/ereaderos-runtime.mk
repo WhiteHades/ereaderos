@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-EREADEROS_RUNTIME_VERSION = pilot27
+EREADEROS_RUNTIME_VERSION = pilot28
 EREADEROS_RUNTIME_SITE = $(BR2_EXTERNAL_EREADEROS_PATH)/../../src/runtime
 EREADEROS_RUNTIME_SITE_METHOD = local
 EREADEROS_RUNTIME_LICENSE = GPL-3.0-or-later
@@ -28,14 +28,17 @@ define EREADEROS_RUNTIME_BUILD_NATIVE_UI_CMDS
 	test -f "$(STAGING_DIR)/usr/lib/libfbink.a"
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) -I$(STAGING_DIR)/usr/include/fbink \
 		$(@D)/ereaderos-home.c $(@D)/ereaderos-runtime.c \
+		$(@D)/ereaderos-power-app-ipc.c \
 		$(@D)/ereaderos-touch.c $(@D)/ereaderos-display.c \
 		$(STAGING_DIR)/usr/lib/libfbink.a -lm -o $(@D)/ereaderos-home
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) -I$(STAGING_DIR)/usr/include/fbink \
 		$(@D)/ereaderos-files.c $(@D)/ereaderos-runtime.c \
+		$(@D)/ereaderos-power-app-ipc.c \
 		$(@D)/ereaderos-touch.c $(@D)/ereaderos-display.c \
 		$(STAGING_DIR)/usr/lib/libfbink.a -lm -o $(@D)/ereaderos-files
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) -I$(STAGING_DIR)/usr/include/fbink \
 		$(@D)/ereaderos-settings.c $(@D)/ereaderos-runtime.c \
+		$(@D)/ereaderos-power-app-ipc.c \
 		$(@D)/ereaderos-touch.c $(@D)/ereaderos-display.c \
 		$(@D)/ereaderos-hardware.c $(@D)/ereaderos-frontlight.c \
 		$(STAGING_DIR)/usr/lib/libfbink.a -lm -o $(@D)/ereaderos-settings
@@ -68,7 +71,8 @@ define EREADEROS_RUNTIME_BUILD_CMDS
 	test -f "$(EREADEROS_RUNTIME_SYSROOT)/usr/include/stdio.h"; \
 	test -x "$(EREADEROS_RUNTIME_LD)"; \
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) \
-		$(@D)/ereaderos-session.c -o $(@D)/ereaderos-session; \
+		$(@D)/ereaderos-session.c $(@D)/ereaderos-power-app-ipc.c \
+		-o $(@D)/ereaderos-session; \
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) \
 		$(@D)/ereaderos-frontlight-cli.c \
 		$(@D)/ereaderos-frontlight.c $(@D)/ereaderos-hardware.c \

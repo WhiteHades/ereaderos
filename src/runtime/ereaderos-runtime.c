@@ -3,6 +3,7 @@
 #include "ereaderos-runtime.h"
 #include "ereaderos-session.h"
 #include "ereaderos-launch-markers.h"
+#include "ereaderos-power-app-ipc.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -139,6 +140,7 @@ int ereaderos_hit_action(const struct ereaderos_geometry *g,
 struct ereaderos_app_session {
     pid_t manager;
     int report[2];
+    int power_fd;
     bool reaped, stopping;
     double cleanup_deadline;
 };
@@ -146,7 +148,7 @@ struct ereaderos_app_session {
 static void app_session_init(struct ereaderos_app_session *session)
 {
     *session = (struct ereaderos_app_session) {
-        .manager = -1, .report = {-1, -1}
+        .manager = -1, .report = {-1, -1}, .power_fd = -1
     };
 }
 
@@ -158,6 +160,10 @@ static void app_session_close_io(struct ereaderos_app_session *session)
             session->report[i] = -1;
         }
     }
+    if (session->power_fd >= 0) {
+        (void)close(session->power_fd);
+        session->power_fd = -1;
+    }
 }
 
 static int app_session_start(struct ereaderos_app_session *session,
@@ -165,7 +171,7 @@ static int app_session_start(struct ereaderos_app_session *session,
                               const char *argument, const sigset_t *previous)
 {
     int flags;
-    char descriptor[32];
+    char descriptor[32], power_descriptor[32];
 
     if (pipe(session->report) < 0) return -1;
     if (fcntl(session->report[0], F_SETFD, FD_CLOEXEC) < 0 ||
@@ -174,14 +180,25 @@ static int app_session_start(struct ereaderos_app_session *session,
     if (flags < 0 || fcntl(session->report[0], F_SETFL, flags | O_NONBLOCK) < 0)
         goto fail;
     (void)snprintf(descriptor, sizeof(descriptor), "%d", session->report[1]);
+    (void)snprintf(power_descriptor, sizeof(power_descriptor), "%d", session->power_fd);
     session->manager = fork();
     if (session->manager < 0) goto fail;
     if (session->manager == 0) {
         (void)close(session->report[0]);
         ereaderos_launch_mark("app_supervisor_spawned");
         if (fcntl(session->report[1], F_SETFD, 0) < 0) _exit(125);
+        if (session->power_fd >= 0 &&
+            fcntl(session->power_fd, F_SETFD, 0) < 0) _exit(125);
         (void)sigprocmask(SIG_SETMASK, previous, NULL);
-        if (argument)
+        if (session->power_fd >= 0 && argument)
+            execlp(manager, manager, EREADEROS_CLEANUP_OPTION, descriptor,
+                   EREADEROS_POWER_OPTION, power_descriptor, "--",
+                   program, argument, (char *)NULL);
+        else if (session->power_fd >= 0)
+            execlp(manager, manager, EREADEROS_CLEANUP_OPTION, descriptor,
+                   EREADEROS_POWER_OPTION, power_descriptor, "--",
+                   program, (char *)NULL);
+        else if (argument)
             execlp(manager, manager, EREADEROS_CLEANUP_OPTION, descriptor, "--",
                    program, argument, (char *)NULL);
         else
@@ -191,6 +208,10 @@ static int app_session_start(struct ereaderos_app_session *session,
     }
     (void)close(session->report[1]);
     session->report[1] = -1;
+    if (session->power_fd >= 0) {
+        (void)close(session->power_fd);
+        session->power_fd = -1;
+    }
     return 0;
 fail:
     app_session_close_io(session);
@@ -246,10 +267,10 @@ static int app_session_confirm(const struct ereaderos_app_session *session)
 
 /* Sleep on child/signal events. The home causes no periodic wakes while an app
  * runs. Signals and the optional session deadline start bounded supervision. */
-int ereaderos_run_app(const char *manager, const char *program,
-                      const char *argument, double deadline,
-                      volatile sig_atomic_t *stop, int *home_result,
-                      int *cleanup_confirmed)
+int ereaderos_run_app_power(const char *manager, const char *program,
+                            const char *argument, double deadline,
+                            volatile sig_atomic_t *stop, int *home_result,
+                            int *cleanup_confirmed, int app_fd)
 {
     sigset_t signals, previous;
     struct ereaderos_app_session session;
@@ -257,13 +278,28 @@ int ereaderos_run_app(const char *manager, const char *program,
     app_session_init(&session);
     *home_result=0;
     *cleanup_confirmed=0;
+    if (app_fd >= 3) session.power_fd = app_fd;
+    if (app_fd != -1 && (app_fd < 3 ||
+        ereaderos_app_power_configure(app_fd) != EREAD_APP_OK)) {
+        app_session_close_io(&session);
+        *home_result=125;
+        return 125;
+    }
     sigemptyset(&signals);
     sigaddset(&signals,SIGCHLD); sigaddset(&signals,SIGINT); sigaddset(&signals,SIGTERM);
     sigaddset(&signals,SIGHUP);
-    if (sigprocmask(SIG_BLOCK,&signals,&previous)<0) return 125;
-    if(app_session_start(&session,manager,program,argument,&previous)<0) goto done;
+    if (sigprocmask(SIG_BLOCK,&signals,&previous)<0) {
+        app_session_close_io(&session);
+        *home_result=125;
+        return 125;
+    }
+    if(app_session_start(&session,manager,program,argument,&previous)<0) {
+        *home_result=125;
+        goto done;
+    }
     for(;;) {
         pid_t waited=waitpid(session.manager,&status,WNOHANG);
+        int wait_error=errno;
         double current=ereaderos_now(), limit;
         int signo;
         struct timespec remaining, *timeout=NULL;
@@ -273,7 +309,7 @@ int ereaderos_run_app(const char *manager, const char *program,
             *cleanup_confirmed=app_session_confirm(&session);
             break;
         }
-        if(waited<0 && errno==EINTR) continue;
+        if(waited<0 && wait_error==EINTR) continue;
         if(waited<0 || current<0) break;
         if(!session.stopping && (*stop || (deadline>0 && current>=deadline))) {
             session.stopping=true;
@@ -302,4 +338,13 @@ done:
     app_session_close_io(&session);
     (void)sigprocmask(SIG_SETMASK,&previous,NULL);
     return result;
+}
+
+int ereaderos_run_app(const char *manager, const char *program,
+                      const char *argument, double deadline,
+                      volatile sig_atomic_t *stop, int *home_result,
+                      int *cleanup_confirmed)
+{
+    return ereaderos_run_app_power(manager, program, argument, deadline, stop,
+                                   home_result, cleanup_confirmed, -1);
 }

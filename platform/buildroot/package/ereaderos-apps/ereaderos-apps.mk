@@ -3,7 +3,7 @@
 # ereaderOS reader and standalone Terminal application integration
 ################################################################################
 
-EREADEROS_APPS_VERSION = 1
+EREADEROS_APPS_VERSION = 2
 EREADEROS_APPS_SITE = $(BR2_EXTERNAL_EREADEROS_PATH)/../../src/runtime
 EREADEROS_APPS_SITE_METHOD = local
 EREADEROS_APPS_LICENSE = AGPL-3.0-or-later

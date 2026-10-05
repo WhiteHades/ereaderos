@@ -11,6 +11,12 @@ export SHELL=/bin/ash
 export LD_LIBRARY_PATH=/opt/koreader/libs:/opt/koreader/common:/usr/lib:/lib
 mkdir -p "$KO_HOME"
 cd /opt/koreader
+if [ -n "${EREADEROS_POWER_FD:-}" ]; then
+    # The controller starts a fresh session/channel for a requested restart.
+    # A waiting shell must not retain the retired app-side endpoint.
+    exec ./luajit /usr/share/ereaderos/ereaderos-reader.lua "$@" \
+        >>"$KO_HOME/crash.log" 2>&1
+fi
 status=85
 while [ "$status" -eq 85 ]; do
     status=0

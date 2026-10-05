@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ereaderos-session.h"
+#include "ereaderos-power-app-ipc.h"
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -457,6 +458,32 @@ static int confirm_cleanup(int fd)
     return close(fd);
 }
 
+static int power_descriptor(const char *text)
+{
+    char *end;
+    const char *cursor;
+    long value;
+    if (!*text) return -1;
+    for (cursor = text; *cursor; ++cursor)
+        if (*cursor < '0' || *cursor > '9') return -1;
+    errno = 0;
+    value = strtol(text, &end, 10);
+    if (errno || *end || value < 3 || value >= 1024 ||
+        ereaderos_app_power_configure((int)value) != EREAD_APP_OK) return -1;
+    return (int)value;
+}
+
+static int prepare_app_power(int fd)
+{
+    if (fd < 0) return unsetenv("EREADEROS_POWER_FD");
+    char descriptor[32];
+    int flags = fcntl(fd, F_GETFD);
+    (void)snprintf(descriptor, sizeof(descriptor), "%d", fd);
+    if (flags < 0 || setenv("EREADEROS_POWER_FD", descriptor, 1) < 0)
+        return -1;
+    return fcntl(fd, F_SETFD, flags & ~FD_CLOEXEC);
+}
+
 static int create_cleanup_file(const char *path)
 {
     struct stat info;
@@ -477,9 +504,9 @@ static int create_cleanup_file(const char *path)
 int main(int argc, char **argv)
 {
     int ready[2];
-    int cleanup_fd = -1, program_index = 1;
+    int cleanup_fd = -1, power_fd = -1, program_index = 1;
     int control_fd = -1, signals_fd = -1;
-    const char *control_path = NULL;
+    const char *control_path = NULL, *cleanup_path = NULL;
     sigset_t signals, previous_mask;
     struct sigaction previous_sigchld, default_sigchld;
     siginfo_t info;
@@ -499,24 +526,43 @@ int main(int argc, char **argv)
         return 0;
     }
     if (strcmp(argv[1], EREADEROS_CLEANUP_OPTION) == 0) {
-        if (argc < 5 || strcmp(argv[3], "--") != 0 ||
+        if (argc < 5 ||
             (cleanup_fd = cleanup_descriptor(argv[2])) < 0) {
             fprintf(stderr, "ereaderos-session: invalid cleanup descriptor or arguments\n");
             return 125;
         }
-        program_index = 4;
+        program_index = 3;
     } else if (strcmp(argv[1], EREADEROS_CLEANUP_FILE_OPTION) == 0) {
-        if (argc >= 7 && strcmp(argv[3], EREADEROS_CONTROL_OPTION) == 0 &&
-            strcmp(argv[5], "--") == 0) {
+        if (argc >= 7 && strcmp(argv[3], EREADEROS_CONTROL_OPTION) == 0) {
             control_path = argv[4];
-            program_index = 6;
-        } else if (argc >= 5 && strcmp(argv[3], "--") == 0)
-            program_index = 4;
+            program_index = 5;
+        } else if (argc >= 5)
+            program_index = 3;
         else {
             fprintf(stderr, "ereaderos-session: invalid cleanup file arguments\n");
             return 125;
         }
-        if ((cleanup_fd = create_cleanup_file(argv[2])) < 0) {
+        cleanup_path = argv[2];
+    }
+    if (program_index < argc &&
+        strcmp(argv[program_index], EREADEROS_POWER_OPTION) == 0) {
+        if (argc <= program_index + 3 ||
+            (power_fd = power_descriptor(argv[program_index + 1])) < 0 ||
+            power_fd == cleanup_fd) {
+            fprintf(stderr, "ereaderos-session: invalid power descriptor or arguments\n");
+            return 125;
+        }
+        program_index += 2;
+    }
+    if (program_index != 1) {
+        if (program_index + 1 >= argc || strcmp(argv[program_index], "--") != 0) {
+            fprintf(stderr, "ereaderos-session: missing app separator or program\n");
+            return 125;
+        }
+        ++program_index;
+    }
+    if (cleanup_path != NULL) {
+        if ((cleanup_fd = create_cleanup_file(cleanup_path)) < 0) {
             fprintf(stderr, "ereaderos-session: cannot create cleanup file\n");
             return 125;
         }
@@ -577,6 +623,11 @@ int main(int argc, char **argv)
             (void)write(ready[1], &result, 1);
             _exit(125);
         }
+        if (prepare_app_power(power_fd) < 0) {
+            result = 'E';
+            (void)write(ready[1], &result, 1);
+            _exit(125);
+        }
         result = 'R';
         if (write(ready[1], &result, 1) != 1)
             _exit(125);
@@ -596,6 +647,7 @@ int main(int argc, char **argv)
         _exit(saved_errno == ENOENT ? 127 : 126);
     }
 
+    if (power_fd >= 0) close(power_fd);
     close(ready[1]);
     result = 0;
     do {
