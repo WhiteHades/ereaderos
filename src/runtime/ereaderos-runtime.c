@@ -2,9 +2,11 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ereaderos-runtime.h"
 #include "ereaderos-session.h"
+#include "ereaderos-launch-markers.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
@@ -132,6 +134,116 @@ int ereaderos_hit_action(const struct ereaderos_geometry *g,
     return -1;
 }
 
+/* Private session object. Callers cannot mutate its process or pipe ownership.
+ * Storage belongs to run_app's stack; no allocation or shared global state. */
+struct ereaderos_app_session {
+    pid_t manager;
+    int report[2];
+    bool reaped, stopping;
+    double cleanup_deadline;
+};
+
+static void app_session_init(struct ereaderos_app_session *session)
+{
+    *session = (struct ereaderos_app_session) {
+        .manager = -1, .report = {-1, -1}
+    };
+}
+
+static void app_session_close_io(struct ereaderos_app_session *session)
+{
+    for (int i = 0; i < 2; ++i) {
+        if (session->report[i] >= 0) {
+            (void)close(session->report[i]);
+            session->report[i] = -1;
+        }
+    }
+}
+
+static int app_session_start(struct ereaderos_app_session *session,
+                              const char *manager, const char *program,
+                              const char *argument, const sigset_t *previous)
+{
+    int flags;
+    char descriptor[32];
+
+    if (pipe(session->report) < 0) return -1;
+    if (fcntl(session->report[0], F_SETFD, FD_CLOEXEC) < 0 ||
+        fcntl(session->report[1], F_SETFD, FD_CLOEXEC) < 0) goto fail;
+    flags = fcntl(session->report[0], F_GETFL);
+    if (flags < 0 || fcntl(session->report[0], F_SETFL, flags | O_NONBLOCK) < 0)
+        goto fail;
+    (void)snprintf(descriptor, sizeof(descriptor), "%d", session->report[1]);
+    session->manager = fork();
+    if (session->manager < 0) goto fail;
+    if (session->manager == 0) {
+        (void)close(session->report[0]);
+        ereaderos_launch_mark("app_supervisor_spawned");
+        if (fcntl(session->report[1], F_SETFD, 0) < 0) _exit(125);
+        (void)sigprocmask(SIG_SETMASK, previous, NULL);
+        if (argument)
+            execlp(manager, manager, EREADEROS_CLEANUP_OPTION, descriptor, "--",
+                   program, argument, (char *)NULL);
+        else
+            execlp(manager, manager, EREADEROS_CLEANUP_OPTION, descriptor, "--",
+                   program, (char *)NULL);
+        _exit(errno == ENOENT ? 127 : 126);
+    }
+    (void)close(session->report[1]);
+    session->report[1] = -1;
+    return 0;
+fail:
+    app_session_close_io(session);
+    return -1;
+}
+
+static int app_session_recover(struct ereaderos_app_session *session)
+{
+    pid_t child = session->manager;
+    siginfo_t identity = {0};
+    int attempt, probe;
+
+    /* A failed wait is not permission to signal a possibly reused PID. An
+     * unreaped direct child keeps its identity while this single threaded
+     * caller owns it. Leave all resources unconfirmed if that cannot be proved. */
+    for (attempt = 0; attempt < 32; ++attempt) {
+        probe = waitid(P_PID, (id_t)child, &identity,
+                       WEXITED | WNOHANG | WNOWAIT);
+        if (probe == 0 || errno != EINTR) break;
+    }
+    if (probe < 0) return -1;
+    if (identity.si_pid == 0 && kill(child, SIGTERM) < 0 && errno != ESRCH)
+        return -1;
+
+    /* Clock and signal-wait APIs may be the failure being recovered from.
+     * These scheduled waits are used only during error cleanup, never at idle.
+     * Do not kill the manager forcibly: it still owns the app's teardown. */
+    for (attempt = 0; attempt < 200; ++attempt) {
+        int status;
+        pid_t waited = waitpid(child, &status, WNOHANG);
+        if (waited == child) { session->reaped = true; return 0; }
+        if (waited < 0 && errno != EINTR) return -1;
+        if (poll(NULL, 0, 10) < 0 && errno != EINTR) return -1;
+    }
+    errno = ETIMEDOUT;
+    return -1;
+}
+
+static int app_session_confirm(const struct ereaderos_app_session *session)
+{
+    char confirmation[2];
+    ssize_t count;
+    int fd = session->report[0];
+    if (!session->reaped || fd < 0) return 0;
+    do { count = read(fd, confirmation, sizeof(confirmation)); }
+    while (count < 0 && errno == EINTR);
+    if (count != 1 || confirmation[0] != EREADEROS_CLEANUP_CONFIRMED)
+        return 0;
+    do { count = read(fd, confirmation, sizeof(confirmation)); }
+    while (count < 0 && errno == EINTR);
+    return count == 0;
+}
+
 /* Sleep on child/signal events. The home causes no periodic wakes while an app
  * runs. Signals and the optional session deadline start bounded supervision. */
 int ereaderos_run_app(const char *manager, const char *program,
@@ -140,67 +252,39 @@ int ereaderos_run_app(const char *manager, const char *program,
                       int *cleanup_confirmed)
 {
     sigset_t signals, previous;
-    pid_t child;
-    int status, stopping=0, result=125;
-    int report[2], flags;
-    char descriptor[32];
-    double cleanup_deadline=0;
+    struct ereaderos_app_session session;
+    int status, result=125;
+    app_session_init(&session);
     *home_result=0;
     *cleanup_confirmed=0;
     sigemptyset(&signals);
     sigaddset(&signals,SIGCHLD); sigaddset(&signals,SIGINT); sigaddset(&signals,SIGTERM);
     sigaddset(&signals,SIGHUP);
     if (sigprocmask(SIG_BLOCK,&signals,&previous)<0) return 125;
-    if(pipe(report)<0) goto done;
-    if(fcntl(report[0],F_SETFD,FD_CLOEXEC)<0 ||
-       fcntl(report[1],F_SETFD,FD_CLOEXEC)<0) goto close_pipe;
-    flags=fcntl(report[0],F_GETFL);
-    if(flags<0 || fcntl(report[0],F_SETFL,flags|O_NONBLOCK)<0) goto close_pipe;
-    (void)snprintf(descriptor,sizeof(descriptor),"%d",report[1]);
-    child=fork();
-    if(child<0) goto close_pipe;
-    if(child==0) {
-        (void)close(report[0]);
-        if(fcntl(report[1],F_SETFD,0)<0) _exit(125);
-        (void)sigprocmask(SIG_SETMASK,&previous,NULL);
-        if(argument)
-            execlp(manager,manager,EREADEROS_CLEANUP_OPTION,descriptor,"--",
-                   program,argument,(char *)NULL);
-        else execlp(manager,manager,EREADEROS_CLEANUP_OPTION,descriptor,"--",
-                    program,(char *)NULL);
-        _exit(errno==ENOENT?127:126);
-    }
-    (void)close(report[1]);
+    if(app_session_start(&session,manager,program,argument,&previous)<0) goto done;
     for(;;) {
-        pid_t waited=waitpid(child,&status,WNOHANG);
+        pid_t waited=waitpid(session.manager,&status,WNOHANG);
         double current=ereaderos_now(), limit;
         int signo;
         struct timespec remaining, *timeout=NULL;
-        if(waited==child) {
-            char confirmation[2];
-            ssize_t count;
+        if(waited==session.manager) {
+            session.reaped=true;
             result=WIFEXITED(status)?WEXITSTATUS(status):128+WTERMSIG(status);
-            do { count=read(report[0],confirmation,sizeof(confirmation)); }
-            while(count<0 && errno==EINTR);
-            if(count==1 && confirmation[0]==EREADEROS_CLEANUP_CONFIRMED) {
-                do { count=read(report[0],confirmation,sizeof(confirmation)); }
-                while(count<0 && errno==EINTR);
-                *cleanup_confirmed=count==0;
-            }
+            *cleanup_confirmed=app_session_confirm(&session);
             break;
         }
         if(waited<0 && errno==EINTR) continue;
         if(waited<0 || current<0) break;
-        if(!stopping && (*stop || (deadline>0 && current>=deadline))) {
-            stopping=1;
+        if(!session.stopping && (*stop || (deadline>0 && current>=deadline))) {
+            session.stopping=true;
             *home_result=*stop?128+*stop:124;
-            (void)kill(child,*stop?*stop:SIGTERM);
-            cleanup_deadline=current+2.0;
+            (void)kill(session.manager,*stop?*stop:SIGTERM);
+            session.cleanup_deadline=current+2.0;
         }
-        limit=stopping?cleanup_deadline:deadline;
+        limit=session.stopping?session.cleanup_deadline:deadline;
         if(limit>0) {
             double delta=limit-current;
-            if(delta<=0) { if(stopping) break; else continue; }
+            if(delta<=0) { if(session.stopping) break; else continue; }
             remaining.tv_sec=(time_t)delta;
             remaining.tv_nsec=(long)((delta-(double)remaining.tv_sec)*1000000000.0);
             timeout=&remaining;
@@ -209,12 +293,13 @@ int ereaderos_run_app(const char *manager, const char *program,
         if(signo==SIGINT || signo==SIGTERM || signo==SIGHUP) *stop=signo;
         else if(signo<0 && errno!=EAGAIN && errno!=EINTR) break;
     }
-    goto close_reader;
-close_pipe:
-    (void)close(report[1]);
-close_reader:
-    (void)close(report[0]);
+    if(!session.reaped) {
+        if(*home_result==0) *home_result=125;
+        if(app_session_recover(&session)==0)
+            *cleanup_confirmed=app_session_confirm(&session);
+    }
 done:
+    app_session_close_io(&session);
     (void)sigprocmask(SIG_SETMASK,&previous,NULL);
     return result;
 }

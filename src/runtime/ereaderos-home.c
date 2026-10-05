@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ereaderos-home.h"
 #include "ereaderos-runtime.h"
+#include "ereaderos-launch-markers.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -170,6 +171,8 @@ reopen:
             continue;
         }
         if(selected==EREADEROS_EXIT) goto done;
+        if(selected==EREADEROS_TERMINAL)
+            ereaderos_launch_mark("terminal_tap_accepted");
         if(selected==EREADEROS_CONTINUE) { program=o.reader; argument=o.book; }
         else if(selected==EREADEROS_BOOKS) { program=o.reader; argument=o.library; }
         else if(selected==EREADEROS_TERMINAL) program=o.terminal;
@@ -183,10 +186,14 @@ reopen:
                 "Opening book...", "Opening Books...", "Opening Terminal...",
                 "Opening Files...", "Opening Settings..."
             };
+            if(selected==EREADEROS_TERMINAL)
+                ereaderos_launch_mark("terminal_opening_draw_begin");
             if(ereaderos_display_draw(opening[selected],enabled)<0) {
                 result=125;
                 break;
             }
+            if(selected==EREADEROS_TERMINAL)
+                ereaderos_launch_mark("terminal_opening_draw_return");
         }
         if(ereaderos_input_close(&input)<0) { result=125; break; }
         if(ereaderos_display_close()<0) { display_open=0; result=125; break; }
