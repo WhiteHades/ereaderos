@@ -1,0 +1,10 @@
+config BR2_PACKAGE_KOREADER_EREADEROS
+	bool "KOReader Kindle hard-float runtime"
+	depends on BR2_arm && BR2_ARM_EABIHF
+	depends on BR2_TOOLCHAIN_USES_GLIBC
+	help
+	  Installs the pinned official KOReader v2026.07.1 Kindle hard-float
+	  distribution under /opt/koreader. This payload does not configure the
+	  Kindle LIPC services, user profile, library directory or native Home.
+	  Select the separate Ereaderos runtime integration and qualify target
+	  display, input, power and Wi-Fi behavior before claiming full support.

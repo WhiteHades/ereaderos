@@ -2,4 +2,5 @@
 menu "ereaderOS platform"
 source "$BR2_EXTERNAL_EREADEROS_PATH/package/ereaderos-runtime/Config.in"
 source "$BR2_EXTERNAL_EREADEROS_PATH/package/fbink/Config.in"
+source "$BR2_EXTERNAL_EREADEROS_PATH/package/koreader-ereaderos/Config.in"
 endmenu

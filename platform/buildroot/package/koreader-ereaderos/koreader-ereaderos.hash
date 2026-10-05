@@ -1,0 +1,18 @@
+# SHA-256 published for this asset in the official GitHub release API response.
+sha256  3343a916d12f36c01b59df1f65bd83ff5616e6c2a4dfbe919e7fa1400b8b1bbb  koreader-kindlehf-v2026.07.1.zip
+
+# License and notice files: hashes of members in the digest-verified release asset.
+sha256  57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6  koreader/COPYING
+sha256  78e3e82c7437456fb0dbddcfa0111b9d6cc372df3d752b45d6491e062865e5f6  koreader/common/turbo/3rdparty/middleclass/MIT-LICENSE.txt
+sha256  38751245389e1e23f73e6f5384b5cbe7fa972cc4410c5adc9c04b082a0b9561a  koreader/fonts/droid/NOTICE
+sha256  8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  koreader/fonts/freefont/COPYING
+sha256  f0599ba5242a349cee5aa8a621e6133dc2f0b45f610015d328c964c0b07fdd07  koreader/fonts/nerdfonts/LICENSE
+sha256  0dab92d0544f7b233403f14b84a663bdbfa746982eda629e7f4f9ffe1b036feb  koreader/fonts/noto/LICENSE
+sha256  57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6  koreader/fonts/urw/COPYING
+sha256  772b1b47eead8722156abaed483154e1dd1137e7035290550cea6444192a2e3f  koreader/fonts/urw/LICENSE
+sha256  8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef  koreader/l10n/LICENSE
+sha256  f9a57954ba49b3e1a51d9434f1baf10cae7db1f12760cdc0abeaeccd390a0099  koreader/plugins/newsdownloader.koplugin/lib/LICENCE_lua-feedparser
+sha256  c736d3ae9ee32254e28718b2be802b0c768f2c2cbe658d792d8d926406d9e004  koreader/plugins/newsdownloader.koplugin/lib/LICENSE_LuaXML
+sha256  670beeddaa23e28254f11100c7ec03666bca1103fba9e01b38627e511862d9f8  koreader/resources/icons/mdlight/LICENSE-SIL-OFL-1.1.md
+sha256  65cd576ad6c38e52cf0292a4e49d89c6f8dfb08d773dd0478a311d9c26365c9d  koreader/resources/icons/mdlight/icons-license.txt
+sha256  fe2c47c29751861c00d505a42b0e5bbd710b60b494230b93b3498d9e4853cd1a  koreader/resources/icons/mdlight/license.txt

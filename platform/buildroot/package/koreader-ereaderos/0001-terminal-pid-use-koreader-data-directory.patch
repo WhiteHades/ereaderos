@@ -1,0 +1,45 @@
+Subject: [PATCH] terminal: keep terminal pid file in the plugin data directory
+
+The Ereaderos terminal launcher isolates plugin state with KO_HOME. Keep
+terminal.pid alongside the plugin's other persisted terminal data so it can
+be found and cleaned up when the working directory is not the data directory.
+This is the same four-path relocation qualified in the pilot bundle.
+
+--- a/koreader/plugins/terminal.koplugin/main.lua
++++ b/koreader/plugins/terminal.koplugin/main.lua
+@@ -126,7 +126,7 @@
+ 
+     self.terminal_data = DataStorage:getDataDir()
+     lfs.mkdir(self.terminal_data .. "/scripts")
+-    os.remove("terminal.pid") -- clean leftover from last run
++    os.remove(self.terminal_data .. "/terminal.pid") -- clean leftover from last run
+ end
+ 
+ function Terminal:spawnShell(cols, rows)
+@@ -199,7 +199,7 @@
+         C.setsid()
+ 
+         pid = C.getpid()
+-        local pid_file = io.open("terminal.pid", "w")
++        local pid_file = io.open(self.terminal_data .. "/terminal.pid", "w")
+         if pid_file then
+             pid_file:write(pid)
+             pid_file:close()
+@@ -310,7 +310,7 @@
+ -- @return pid if shell is running, -1 otherwise
+ function Terminal:killShell(ask)
+     UIManager:unschedule(Terminal.refresh)
+-    local pid_file = io.open("terminal.pid", "r")
++    local pid_file = io.open(self.terminal_data .. "/terminal.pid", "r")
+     if not pid_file then
+         return -1
+     end
+@@ -326,7 +326,7 @@
+         -- do other things before killing first
+         self.is_shell_open = false
+         self.history = ""
+-        os.remove("terminal.pid")
++        os.remove(self.terminal_data .. "/terminal.pid")
+         C.close(self.ptmx)
+ 
+         C.kill(pid, C.SIGTERM)
