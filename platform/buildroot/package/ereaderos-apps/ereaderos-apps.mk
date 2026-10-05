@@ -3,12 +3,13 @@
 # ereaderOS reader and standalone Terminal application integration
 ################################################################################
 
-EREADEROS_APPS_VERSION = 2
+EREADEROS_APPS_VERSION = 3
 EREADEROS_APPS_SITE = $(BR2_EXTERNAL_EREADEROS_PATH)/../../src/runtime
 EREADEROS_APPS_SITE_METHOD = local
 EREADEROS_APPS_LICENSE = AGPL-3.0-or-later
 EREADEROS_APPS_LICENSE_FILES = AGPL-COPYING
-EREADEROS_APPS_DEPENDENCIES = ereaderos-runtime koreader-ereaderos jetbrains-mono-ereaderos
+# BusyBox must install the standard inittab before the optional startup hook.
+EREADEROS_APPS_DEPENDENCIES = busybox ereaderos-runtime koreader-ereaderos jetbrains-mono-ereaderos
 
 define EREADEROS_APPS_COPY_LICENSE
 	$(INSTALL) -D -m 0644 $(BR2_EXTERNAL_EREADEROS_PATH)/package/ereaderos-apps/COPYING \
@@ -16,7 +17,14 @@ define EREADEROS_APPS_COPY_LICENSE
 endef
 EREADEROS_APPS_POST_RSYNC_HOOKS += EREADEROS_APPS_COPY_LICENSE
 
+define EREADEROS_APPS_BUILD_CMDS
+	$(EREADEROS_RUNTIME_CC) -static -I$(@D) \
+		$(@D)/ereaderos-start.c -o $(@D)/ereaderos-start
+endef
+
 define EREADEROS_APPS_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0755 $(@D)/ereaderos-start \
+		$(TARGET_DIR)/usr/bin/ereaderos-start
 	$(INSTALL) -D -m 0755 $(@D)/bookos-reader \
 		$(TARGET_DIR)/usr/bin/ereaderos-reader
 	$(INSTALL) -D -m 0755 $(@D)/ereaderos-terminal \
@@ -55,5 +63,12 @@ define EREADEROS_APPS_INSTALL_TARGET_CMDS
 			$(TARGET_DIR)/usr/share/ereaderos/ereaderos-terminal.profile; \
 	fi
 endef
+
+ifeq ($(BR2_PACKAGE_EREADEROS_APPS_STARTUP),y)
+define EREADEROS_APPS_INSTALL_INIT_SYSV
+	grep -Fqx '::once:/usr/bin/ereaderos-start' $(TARGET_DIR)/etc/inittab || \
+		printf '%s\n' '::once:/usr/bin/ereaderos-start' >> $(TARGET_DIR)/etc/inittab
+endef
+endif
 
 $(eval $(generic-package))

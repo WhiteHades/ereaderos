@@ -6,5 +6,16 @@ config BR2_PACKAGE_EREADEROS_APPS
 	depends on BR2_PACKAGE_JETBRAINS_MONO_EREADEROS
 	help
 	  Install the existing reader and Terminal launchers and their Lua
-	  adapters. This does not add a system startup script or provision user
-	  profiles; a future launcher must pass the app paths to ereaderos-home.
+	  adapters and the native Home startup entrypoint. Startup requires a
+	  separate mounted writable userstore and provisions app state there.
+
+config BR2_PACKAGE_EREADEROS_APPS_STARTUP
+	bool "Start ereaderOS Home after system initialization"
+	depends on BR2_PACKAGE_EREADEROS_APPS
+	depends on BR2_INIT_BUSYBOX
+	help
+	  Run the native startup entrypoint once after sysinit. It validates
+	  apps and writable storage before starting Home with explicit paths.
+	  A storage backend must mount /mnt/us first. Failure exits with an
+	  error rather than repeatedly restarting. This is not a recovery
+	  service or the native power supervisor.
