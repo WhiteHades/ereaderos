@@ -21,6 +21,40 @@ EREADEROS_RUNTIME_CC = $(EREADEROS_RUNTIME_CLANG) \
 	-mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -std=c23 \
 	-Wall -Wextra -Werror -pedantic -O2
 
+ifeq ($(BR2_PACKAGE_EREADEROS_RUNTIME_NATIVE_UI),y)
+EREADEROS_RUNTIME_DEPENDENCIES += fbink
+define EREADEROS_RUNTIME_BUILD_NATIVE_UI_CMDS
+	test -f "$(STAGING_DIR)/usr/include/fbink/fbink.h"
+	test -f "$(STAGING_DIR)/usr/lib/libfbink.a"
+	$(EREADEROS_RUNTIME_CC) -static -I$(@D) -I$(STAGING_DIR)/usr/include/fbink \
+		$(@D)/ereaderos-home.c $(@D)/ereaderos-runtime.c \
+		$(@D)/ereaderos-touch.c $(@D)/ereaderos-display.c \
+		$(STAGING_DIR)/usr/lib/libfbink.a -lm -o $(@D)/ereaderos-home
+	$(EREADEROS_RUNTIME_CC) -static -I$(@D) -I$(STAGING_DIR)/usr/include/fbink \
+		$(@D)/ereaderos-files.c $(@D)/ereaderos-runtime.c \
+		$(@D)/ereaderos-touch.c $(@D)/ereaderos-display.c \
+		$(STAGING_DIR)/usr/lib/libfbink.a -lm -o $(@D)/ereaderos-files
+	$(EREADEROS_RUNTIME_CC) -static -I$(@D) -I$(STAGING_DIR)/usr/include/fbink \
+		$(@D)/ereaderos-settings.c $(@D)/ereaderos-runtime.c \
+		$(@D)/ereaderos-touch.c $(@D)/ereaderos-display.c \
+		$(@D)/ereaderos-hardware.c $(@D)/ereaderos-frontlight.c \
+		$(STAGING_DIR)/usr/lib/libfbink.a -lm -o $(@D)/ereaderos-settings
+endef
+define EREADEROS_RUNTIME_INSTALL_NATIVE_UI_CMDS
+	$(INSTALL) -D -m 0755 $(@D)/ereaderos-home \
+		$(TARGET_DIR)/usr/bin/ereaderos-home
+	$(INSTALL) -D -m 0755 $(@D)/ereaderos-files \
+		$(TARGET_DIR)/usr/bin/ereaderos-files
+	$(INSTALL) -D -m 0755 $(@D)/ereaderos-settings \
+		$(TARGET_DIR)/usr/bin/ereaderos-settings
+endef
+else
+define EREADEROS_RUNTIME_BUILD_NATIVE_UI_CMDS
+endef
+define EREADEROS_RUNTIME_INSTALL_NATIVE_UI_CMDS
+endef
+endif
+
 define EREADEROS_RUNTIME_BUILD_CMDS
 	set -eu; \
 	clang="$(EREADEROS_RUNTIME_CLANG)"; \
@@ -42,7 +76,8 @@ define EREADEROS_RUNTIME_BUILD_CMDS
 	$(EREADEROS_RUNTIME_CC) -fPIC -shared -I$(@D) \
 		-Wl,-soname,libereaderos-frontlight.so \
 		$(@D)/ereaderos-frontlight.c $(@D)/ereaderos-hardware.c \
-		-o $(@D)/libereaderos-frontlight.so
+		-o $(@D)/libereaderos-frontlight.so; \
+	$(EREADEROS_RUNTIME_BUILD_NATIVE_UI_CMDS)
 endef
 
 define EREADEROS_RUNTIME_INSTALL_TARGET_CMDS
@@ -51,7 +86,8 @@ define EREADEROS_RUNTIME_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/ereaderos-frontlight \
 		$(TARGET_DIR)/usr/bin/ereaderos-frontlight
 	$(INSTALL) -D -m 0755 $(@D)/libereaderos-frontlight.so \
-		$(TARGET_DIR)/usr/lib/ereaderos/libereaderos-frontlight.so
+		$(TARGET_DIR)/usr/lib/ereaderos/libereaderos-frontlight.so; \
+	$(EREADEROS_RUNTIME_INSTALL_NATIVE_UI_CMDS)
 endef
 
 $(eval $(generic-package))

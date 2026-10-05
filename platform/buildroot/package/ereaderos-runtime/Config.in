@@ -9,6 +9,12 @@ config BR2_PACKAGE_EREADEROS_RUNTIME
 	  This package uses the project-qualified Clang 22 cross invocation and
 	  external hard-float SDK configured for the Kindle PW4.
 
-	  The Home, Files and Settings applications are not part of this slice.
-	  They depend on the separately pinned FBInk static library; the selected
-	  Buildroot 2025.02.18 source tree has no FBInk package interface yet.
+	  Select the native UI option below to also build Home, Files and Settings.
+
+config BR2_PACKAGE_EREADEROS_RUNTIME_NATIVE_UI
+	bool "ereaderOS native Home, Files and Settings"
+	depends on BR2_PACKAGE_EREADEROS_RUNTIME
+	depends on BR2_PACKAGE_FBINK
+	help
+	  Build the native Home, Files and Settings applications using the pinned
+	  FBInk static library. The runtime core remains independently selectable.
