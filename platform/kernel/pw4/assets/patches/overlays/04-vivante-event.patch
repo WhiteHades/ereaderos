@@ -1,0 +1,19 @@
+--- a/drivers/mxc/gpu-viv/hal/kernel/gc_hal_kernel_event.c
++++ b/drivers/mxc/gpu-viv/hal/kernel/gc_hal_kernel_event.c
+@@ -1970,6 +1970,7 @@
+ {
+     gceSTATUS status;
+     gcsQUEUE_PTR record = gcvNULL, next;
++    gcsQUEUE queue;
+     gctUINT32 processID;
+     gctBOOL needCopy = gcvFALSE;
+ 
+@@ -1987,8 +1988,6 @@
+     /* Loop while there are records in the queue. */
+     while (Queue != gcvNULL)
+     {
+-        gcsQUEUE queue;
+-
+         if (needCopy)
+         {
+             /* Point to stack record. */
