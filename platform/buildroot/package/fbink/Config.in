@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+config BR2_PACKAGE_FBINK
+	bool "FBInk Kindle framebuffer library"
+	depends on BR2_arm && BR2_cortex_a9 && BR2_ARM_EABIHF && BR2_ARM_FPU_NEON
+	help
+	  Build the pinned FBInk static framebuffer library with Kindle,
+	  minimal, bitmap, input, and OpenType support for ereaderOS.
+
+	  This package installs only the static library and public header into
+	  the Buildroot staging tree. It does not install tools or target files.

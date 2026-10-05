@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ereaderOS maintainers <noreply@example.invalid>
+Date: Mon, 5 Oct 2026 00:00:00 +0000
+Subject: [PATCH] fbink: fix Kindle state-dump argument alignment
+
+The non-Kobo state dump supplies values for isTolino, SunxiHasFBDamage,
+and SunxiForceRota. Keep its arguments aligned with the format string.
+This matches the already-qualified Kindle pilot source.
+---
+ fbink.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/fbink.c b/fbink.c
+--- a/fbink.c
++++ b/fbink.c
+@@ -5913,6 +5913,7 @@ fbink_state_dump(const FBInkConfig* fbink_cfg)
+ 	    sunxiCtx.force_rota,
+ #else
+ 	    false,
++	    false,
+ 	    FORCE_ROTA_NOTSUP,
+ #endif
+ 	    deviceQuirks.isKindleLegacy,
+-- 
+2.43.0

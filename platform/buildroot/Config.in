@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
 menu "ereaderOS platform"
 source "$BR2_EXTERNAL_EREADEROS_PATH/package/ereaderos-runtime/Config.in"
+source "$BR2_EXTERNAL_EREADEROS_PATH/package/fbink/Config.in"
 endmenu
