@@ -35,6 +35,10 @@ define EREADEROS_APPS_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/share/ereaderos/ereaderos-touchguard.lua
 	$(INSTALL) -D -m 0644 $(@D)/ereaderos-font.lua \
 		$(TARGET_DIR)/usr/share/ereaderos/ereaderos-font.lua
+	$(INSTALL) -D -m 0644 $(@D)/ereaderos-power-app.lua \
+		$(TARGET_DIR)/usr/share/ereaderos/ereaderos-power-app.lua
+	$(INSTALL) -D -m 0644 $(@D)/ereaderos-power-save.lua \
+		$(TARGET_DIR)/usr/share/ereaderos/ereaderos-power-save.lua
 	$(INSTALL) -D -m 0644 $(@D)/ereaderos-terminal.profile \
 		$(TARGET_DIR)/etc/ereaderos-terminal.profile
 	$(INSTALL) -D -m 0644 $(@D)/AGPL-COPYING \

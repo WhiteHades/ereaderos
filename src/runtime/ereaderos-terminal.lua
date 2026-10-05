@@ -67,6 +67,7 @@ local exit_code = 1
 local Device
 local terminal
 local UIManager
+local power_controller
 
 local function run_terminal()
     launch_mark("terminal_settings_begin")
@@ -137,6 +138,7 @@ local function run_terminal()
 
     launch_mark("terminal_uimanager_begin")
     UIManager = require("ui/uimanager")
+    power_controller = dofile("/usr/share/ereaderos/ereaderos-power-app.lua").install(UIManager, Device)
     launch_mark("terminal_uimanager_end")
 
     launch_mark("terminal_plugin_load_begin")
@@ -279,6 +281,14 @@ if terminal then
     local cleanup_ok, cleanup_error = pcall(function() terminal:killShell() end)
     if not cleanup_ok then
         io.stderr:write("ereaderos-terminal: PTY cleanup failed: ",
+                        tostring(cleanup_error), "\n")
+        if exit_code == 0 then exit_code = 1 end
+    end
+end
+if power_controller then
+    local cleanup_ok, cleanup_error = pcall(power_controller.close)
+    if not cleanup_ok then
+        io.stderr:write("ereaderos-terminal: power channel cleanup failed: ",
                         tostring(cleanup_error), "\n")
         if exit_code == 0 then exit_code = 1 end
     end
