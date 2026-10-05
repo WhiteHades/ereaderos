@@ -1,0 +1,4 @@
+# Disable BusyBox applet privilege switching; the monolithic binary is installed non-SUID.
+# CONFIG_FEATURE_SUID is not set
+# CONFIG_CROND is not set
+# CONFIG_CRONTAB is not set

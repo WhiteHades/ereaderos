@@ -1,0 +1,2 @@
+# Remove Buildroot's package permission-table SUID bit from the BusyBox multicall binary.
+/bin/busybox f 0755 0 0 - - - - -
