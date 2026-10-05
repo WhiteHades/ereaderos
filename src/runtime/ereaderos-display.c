@@ -6,7 +6,9 @@
  * GNU GPL version 3 or later. This file links against that GPL library;
  * it does not claim an MIT license for the linked work.
  */
+#define _POSIX_C_SOURCE 200809L
 #include "ereaderos-home.h"
+#include "ereaderos-launch-markers.h"
 #include "fbink.h"
 
 #include <errno.h>
@@ -391,9 +393,13 @@ int ereaderos_display_draw_menu(const char *title,
     if (status_changed) {
         unsigned int status_row = fb_state.max_rows - 1U;
 
+        ereaderos_launch_mark("display_status_print_begin");
         result = print_line(safe_status, (int)status_row, false);
-        if (result < 0)
+        if (result < 0) {
+            ereaderos_launch_mark("display_status_print_error");
             goto failed;
+        }
+        ereaderos_launch_mark("display_status_print_end");
         if ((uint64_t)(status_row + 1U) * fb_state.font_h > fb_state.screen_height) {
             result = -ERANGE;
             goto failed;
@@ -415,14 +421,22 @@ int ereaderos_display_draw_menu(const char *title,
     refresh_config.is_cleared = false;
     /* Erase the previous app's eInk image once, then use partial refreshes. */
     refresh_config.is_flashing = first_draw;
+    ereaderos_launch_mark("display_refresh_begin");
     result = fbink_refresh(framebuffer_fd, dirty_top, 0,
                            fb_state.screen_width, dirty_bottom - dirty_top,
                            &refresh_config);
-    if (result < 0)
+    if (result < 0) {
+        ereaderos_launch_mark("display_refresh_error");
         goto failed;
+    }
+    ereaderos_launch_mark("display_refresh_submitted");
+    ereaderos_launch_mark("display_wait_begin");
     result = fbink_wait_for_complete(framebuffer_fd, LAST_MARKER);
-    if (result < 0)
+    if (result < 0) {
+        ereaderos_launch_mark("display_wait_error");
         goto failed;
+    }
+    ereaderos_launch_mark("display_wait_complete");
 
     memcpy(previous_title, safe_title, strlen(safe_title) + 1);
     for (index = 0; index < EREADEROS_ACTION_COUNT; ++index)
