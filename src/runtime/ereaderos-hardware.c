@@ -90,7 +90,6 @@ static enum ereaderos_hardware_error read_attribute(const char *root,
 
     while (used < value_size - 1) {
         ssize_t count = read(fd, value + used, value_size - 1 - used);
-        if (count < 0 && errno == EINTR) continue;
         if (count < 0) {
             int saved_errno = errno;
             (void)close(fd);
@@ -103,10 +102,7 @@ static enum ereaderos_hardware_error read_attribute(const char *root,
 
     if (used == value_size - 1) {
         char extra;
-        ssize_t count;
-        do {
-            count = read(fd, &extra, 1);
-        } while (count < 0 && errno == EINTR);
+        ssize_t count = read(fd, &extra, 1);
         if (count < 0) {
             int saved_errno = errno;
             (void)close(fd);

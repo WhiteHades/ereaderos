@@ -51,6 +51,8 @@ struct ereaderos_pw4_backlight {
  *
  * Returns 0 when all three fields are valid, -1 otherwise. On partial failure,
  * each field's error remains independently available in `out`.
+ * Attribute reads do not retry EINTR; that field reports IO/EINTR. The caller
+ * supervises blocking kernel I/O and may request a fresh read after recovery.
  */
 [[nodiscard]] int ereaderos_hardware_read_pw4_battery(const char *sysfs_root,
                                         struct ereaderos_pw4_battery *out);
@@ -61,7 +63,7 @@ struct ereaderos_pw4_backlight {
  * otherwise-valid level fields receive EREAD_HARDWARE_ARGUMENT/EINVAL because
  * their cross-field range cannot be established; a level's own read/parse
  * error takes precedence. A field value is meaningful only when its error is
- * OK. */
+ * OK. Attribute reads do not retry EINTR, including the overflow probe. */
 [[nodiscard]] int ereaderos_hardware_read_pw4_backlight(const char *sysfs_root,
                                           struct ereaderos_pw4_backlight *out);
 

@@ -33,15 +33,13 @@ static enum file_read_result read_at(int directory_fd, const char *name,
     bool failed = false;
     while (used < capacity - 1) {
         ssize_t count = read(fd, buffer + used, capacity - used - 1);
-        if (count < 0 && errno == EINTR) continue;
         if (count < 0) { failed = true; break; }
         if (count == 0) break;
         used += (size_t)count;
     }
     if (!failed && used == capacity - 1) {
         char extra;
-        ssize_t count;
-        do { count = read(fd, &extra, 1); } while (count < 0 && errno == EINTR);
+        ssize_t count = read(fd, &extra, 1);
         if (count != 0) failed = true;
     }
     int saved_errno = errno;

@@ -63,6 +63,10 @@ void ereaderos_power_alarm_init(struct ereaderos_power_alarm *alarm);
  * Verify rechecks root/RTC identity, enabled wakeup, exact alarm ownership and
  * RTC epoch immediately before a caller enters native mem; it returns the
  * remaining whole RTC seconds and leaves the output untouched on failure.
+ * Attribute reads and actuator writes do not retry EINTR. Interrupted reads
+ * return HARDWARE; occupied leases remain retained on failed verify/cancel.
+ * The supervising worker must interrupt blocking I/O and retain cleanup state;
+ * uninterruptible kernel waits cannot be bounded by this module.
  */
 [[nodiscard]] enum ereaderos_power_alarm_error ereaderos_power_alarm_arm(
     const char *root, uint64_t transaction, uint64_t delay_seconds,

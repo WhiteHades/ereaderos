@@ -131,9 +131,7 @@ static int store(const char *root, int raw, int *possible, int *error)
     }
     length = snprintf(value, sizeof(value), "%d\n", raw);
     *possible = 1;
-    do {
-        written = write(fd, value, (size_t)length);
-    } while (written < 0 && errno == EINTR);
+    written = write(fd, value, (size_t)length);
     if (written != length) {
         *error = written < 0 ? errno : EIO;
         code = EREAD_FL_WRITE;

@@ -50,7 +50,10 @@ static_assert(sizeof(struct ereaderos_frontlight_result) == 10 * sizeof(int),
 
 /* Legal logical levels are 0..24. A possibly-applied failed write gets one
  * attempt to restore the exact original raw value while the kernel maximum
- * still confirms this profile. Verification requires three matching samples
+ * still confirms this profile. Each actuator write is attempted once, including
+ * the separate rollback write. EINTR and short writes retain the original
+ * failure and never trigger an implicit replay of that actuator command.
+ * Verification requires three matching samples
  * within a 250ms retry window; kernel I/O itself cannot be time bounded here.
  * Success is the only permission to commit
  * an application cache/event. Inspect outcome after any error; process kill
