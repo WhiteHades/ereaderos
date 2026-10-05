@@ -45,6 +45,33 @@ define KOREADER_EREADEROS_VERIFY_CANVAS_PATCH
 endef
 KOREADER_EREADEROS_POST_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_CANVAS_PATCH
 
+
+# Native power handover needs actual save and display completion receipts.
+# Pin every changed upstream file so a release drift fails during packaging.
+define KOREADER_EREADEROS_VERIFY_POWER_SOURCE
+	printf '%s  %s\n' \
+		deba25e2e6de03b4590f8ae015564a0b902941a716dae03084d365bb3942fb42 $(@D)/koreader/ffi/util.lua \
+		22cb44f83479fe0e427d3c1aade8fcbf47402360060c21dba5a5a2fddde8e20b $(@D)/koreader/frontend/util.lua \
+		3483f15c8f3ec6a4e2a3a6196683f6446a91c5782acf6be375298a934ed91b8c $(@D)/koreader/frontend/luasettings.lua \
+		2ac292560866b8ecae40cfd8afa7bc79adf84d62711619ab3e476edaa82a0ad0 $(@D)/koreader/frontend/docsettings.lua \
+		54290763c2593dd853c15ff2f6bfa15f5f73cce721dd2447f84ca8ea842138b7 $(@D)/koreader/frontend/apps/reader/readerui.lua \
+		41fb642f79a50f3d7b5c5884323fc5e4b893bf5bcf5b537fde173506d3fe1525 $(@D)/koreader/ffi/framebuffer_mxcfb.lua \
+		acf8d2e18dad832e17c6f5f677b2a89b3215b11150a79d8f86741f589855c286 $(@D)/koreader/frontend/ui/uimanager.lua | sha256sum -c -
+endef
+KOREADER_EREADEROS_PRE_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_POWER_SOURCE
+
+define KOREADER_EREADEROS_VERIFY_POWER_PATCH
+	printf '%s  %s\n' \
+		cdc2064872e7ca6b44db1e9805dc8ae8de5b1550bd6525a6864c61ffad08a425 $(@D)/koreader/ffi/util.lua \
+		5567285db3712d1899338bab29b31f98d583ee755293e053ff0467710b0bb869 $(@D)/koreader/frontend/util.lua \
+		28b7ebf559e34a00d0b2226ee103588e1d41da9fef4d9e118b64b43ddd6cac2c $(@D)/koreader/frontend/luasettings.lua \
+		e07d0cce487319f32b362bfa25a4405220b05683bbb92c18c51e87b596460f9d $(@D)/koreader/frontend/docsettings.lua \
+		9b0262496086df2aee9ec7448291d21d4b9b4e9ca6d925d670936fb8e53943c3 $(@D)/koreader/frontend/apps/reader/readerui.lua \
+		b6ba5b82762c84f39ce86cea9420f13c30dac05bf593b0b3fccea6c31f19f27b $(@D)/koreader/ffi/framebuffer_mxcfb.lua \
+		1384776e270b6d93fc725dd91407433d022372d51ee7497e8e1a0310c7ac073b $(@D)/koreader/frontend/ui/uimanager.lua | sha256sum -c -
+endef
+KOREADER_EREADEROS_POST_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_POWER_PATCH
+
 # The upstream bundle includes separately licensed assets and libraries.
 # Keep every upstream notice in the installed tree and list their available
 # text notices above for Buildroot legal-info. This metadata identifies the

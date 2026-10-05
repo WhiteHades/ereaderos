@@ -1,0 +1,127 @@
+--- a/koreader/ffi/util.lua
++++ b/koreader/ffi/util.lua
+@@ -583 +583,4 @@
+-        fd_or_luafile:flush() -- flush user-space buffers to system buffers
++        local ok, err = fd_or_luafile:flush() -- flush user-space buffers first
++        if not ok then
++            return false, err
++        end
+@@ -629 +632,3 @@
+-    C.close(dirfd)
++    if C.close(dirfd) ~= 0 then
++        return false, posix.strerror()
++    end
+--- a/koreader/frontend/util.lua
++++ b/koreader/frontend/util.lua
+@@ -1151,7 +1151,18 @@
+-    file:write(data)
+-    if force_flush then
+-        ffiUtil.fsyncOpenedFile(file)
+-    end
+-    file:close()
+-    if directory_updated then
+-        ffiUtil.fsyncDirectory(filepath)
++    local ok
++    ok, err = file:write(data)
++    if ok and force_flush then
++        ok, err = ffiUtil.fsyncOpenedFile(file)
++    end
++    -- Close exactly once, even after a write or sync error. Keep the first error.
++    local closed, close_err = file:close()
++    if not ok then
++        return nil, err
++    elseif not closed then
++        return nil, close_err
++    end
++    -- A new file name must also be durable, even when backup() did not rename.
++    if force_flush or directory_updated then
++        ok, err = ffiUtil.fsyncDirectory(filepath)
++        if not ok then
++            return nil, err
++        end
+--- a/koreader/frontend/luasettings.lua
++++ b/koreader/frontend/luasettings.lua
+@@ -273 +273,4 @@
+-    util.writeToFile(dump(self.data, nil, true), self.file, true, true, directory_updated)
++    local ok, err = util.writeToFile(dump(self.data, nil, true), self.file, true, true, directory_updated)
++    if not ok then
++        return nil, err
++    end
+--- a/koreader/frontend/docsettings.lua
++++ b/koreader/frontend/docsettings.lua
+@@ -332,0 +333 @@
++    local last_err
+@@ -339 +340,3 @@
+-        if util.writeToFile(ser_data, sidecar_file, true, true, directory_updated) then
++        local saved, err = util.writeToFile(ser_data, sidecar_file, true, true, directory_updated)
++        last_err = err
++        if saved then
+@@ -369,0 +373 @@
++    return nil, last_err or "no writable metadata location"
+@@ -580,0 +585 @@
++    local last_err
+@@ -584 +589,3 @@
+-        if util.writeToFile(s_out, new_metadata_file, true, true) then
++        local saved, err = util.writeToFile(s_out, new_metadata_file, true, true)
++        last_err = err
++        if saved then
+@@ -587,0 +595 @@
++    return nil, last_err or "no writable custom metadata location"
+@@ -623 +631 @@
+-            return
++            return true
+@@ -627 +635 @@
+-    if doc_settings:hasNot("doc_props") or doc_settings:hasNot("partial_md5_checksum") then return end
++    if doc_settings:hasNot("doc_props") or doc_settings:hasNot("partial_md5_checksum") then return true end
+@@ -647 +655 @@
+-    arc_settings:flush()
++    local saved, err = arc_settings:flush()
+@@ -648,0 +657,4 @@
++    if not saved then
++        return nil, err
++    end
++    return true
+--- a/koreader/frontend/apps/reader/readerui.lua
++++ b/koreader/frontend/apps/reader/readerui.lua
+@@ -846,3 +846,7 @@
+-    DocSettings.saveSettingsArcFile(self.doc_settings, nil, true)
+-    self.doc_settings:flush()
+-    G_reader_settings:flush()
++    local archived, archive_err = DocSettings.saveSettingsArcFile(self.doc_settings, nil, true)
++    local saved, save_err = self.doc_settings:flush()
++    local global_saved, global_err = G_reader_settings:flush()
++    if not archived or not saved or not global_saved then
++        return nil, archive_err or save_err or global_err or "settings save failed"
++    end
++    return true
+@@ -852 +856,4 @@
+-    self:saveSettings()
++    local saved, err = self:saveSettings()
++    if not saved then
++        logger.warn("ReaderUI: settings save failed", err)
++    end
+@@ -855,2 +862,3 @@
+-        Notification:notify(_("Book metadata saved."))
+-    end
++        Notification:notify(saved and _("Book metadata saved.") or _("Book metadata could not be saved."))
++    end
++    return saved, err
+--- a/koreader/ffi/framebuffer_mxcfb.lua
++++ b/koreader/ffi/framebuffer_mxcfb.lua
+@@ -817 +817,4 @@
+-        self:mech_wait_update_complete(self.marker)
++        local result = self:mech_wait_update_complete(self.marker)
++        if result == nil or result < 0 then
++            return nil, "display completion wait failed"
++        end
+@@ -819 +822,4 @@
+-    end
++    elseif not self.mech_wait_update_complete then
++        return nil, "display completion wait unavailable"
++    end
++    return true
+--- a/koreader/frontend/ui/uimanager.lua
++++ b/koreader/frontend/ui/uimanager.lua
+@@ -1346 +1346 @@
+-    Screen:refreshWaitForLast()
++    return Screen:refreshWaitForLast()
