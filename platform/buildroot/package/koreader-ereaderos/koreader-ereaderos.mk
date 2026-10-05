@@ -57,6 +57,7 @@ define KOREADER_EREADEROS_INSTALL_TARGET_CMDS
 	test -f $(@D)/koreader/COPYING
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/opt
 	cp -a $(@D)/koreader $(TARGET_DIR)/opt/koreader
+	if [ "$(BR2_PACKAGE_EREADEROS_APPS)" = "y" ]; then $(RM) "$(TARGET_DIR)/opt/koreader/wmctrl"; fi
 endef
 
 $(eval $(generic-package))
