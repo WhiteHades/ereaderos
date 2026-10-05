@@ -33,16 +33,19 @@ static bool advance(struct ereaderos_power_cycle *cycle,
 static bool restore(const char *root, const struct ereaderos_power_hooks *hooks,
     struct ereaderos_power_cycle *cycle)
 {
-    bool restored = true;
+    bool kernel_restored = !cycle->kernel_cancel_uncertain;
     if (cycle->kernel.transaction &&
-        ereaderos_power_kernel_cancel(cycle->kernel.transaction, &cycle->kernel) != EREAD_KERNEL_OK)
-        restored = false;
-    if (hooks->restore(hooks->context) != 0) restored = false;
+        ereaderos_power_kernel_cancel(cycle->kernel.transaction, &cycle->kernel) != EREAD_KERNEL_OK) {
+        cycle->kernel_cancel_uncertain = true;
+        kernel_restored = false;
+    }
+    bool light_restored = true;
     struct ereaderos_frontlight_result hw = {0};
     if (cycle->light.transaction &&
         ereaderos_power_light_restore(root, cycle->light.transaction, &cycle->light, &hw) != EREAD_LIGHT_OK)
-        restored = false;
-    return restored;
+        light_restored = false;
+    if (!kernel_restored || !light_restored) return false;
+    return hooks->restore(hooks->context) == 0;
 }
 
 enum ereaderos_power_cycle_error ereaderos_power_cycle_recover(
@@ -90,7 +93,10 @@ enum ereaderos_power_cycle_error ereaderos_power_cycle_run(
         if (!advance(cycle, &rules, EREAD_POWER_CANCEL)) goto failed;
     } else {
         if (!advance(cycle, &rules, EREAD_POWER_WAKE_READY)) goto failed;
-        if (ereaderos_power_kernel_enter(token, &cycle->kernel) != EREAD_KERNEL_OK) goto failed;
+        if (ereaderos_power_kernel_enter(token, &cycle->kernel) != EREAD_KERNEL_OK) {
+            cycle->kernel_cancel_uncertain = true;
+            goto failed;
+        }
         if (!advance(cycle, &rules, EREAD_POWER_SUSPEND_RETURNED)) goto failed;
     }
     if (!restore(root, hooks, cycle)) goto restoration_failed;

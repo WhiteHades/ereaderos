@@ -21,6 +21,7 @@ struct ereaderos_power_cycle {
     struct ereaderos_power_light light;
     struct ereaderos_power_kernel kernel;
     enum ereaderos_power_stage failed_stage;
+    bool kernel_cancel_uncertain;
 };
 
 void ereaderos_power_cycle_init(struct ereaderos_power_cycle *cycle);
@@ -28,9 +29,16 @@ void ereaderos_power_cycle_init(struct ereaderos_power_cycle *cycle);
  * Hooks return zero ONLY on verified completion; nonzero aborts preparation.
  * Save must report durable results; drain must confirm panel completion;
  * verify_wake must qualify actual board wake sources. Restore is idempotent
- * and undoes partially acquired app/display/network/input state. Native light
- * restoration is performed even if that hook fails. No callback may mutate
- * cycle, transfer storage ownership or recursively invoke this interface.
+ * and undoes partially acquired app/display/network/input state. It may
+ * release application quiescence only after all such state is verified ready,
+ * and returns zero only after that confirmation. The cycle cancels the kernel
+ * lease and verifies native light restoration before calling Restore. A failed
+ * native restoration suppresses that callback and retains recovery state. If
+ * kernel cancellation or entry reports an error after consuming its descriptor,
+ * the cycle keeps cancellation uncertain and suppresses Restore in recovery;
+ * this interface cannot safely revalidate that consumed kernel lease. A failed
+ * callback does not prevent native hardware restoration. No callback may
+ * mutate cycle, transfer storage ownership or recursively invoke this interface.
  *
  * Run synchronously in the supervised worker required by power-kernel.h.
  * All preparation callbacks need bounded execution and cancellation there.
