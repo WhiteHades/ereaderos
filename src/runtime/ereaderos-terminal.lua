@@ -75,6 +75,12 @@ local function run_terminal()
     G_reader_settings = require("luasettings"):open(
         DataStorage:getDataDir() .. "/settings.reader.lua")
 
+    -- Keep key labels stable and avoid two immediate highlight repaints per tap.
+    -- This profile is isolated from reading settings; preserve an explicit choice.
+    if G_reader_settings:readSetting("flash_keyboard") == nil then
+        G_reader_settings:saveSetting("flash_keyboard", false)
+    end
+
     local language = G_reader_settings:readSetting("language")
     local gettext = require("gettext")
     if language then
