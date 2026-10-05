@@ -181,20 +181,8 @@ reopen:
         if(!program) { result=125; break; }
         fprintf(stderr,"ereaderos-home: starting action=%d program=%s\n",
                 selected,program);
-        {
-            static const char *const opening[] = {
-                "Opening book...", "Opening Books...", "Opening Terminal...",
-                "Opening Files...", "Opening Settings..."
-            };
-            if(selected==EREADEROS_TERMINAL)
-                ereaderos_launch_mark("terminal_opening_draw_begin");
-            if(ereaderos_display_draw(opening[selected],enabled)<0) {
-                result=125;
-                break;
-            }
-            if(selected==EREADEROS_TERMINAL)
-                ereaderos_launch_mark("terminal_opening_draw_return");
-        }
+        /* The completed Home frame stays visible until the app draws. A second
+         * status refresh would delay handover without preparing any resource. */
         if(ereaderos_input_close(&input)<0) { result=125; break; }
         if(ereaderos_display_close()<0) { display_open=0; result=125; break; }
         display_open=0;
