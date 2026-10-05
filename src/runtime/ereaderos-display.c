@@ -199,7 +199,7 @@ static int validate_layout(struct ereaderos_geometry *geometry)
         fb_state.font_w == 0 || fb_state.font_h == 0 || rows == 0 || cols == 0)
         return -ERANGE;
     if (fb_state.screen_width > INT_MAX || fb_state.screen_height > INT_MAX ||
-        rows > SHRT_MAX || cols < 30)
+        rows > SHRT_MAX || cols < 22)
         return -ERANGE;
 
     needed_height = (uint64_t)rows * (uint64_t)fb_state.font_h;
@@ -266,7 +266,8 @@ int ereaderos_display_open(struct ereaderos_geometry *geometry)
     }
 
     memset(&base_config, 0, sizeof(base_config));
-    base_config.fontmult = 4;
+    /* On the measured 300 DPI PW4 this gives 48 pixel text cells. */
+    base_config.fontmult = 6;
     base_config.is_centered = true;
     base_config.is_quiet = true;
     base_config.no_viewport = true;

@@ -84,7 +84,7 @@ int main(int argc, char **argv)
     struct sigaction action;
     size_t filled=0;
     double deadline=0;
-    char status[96]="Choose reading or a tool.";
+    char status[96]="Ready to read.";
     int result=0, display_open=0, cleanup_confirmed=0;
     unsigned int enabled;
     if(parse_options(argc,argv,&o)<0) {
@@ -166,7 +166,7 @@ reopen:
         if(stop_signal) break;
         if(selected<0) continue;
         if(!(enabled&(1U<<(unsigned int)selected))) {
-            (void)snprintf(status,sizeof(status),"This action is unavailable.");
+            (void)snprintf(status,sizeof(status),"Action unavailable.");
             if(ereaderos_display_draw(status,enabled)<0) { result=125; break; }
             continue;
         }
@@ -206,9 +206,9 @@ reopen:
             result=125; goto done;
         }
         if(result || stop_signal) goto done;
-        if(selected==0) (void)snprintf(status,sizeof(status),"Choose reading or a tool.");
+        if(selected==0) (void)snprintf(status,sizeof(status),"Ready to read.");
         else if(selected==126 || selected==127)
-            (void)snprintf(status,sizeof(status),"App unavailable. Check files.");
+            (void)snprintf(status,sizeof(status),"App unavailable.");
         else (void)snprintf(status,sizeof(status),"App exited with code %d.",selected);
         goto reopen;
     }
