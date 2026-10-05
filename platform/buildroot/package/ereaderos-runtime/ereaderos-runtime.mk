@@ -76,7 +76,12 @@ define EREADEROS_RUNTIME_BUILD_CMDS
 	$(EREADEROS_RUNTIME_CC) -fPIC -shared -I$(@D) \
 		-Wl,-soname,libereaderos-frontlight.so \
 		$(@D)/ereaderos-frontlight.c $(@D)/ereaderos-hardware.c \
+		$(@D)/ereaderos-device-profile.c \
 		-o $(@D)/libereaderos-frontlight.so; \
+	$(EREADEROS_RUNTIME_CC) -static -I$(@D) \
+		$(@D)/ereaderos-device-profile-cli.c $(@D)/ereaderos-device-profile.c \
+		$(@D)/ereaderos-frontlight.c $(@D)/ereaderos-hardware.c \
+		-o $(@D)/ereaderos-device-profile; \
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) \
 		$(@D)/ereaderos-wifi-cli.c $(@D)/ereaderos-wifi.c \
 		-o $(@D)/ereaderos-wifi; \
@@ -90,6 +95,8 @@ define EREADEROS_RUNTIME_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/bin/ereaderos-frontlight
 	$(INSTALL) -D -m 0755 $(@D)/libereaderos-frontlight.so \
 		$(TARGET_DIR)/usr/lib/ereaderos/libereaderos-frontlight.so; \
+	$(INSTALL) -D -m 0755 $(@D)/ereaderos-device-profile \
+		$(TARGET_DIR)/usr/bin/ereaderos-device-profile; \
 	$(INSTALL) -D -m 0755 $(@D)/ereaderos-wifi \
 		$(TARGET_DIR)/usr/bin/ereaderos-wifi; \
 	$(EREADEROS_RUNTIME_INSTALL_NATIVE_UI_CMDS)
