@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+config BR2_PACKAGE_JETBRAINS_MONO_EREADEROS
+	bool "JetBrains Mono interface fonts for ereaderOS"
+	depends on BR2_PACKAGE_KOREADER_EREADEROS
+	help
+	  Install only the four pinned JetBrains Mono faces used by ereaderOS
+	  interface and Terminal adapters, plus their SIL Open Font License.
