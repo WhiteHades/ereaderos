@@ -29,8 +29,23 @@ define KOREADER_EREADEROS_EXTRACT_CMDS
 	$(UNZIP) $(KOREADER_EREADEROS_DL_DIR)/$(KOREADER_EREADEROS_SOURCE) -d $(@D)
 endef
 
+# Verify the exact release source before and after the local canvas patch.
+# Do this during the build, avoiding digest and transformation work at launch.
+define KOREADER_EREADEROS_VERIFY_CANVAS_SOURCE
+	printf '%s  %s\n' \
+		1412e64a4e957d63ef3fe1a6d9c32ce8032e0504c8716d8a3a8eae2612bfefd3 \
+		$(@D)/koreader/frontend/document/canvascontext.lua | sha256sum -c -
+endef
+KOREADER_EREADEROS_PRE_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_CANVAS_SOURCE
 
-# The intact upstream tree includes separately licensed assets and libraries.
+define KOREADER_EREADEROS_VERIFY_CANVAS_PATCH
+	printf '%s  %s\n' \
+		783d6785db3d34b3f2a18d00671b762cf96fd91aa00c27db31ec5846fc7b25c3 \
+		$(@D)/koreader/frontend/document/canvascontext.lua | sha256sum -c -
+endef
+KOREADER_EREADEROS_POST_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_CANVAS_PATCH
+
+# The upstream bundle includes separately licensed assets and libraries.
 # Keep every upstream notice in the installed tree and list their available
 # text notices above for Buildroot legal-info. This metadata identifies the
 # main KOReader application license; the bundle's notices remain authoritative
