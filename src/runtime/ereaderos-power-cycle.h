@@ -1,0 +1,54 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef EREADEROS_POWER_CYCLE_H
+#define EREADEROS_POWER_CYCLE_H
+#include "ereaderos-power-policy.h"
+#include "ereaderos-power-light.h"
+#include "ereaderos-power-kernel.h"
+
+enum ereaderos_power_cycle_error {
+    EREAD_CYCLE_OK, EREAD_CYCLE_ARGUMENT, EREAD_CYCLE_BUSY,
+    EREAD_CYCLE_BLOCKED, EREAD_CYCLE_ACTION, EREAD_CYCLE_RESTORE
+};
+struct ereaderos_power_hooks {
+    int (*save)(void *context);
+    int (*drain)(void *context);
+    int (*verify_wake)(void *context);
+    int (*restore)(void *context);
+    void *context;
+};
+struct ereaderos_power_cycle {
+    struct ereaderos_power_state state;
+    struct ereaderos_power_light light;
+    struct ereaderos_power_kernel kernel;
+    enum ereaderos_power_stage failed_stage;
+};
+
+void ereaderos_power_cycle_init(struct ereaderos_power_cycle *cycle);
+/* Caller owns initialized storage and exclusive power/display/app control.
+ * Hooks return zero ONLY on verified completion; nonzero aborts preparation.
+ * Save must report durable results; drain must confirm panel completion;
+ * verify_wake must qualify actual board wake sources. Restore is idempotent
+ * and undoes partially acquired app/display/network/input state. Native light
+ * restoration is performed even if that hook fails. No callback may mutate
+ * cycle, transfer storage ownership or recursively invoke this interface.
+ *
+ * Run synchronously in the supervised worker required by power-kernel.h.
+ * All preparation callbacks need bounded execution and cancellation there.
+ * Policy is copied at entry; the owner serializes storage/development-policy
+ * changes until return, or has its callbacks reject the pending preparation.
+ * prepare_only executes complete preparation/restoration without entering
+ * kernel sleep. This mode proves handover, not suspend. Run consumes a unique
+ * policy token; failed restoration retains FAULT and snapshots for recover.
+ * The caller retains storage, hooks/context and trusted root through recovery.
+ * Recover retries restoration without recapture or another suspend attempt.
+ * Never reinitialize an occupied/faulted cycle to discard recovery state.
+ * No heap allocation. Root defaults to /sys; qualification roots use native I/O.
+ */
+[[nodiscard]] enum ereaderos_power_cycle_error ereaderos_power_cycle_run(
+    const char *root, bool manual, bool prepare_only,
+    const struct ereaderos_power_policy *policy,
+    const struct ereaderos_power_hooks *hooks, struct ereaderos_power_cycle *cycle);
+[[nodiscard]] enum ereaderos_power_cycle_error ereaderos_power_cycle_recover(
+    const char *root, const struct ereaderos_power_hooks *hooks,
+    struct ereaderos_power_cycle *cycle);
+#endif
