@@ -31,6 +31,7 @@ struct ereaderos_power_owner {
     uint64_t wake_delay_seconds;
     const char *root; /* Borrowed and stable through run/recovery. */
     const struct ereaderos_power_owner_platform *platform; /* Borrowed. */
+    const volatile sig_atomic_t *cancelled; /* Borrowed worker signal flag. */
     enum ereaderos_power_owner_app app_state;
     enum ereaderos_app_power_error last_ipc_error;
     enum ereaderos_power_alarm_error last_alarm_error;
@@ -82,6 +83,18 @@ struct ereaderos_power_owner {
     const struct ereaderos_power_policy *policy,
     const struct ereaderos_power_owner_platform *platform,
     struct ereaderos_power_owner *owner);
+/* Same ownership and supervision contract as run. NULL preserves legacy
+ * behavior. A non-NULL flag stays alive through run/recovery and must not be
+ * reset during preparation. Cancellation prevents new SAVE/DRAIN requests;
+ * restoration and recovery deliberately ignore it. CANCELLED never hides
+ * native or IPC uncertainty: failed cleanup still retains FAULT.
+ */
+[[nodiscard]] enum ereaderos_power_cycle_error ereaderos_power_owner_run_cancel(
+    const char *root, bool manual, bool prepare_only, uint64_t wake_delay_seconds,
+    const struct ereaderos_power_policy *policy,
+    const struct ereaderos_power_owner_platform *platform,
+    struct ereaderos_power_owner *owner,
+    const volatile sig_atomic_t *cancelled);
 [[nodiscard]] enum ereaderos_power_cycle_error ereaderos_power_owner_recover(
     struct ereaderos_power_owner *owner);
 

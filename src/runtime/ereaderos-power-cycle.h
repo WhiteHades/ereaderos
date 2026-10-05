@@ -4,10 +4,12 @@
 #include "ereaderos-power-policy.h"
 #include "ereaderos-power-light.h"
 #include "ereaderos-power-kernel.h"
+#include <signal.h>
 
 enum ereaderos_power_cycle_error {
     EREAD_CYCLE_OK, EREAD_CYCLE_ARGUMENT, EREAD_CYCLE_BUSY,
-    EREAD_CYCLE_BLOCKED, EREAD_CYCLE_ACTION, EREAD_CYCLE_RESTORE
+    EREAD_CYCLE_BLOCKED, EREAD_CYCLE_ACTION, EREAD_CYCLE_RESTORE,
+    EREAD_CYCLE_CANCELLED
 };
 struct ereaderos_power_hooks {
     int (*save)(void *context);
@@ -56,6 +58,20 @@ void ereaderos_power_cycle_init(struct ereaderos_power_cycle *cycle);
     const char *root, bool manual, bool prepare_only,
     const struct ereaderos_power_policy *policy,
     const struct ereaderos_power_hooks *hooks, struct ereaderos_power_cycle *cycle);
+/* Cancellation belongs to the supervising worker. The borrowed signal-safe
+ * scalar stays alive through run; only its signal handler may set it during
+ * preparation. Observe it between preparation actions, including immediately
+ * before kernel entry. Do not reset it during a run. A signal after that final
+ * check cannot revoke an already committed syscall. Repeated non-SA_RESTART
+ * interrupts and external deadlines remain the supervisor's responsibility.
+ * Cancellation never skips restoration; failed restoration retains FAULT.
+ * CANCELLED means preparation stopped and verified restoration finished.
+ */
+[[nodiscard]] enum ereaderos_power_cycle_error ereaderos_power_cycle_run_cancel(
+    const char *root, bool manual, bool prepare_only,
+    const struct ereaderos_power_policy *policy,
+    const struct ereaderos_power_hooks *hooks, struct ereaderos_power_cycle *cycle,
+    const volatile sig_atomic_t *cancelled);
 [[nodiscard]] enum ereaderos_power_cycle_error ereaderos_power_cycle_recover(
     const char *root, const struct ereaderos_power_hooks *hooks,
     struct ereaderos_power_cycle *cycle);

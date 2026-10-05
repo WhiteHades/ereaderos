@@ -37,9 +37,16 @@ static bool remaining(struct ereaderos_power_owner *owner, unsigned *out)
     return true;
 }
 
+static bool cancellation_requested(const struct ereaderos_power_owner *owner)
+{
+    return owner->cancelled && *owner->cancelled != 0;
+}
+
 static int request(struct ereaderos_power_owner *owner, uint16_t operation)
 {
     unsigned budget;
+    if (operation != EREAD_APP_RESTORE && cancellation_requested(owner))
+        return -1;
     if (owner->app_state == EREAD_OWNER_APP_UNCERTAIN ||
         owner->app_state == EREAD_OWNER_APP_STOPPED ||
         !owner->next_request || owner->next_request > INT32_MAX ||
@@ -88,12 +95,14 @@ static int verify_wake(void *context)
 {
     struct ereaderos_power_owner *owner = context;
     unsigned budget;
-    if (!remaining(owner, &budget)) return -1;
+    if (cancellation_requested(owner) || !remaining(owner, &budget)) return -1;
     owner->last_alarm_error = ereaderos_power_alarm_arm(owner->root,
         owner->cycle.state.transaction, owner->wake_delay_seconds, &owner->alarm);
-    if (owner->last_alarm_error != EREAD_POWER_ALARM_OK) return -1;
+    if (owner->last_alarm_error != EREAD_POWER_ALARM_OK ||
+        cancellation_requested(owner)) return -1;
     if (owner->platform && owner->platform->verify_wake(owner->platform->context) != 0)
         return -1;
+    if (cancellation_requested(owner)) return -1;
     uint64_t seconds;
     owner->last_alarm_error = ereaderos_power_alarm_verify(owner->root,
         owner->cycle.state.transaction, &owner->alarm, &seconds);
@@ -124,11 +133,12 @@ static struct ereaderos_power_hooks hooks(struct ereaderos_power_owner *owner)
     return (struct ereaderos_power_hooks){save, drain, verify_wake, restore, owner};
 }
 
-enum ereaderos_power_cycle_error ereaderos_power_owner_run(
+enum ereaderos_power_cycle_error ereaderos_power_owner_run_cancel(
     const char *root, bool manual, bool prepare_only, uint64_t wake_delay_seconds,
     const struct ereaderos_power_policy *policy,
     const struct ereaderos_power_owner_platform *platform,
-    struct ereaderos_power_owner *owner)
+    struct ereaderos_power_owner *owner,
+    const volatile sig_atomic_t *cancelled)
 {
     if (!owner || !policy || wake_delay_seconds < EREAD_POWER_ALARM_MIN_DELAY_SECONDS ||
         wake_delay_seconds > EREAD_POWER_ALARM_MAX_DELAY_SECONDS)
@@ -141,11 +151,24 @@ enum ereaderos_power_cycle_error ereaderos_power_owner_run(
     /* Reserve all three IDs before touching hardware or sending SAVE. */
     if (!owner->next_request || owner->next_request > (uint32_t)INT32_MAX - 2)
         return EREAD_CYCLE_ARGUMENT;
+    if (cancelled && *cancelled) return EREAD_CYCLE_CANCELLED;
     owner->root = root;
     owner->platform = platform;
     owner->wake_delay_seconds = wake_delay_seconds;
+    owner->cancelled = cancelled;
     struct ereaderos_power_hooks callbacks = hooks(owner);
-    return ereaderos_power_cycle_run(root, manual, prepare_only, policy, &callbacks, &owner->cycle);
+    return ereaderos_power_cycle_run_cancel(root, manual, prepare_only, policy,
+                                            &callbacks, &owner->cycle, cancelled);
+}
+
+enum ereaderos_power_cycle_error ereaderos_power_owner_run(
+    const char *root, bool manual, bool prepare_only, uint64_t wake_delay_seconds,
+    const struct ereaderos_power_policy *policy,
+    const struct ereaderos_power_owner_platform *platform,
+    struct ereaderos_power_owner *owner)
+{
+    return ereaderos_power_owner_run_cancel(root, manual, prepare_only,
+        wake_delay_seconds, policy, platform, owner, NULL);
 }
 
 enum ereaderos_power_cycle_error ereaderos_power_owner_recover(
