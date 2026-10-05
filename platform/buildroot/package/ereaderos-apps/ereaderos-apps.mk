@@ -3,7 +3,7 @@
 # ereaderOS reader and standalone Terminal application integration
 ################################################################################
 
-EREADEROS_APPS_VERSION = 3
+EREADEROS_APPS_VERSION = 4
 EREADEROS_APPS_SITE = $(BR2_EXTERNAL_EREADEROS_PATH)/../../src/runtime
 EREADEROS_APPS_SITE_METHOD = local
 EREADEROS_APPS_LICENSE = AGPL-3.0-or-later
@@ -23,6 +23,7 @@ define EREADEROS_APPS_BUILD_CMDS
 endef
 
 define EREADEROS_APPS_INSTALL_TARGET_CMDS
+	mkdir -p $(TARGET_DIR)/mnt/us
 	$(INSTALL) -D -m 0755 $(@D)/ereaderos-start \
 		$(TARGET_DIR)/usr/bin/ereaderos-start
 	$(INSTALL) -D -m 0755 $(@D)/bookos-reader \

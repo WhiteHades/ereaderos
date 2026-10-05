@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-EREADEROS_RUNTIME_VERSION = pilot31
+EREADEROS_RUNTIME_VERSION = pilot32
 EREADEROS_RUNTIME_SITE = $(BR2_EXTERNAL_EREADEROS_PATH)/../../src/runtime
 EREADEROS_RUNTIME_SITE_METHOD = local
 EREADEROS_RUNTIME_LICENSE = GPL-3.0-or-later
@@ -93,6 +93,9 @@ define EREADEROS_RUNTIME_BUILD_CMDS
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) \
 		$(@D)/ereaderos-wifi-cli.c $(@D)/ereaderos-wifi.c \
 		-o $(@D)/ereaderos-wifi; \
+	$(EREADEROS_RUNTIME_CC) -static -I$(@D) \
+		$(@D)/ereaderos-storage-cli.c $(@D)/ereaderos-storage.c \
+		-o $(@D)/ereaderos-storage; \
 	$(EREADEROS_RUNTIME_BUILD_NATIVE_UI_CMDS)
 endef
 
@@ -109,6 +112,8 @@ define EREADEROS_RUNTIME_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/bin/ereaderos-device-profile; \
 	$(INSTALL) -D -m 0755 $(@D)/ereaderos-wifi \
 		$(TARGET_DIR)/usr/bin/ereaderos-wifi; \
+	$(INSTALL) -D -m 0755 $(@D)/ereaderos-storage \
+		$(TARGET_DIR)/usr/bin/ereaderos-storage; \
 	$(EREADEROS_RUNTIME_INSTALL_NATIVE_UI_CMDS)
 endef
 
