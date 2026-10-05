@@ -79,7 +79,7 @@ define EREADEROS_RUNTIME_BUILD_CMDS
 		$(@D)/ereaderos-device-profile.c \
 		$(@D)/ereaderos-power-policy.c $(@D)/ereaderos-power-light.c \
 		$(@D)/ereaderos-power-kernel.c \
-		$(@D)/ereaderos-power-cycle.c \
+		$(@D)/ereaderos-power-cycle.c $(@D)/ereaderos-power-app-ipc.c \
 		-o $(@D)/libereaderos-frontlight.so; \
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) \
 		$(@D)/ereaderos-device-profile-cli.c $(@D)/ereaderos-device-profile.c \
