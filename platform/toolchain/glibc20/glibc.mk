@@ -26,7 +26,7 @@ override THUMB_PATCH_SHA := cb6e40dccfdb5442436ca83b56ef90ebc00452884366832fa342
 override GCC10_PATCH := $(RECIPE_DIR)/patches/0002-gcc-version-detection.patch
 override GCC10_PATCH_SHA := b20c8b903900ec89c9ba8d3c4ba191dcd1ab563682aeac0e4b9c1cc5eb0ac28c
 
-override TOOLCHAIN_ROOT := $(PROJECT_ROOT)/build/c23-toolchain-v1/arm-kindlehf-linux-gnueabihf
+override TOOLCHAIN_ROOT := $(PROJECT_ROOT)/build/c23-toolchain-v2/arm-kindlehf-linux-gnueabihf
 override TOOLCHAIN_BIN := $(TOOLCHAIN_ROOT)/bin
 override TARGET := arm-kindlehf-linux-gnueabihf
 override CC := $(TOOLCHAIN_BIN)/$(TARGET)-gcc
