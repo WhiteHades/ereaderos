@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-EREADEROS_RUNTIME_VERSION = pilot28
+EREADEROS_RUNTIME_VERSION = pilot29
 EREADEROS_RUNTIME_SITE = $(BR2_EXTERNAL_EREADEROS_PATH)/../../src/runtime
 EREADEROS_RUNTIME_SITE_METHOD = local
 EREADEROS_RUNTIME_LICENSE = GPL-3.0-or-later
@@ -97,6 +97,8 @@ define EREADEROS_RUNTIME_BUILD_CMDS
 endef
 
 define EREADEROS_RUNTIME_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0644 $(@D)/COPYING \
+		$(TARGET_DIR)/usr/share/licenses/ereaderos-runtime/COPYING
 	$(INSTALL) -D -m 0755 $(@D)/ereaderos-session \
 		$(TARGET_DIR)/usr/bin/ereaderos-session
 	$(INSTALL) -D -m 0755 $(@D)/ereaderos-frontlight \
