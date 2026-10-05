@@ -1,10 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef EREADEROS_HOME_H
 #define EREADEROS_HOME_H
+#include "ereaderos-c23.h"
 #include <linux/input.h>
 
 #define EREADEROS_ACTION_COUNT 6
 #define EREADEROS_TOUCH_SLOTS 16
+
+static_assert(EREADEROS_ACTION_COUNT <= sizeof(unsigned int) * CHAR_BIT,
+              "every action must fit the enabled action mask");
 
 enum ereaderos_action {
     EREADEROS_CONTINUE, EREADEROS_BOOKS, EREADEROS_TERMINAL,

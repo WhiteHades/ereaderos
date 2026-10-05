@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef EREADEROS_FRONTLIGHT_H
 #define EREADEROS_FRONTLIGHT_H
+#include "ereaderos-c23.h"
 
 enum ereaderos_frontlight_error {
     EREAD_FL_OK = 0,
@@ -34,6 +35,9 @@ struct ereaderos_frontlight_result {
     int level;
 };
 
+static_assert(sizeof(struct ereaderos_frontlight_result) == 10 * sizeof(int),
+              "frontlight result must preserve the LuaJIT FFI layout");
+
 /* Explicitly selected PW4 me9 day profile, not device auto detection.
  * The caller must establish the supported model/profile before using this
  * interface. The kernel maximum must be 2047 and current brightness must
@@ -41,7 +45,7 @@ struct ereaderos_frontlight_result {
  * fixture roots exercise identical path checks. No LIPC or vendor utility
  * calls, mode changes, power operations, or persistent configuration writes.
  * Return 0 on verified success, -1 on failure. */
-int ereaderos_frontlight_pw4_day_get(const char *sysfs_root,
+[[nodiscard]] int ereaderos_frontlight_pw4_day_get(const char *sysfs_root,
                                     struct ereaderos_frontlight_result *out);
 
 /* Legal logical levels are 0..24. A possibly-applied failed write gets one
@@ -51,7 +55,7 @@ int ereaderos_frontlight_pw4_day_get(const char *sysfs_root,
  * Success is the only permission to commit
  * an application cache/event. Inspect outcome after any error; process kill
  * or power loss cannot execute an in-process rollback. */
-int ereaderos_frontlight_pw4_day_set(const char *sysfs_root, int level,
+[[nodiscard]] int ereaderos_frontlight_pw4_day_set(const char *sysfs_root, int level,
                                     struct ereaderos_frontlight_result *out);
 
 #endif

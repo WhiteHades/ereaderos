@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef EREADEROS_SESSION_H
 #define EREADEROS_SESSION_H
+#include "ereaderos-c23.h"
 
 /* Private manager protocol. Confirmation covers process-tree teardown, not
  * persistent hardware state. A consumer requires this byte followed by EOF

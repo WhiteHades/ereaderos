@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef EREAD_EROS_HARDWARE_H
 #define EREAD_EROS_HARDWARE_H
+#include "ereaderos-c23.h"
 
 enum ereaderos_hardware_error {
     EREAD_HARDWARE_OK = 0,
@@ -51,7 +52,7 @@ struct ereaderos_pw4_backlight {
  * Returns 0 when all three fields are valid, -1 otherwise. On partial failure,
  * each field's error remains independently available in `out`.
  */
-int ereaderos_hardware_read_pw4_battery(const char *sysfs_root,
+[[nodiscard]] int ereaderos_hardware_read_pw4_battery(const char *sysfs_root,
                                         struct ereaderos_pw4_battery *out);
 
 /* Read /sys/class/backlight/bl/{brightness,actual_brightness,max_brightness}
@@ -61,7 +62,7 @@ int ereaderos_hardware_read_pw4_battery(const char *sysfs_root,
  * their cross-field range cannot be established; a level's own read/parse
  * error takes precedence. A field value is meaningful only when its error is
  * OK. */
-int ereaderos_hardware_read_pw4_backlight(const char *sysfs_root,
+[[nodiscard]] int ereaderos_hardware_read_pw4_backlight(const char *sysfs_root,
                                           struct ereaderos_pw4_backlight *out);
 
 #endif
