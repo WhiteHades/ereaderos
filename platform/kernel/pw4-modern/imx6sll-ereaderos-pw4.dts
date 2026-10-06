@@ -105,3 +105,8 @@
 		>;
 	};
 };
+
+/* Preserve the published PW4 external watchdog reset selection. */
+&wdog1 {
+	fsl,ext-reset-output;
+};

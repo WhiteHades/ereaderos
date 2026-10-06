@@ -12,18 +12,20 @@
   },
   "board": {
     "source": "imx6sll-ereaderos-pw4.dts",
-    "sha256": "cbc182d81869f393d210542bbb73efa12735fced7b1a108600d0e8c8efacd4de",
+    "sha256": "deb00f710be9b0b084c44abe3bc27966117cb6f3ca05bd92e5077f549277d60a",
     "scope": [
       "512MiB RAM",
       "UART1",
       "native USDHC2 eMMC",
       "I2C1 at 0x021a0000",
       "I2C2 at 0x021a4000",
-      "I2C3 at 0x021a8000"
+      "I2C3 at 0x021a8000",
+      "WDOG1 external reset selection from published Rex board"
     ],
     "epdc_and_pxp_enabled": false,
     "i2c_clock_frequency_hz": 375000,
-    "peripheral_driver_bindings_enabled": false
+    "peripheral_driver_bindings_enabled": false,
+    "watchdog_reset_scope": "Modern binding translation only. No new pinmux or timeout policy; physical reset routing and recovery are not qualified."
   },
   "display": {
     "repository": "https://github.com/nxp-imx/linux-imx",
