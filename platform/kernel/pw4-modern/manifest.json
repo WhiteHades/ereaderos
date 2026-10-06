@@ -87,5 +87,27 @@
     "Actual I2C_RDWR reads modeled PMIC, touch and charger identities; missing address returns ENXIO",
     "Same kernel and initramfs pass read-only native eMMC system mount with I2C enabled"
   ],
-  "installer_ready": false
+  "installer_ready": false,
+  "usb": {
+    "phy_source": "drivers/usb/phy/phy-mxs-usb.c",
+    "native_base_sha256": "8a4a7d6ab1948c1953a0dd814d7a5b33bd184e6f30759d857beba42ed192e7c9",
+    "pw4_supply_patch": "patches/0007-usb-phy-preserve-pw4-supply.patch",
+    "pw4_supply_patch_sha256": "59a346b8a4e6e3b98c3db5218f7a9c76cedb8dc17e31937b4313083d3f64026e",
+    "native_source_sha256": "d550bce115c75828b81978b7cf57ee1b3849a07c2c237da5f2ce1a37421c867f",
+    "machine_compatible": "amzn,imx6sll-rex",
+    "phy_supply": "BD71827 LDO3",
+    "stock_phy_microvolt": 3000000,
+    "other_board_default_microvolt": 3200000,
+    "voltage_error_policy": "Refuse PHY registration when regulator_set_voltage fails",
+    "mode": "peripheral",
+    "host_core_required": false,
+    "modern_calibration": {
+      "tx_cal_45_dp_ohms": 45,
+      "tx_cal_45_dn_ohms": 45,
+      "tx_d_cal_percent": 119
+    },
+    "model_qualified": true,
+    "model_scope": "Native PMIC and regulator bind; PHY supply3000000; ChipIdea UDC registration; voltage error refusal. USB host enumeration and physical signaling are separate.",
+    "hardware_qualified": false
+  }
 }
