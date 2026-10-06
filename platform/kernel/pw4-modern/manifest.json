@@ -1,0 +1,51 @@
+{
+  "schema": "ereaderos.pw4-modern-kernel-inputs.v1",
+  "stage": "bringup",
+  "hardware_qualified": false,
+  "kernel": {
+    "version": "7.2.9",
+    "git_repository": "https://github.com/gregkh/linux",
+    "git_commit": "5fce161649b4d779d1b76d9fcd52dc77779774b8",
+    "archive": "linux-7.2.9.tar.xz",
+    "archive_sha256": "b4c5dfbe51a364a6c7f03869200f88c8e1f77403539005f14b7fc6bc91b8d8ba",
+    "language_policy": "Use the upstream kernel supported build mode"
+  },
+  "board": {
+    "source": "imx6sll-ereaderos-pw4.dts",
+    "sha256": "770aad14e7882210a8182b1bb89c6c4d12bcdd62ef95a5b22e7e4cc027e3d6e2",
+    "scope": [
+      "512MiB RAM",
+      "UART1",
+      "native USDHC2 eMMC"
+    ],
+    "epdc_and_pxp_enabled": false
+  },
+  "display": {
+    "repository": "https://github.com/nxp-imx/linux-imx",
+    "tag": "lf-6.18.37-2.1.0",
+    "git_commit": "6e694eda40aabd6671fca82b5416dbd76beeebb9",
+    "epdc_source": "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c",
+    "epdc_source_sha256": "5827e2ad81e2467f51628d002aee29546230d85d05a5ad3dba7f7a0afaafe54d",
+    "pxp_source": "drivers/dma/pxp/pxp_dma_v3.c",
+    "pxp_source_sha256": "57b8b53877aed1d48192d81db02beb933ac0d6c144d30769d4732b83ffd8f16d",
+    "gpio_patch": "patches/0001-epdc-use-managed-gpio-descriptor.patch",
+    "gpio_patch_sha256": "174849b32c2a28eac84ae41ac78bc82b05a5a1f2a49023c4eb49adb4bb1f6b8f",
+    "patched_epdc_source_sha256": "3e7cdb57fc7717ae0fce3ce683fc54dbf0aac0b8a05eac6b865d0ce5161f4b66",
+    "native_kernel_helpers": [
+      "cfbfillrect.c",
+      "cfbcopyarea.c",
+      "cfbimgblt.c"
+    ],
+    "runtime_qualified": false
+  },
+  "verification_scope": [
+    "PW4 board description compiled and decoded",
+    "Native eMMC system partition mounted in direct emulator boot",
+    "Same modern kernel reached system partition through emulated vendor U Boot bootz",
+    "Original NXP EPDC and PXP sources compiled",
+    "GPIO descriptor port removes obsolete GPIO getter from strict symbol check",
+    "Five real display and framebuffer modules pass strict kernel MODPOST and link",
+    "All five modules load and unload normally in emulator with their hardware nodes disabled"
+  ],
+  "installer_ready": false
+}

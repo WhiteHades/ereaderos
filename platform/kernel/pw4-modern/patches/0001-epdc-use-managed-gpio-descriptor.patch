@@ -1,0 +1,61 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -32,8 +32,7 @@
+ #include <linux/pm_runtime.h>
+ #include <linux/mxcfb.h>
+ #include <linux/mxcfb_epdc.h>
+-#include <linux/gpio.h>
+-#include <linux/of_gpio.h>
++#include <linux/gpio/consumer.h>
+ #include <linux/mfd/syscon.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/driver.h>
+@@ -5035,7 +5034,7 @@
+ 	struct device_node *node;
+ 	phandle phandle;
+ 	u32 out_val[3];
+-	int enable_gpio;
++	struct gpio_desc *enable_gpio;
+ 	unsigned short *wk_p;
+ 
+ 	if (!np)
+@@ -5074,26 +5073,19 @@
+ 			1 << fb_data->req_bit, 0);
+ 	}
+ 
+-	if (of_find_property(np, "en-gpios", NULL)) {
+-		enable_gpio = of_get_named_gpio(np, "en-gpios", 0);
+-		if (enable_gpio == -EPROBE_DEFER) {
+-			dev_info(&pdev->dev, "GPIO requested is not"
+-				"here yet, deferring the probe\n");
+-			return -EPROBE_DEFER;
+-		}
+-		if (!gpio_is_valid(enable_gpio)) {
+-			dev_warn(&pdev->dev, "No dt property: en-gpios\n");
+-		} else {
+-
+-			ret = devm_gpio_request_one(&pdev->dev,
+-						    enable_gpio,
+-						    GPIOF_OUT_INIT_HIGH,
+-						    "en_pins");
+-			if (ret) {
+-				dev_err(&pdev->dev, "failed to request gpio"
+-					" %d: %d\n", enable_gpio, ret);
+-				return -EINVAL;
+-			}
++	enable_gpio = devm_gpiod_get_optional(&pdev->dev, "en", GPIOD_ASIS);
++	if (IS_ERR(enable_gpio)) {
++		ret = dev_err_probe(&pdev->dev, PTR_ERR(enable_gpio),
++				    "failed to acquire EPDC enable GPIO\n");
++		goto out_fbdata;
++	}
++	if (enable_gpio) {
++		/* Preserve the old GPIOF_OUT_INIT_HIGH physical level. */
++		ret = gpiod_direction_output_raw(enable_gpio, 1);
++		if (ret) {
++			dev_err_probe(&pdev->dev, ret,
++				      "failed to drive EPDC enable GPIO\n");
++			goto out_fbdata;
+ 		}
+ 	}
+ 
