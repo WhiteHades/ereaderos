@@ -64,10 +64,16 @@
     "temperature_units_patch_sha256": "d046be1431d1f56f3157ff07445af51218d43ab7ea390991bbd0ca08dea64829",
     "runtime_qualified": false,
     "panel_debug_removal_patch": "patches/0006-bd71827-remove-panel-debug-controls.patch",
-    "panel_debug_removal_patch_sha256": "a877294b75e77edbe02aa78cc61b0da1a95679491b425bd402f669428ac31f94",
-    "panel_debug_removal_native_base_sha256": "d34144320b83c5c54f76e425e047376d8247dc0fd674d25ec5a0c7f71aa8b438",
-    "panel_debug_removal_native_source_sha256": "4c38be78143855a33563eeb5545322c333c5fabd3a33e63083fc6dbe95537f5d",
-    "panel_debug_removal_scope": "Qualified native battery provider base; duplicate GPIO diagnostic sysfs controls only. Built-in ARM object comparison removes four imports with no new undefineds; full PMIC runtime is separate."
+    "panel_debug_removal_patch_sha256": "1a3ce1a6d0945c98ba1545b8ff5fe6cec71445a3faab1d5c2edfd4f2ae65d123",
+    "panel_debug_removal_native_base_sha256": "a829bc1e2b48b600a2b8f1773591a135c0bf47b08184feca810ea0bbb6399962",
+    "panel_debug_removal_native_source_sha256": "667c954bf2645706c4407264b40bdcefff79f7d41e803db9847b57701c2fc361",
+    "panel_debug_removal_scope": "Apply temperature then GPIO deletion to qualified native reset-owner battery base. Exact replay preserves existing workqueue/resource cleanup; same-config built-in ARM comparison removes only four GPIO imports. Full PMIC runtime is separate.",
+    "native_lifecycle_base_sha256": "45be780cd69bff6f6956d41705bde2dbc676346ecc2d78ed27db14a863cae1b2",
+    "native_lifecycle_shared_header_sha256": "b68c5a1c655319048d81779773e9261daa5e81e662076c8c80c07b592b61c64b",
+    "native_patch_order": [
+      "patches/0002-bd71827-temperature-units.patch",
+      "patches/0006-bd71827-remove-panel-debug-controls.patch"
+    ]
   },
   "verification_scope": [
     "PW4 board description compiled and decoded",

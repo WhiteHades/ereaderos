@@ -1,8 +1,8 @@
 --- a/drivers/power/bd71827-power.c
 +++ b/drivers/power/bd71827-power.c
-@@ -252,10 +252,6 @@
- 	RR_DESC_ITEM(HIBERNATION,	"System Hibernation")
- };
+@@ -235,10 +235,6 @@
+ 
+ 
  
 -extern int gpio_epd_init_pins(void);
 -extern void gpio_epd_enable_hv(int enable);
@@ -11,7 +11,7 @@
  #if defined(CONFIG_LAB126) && defined(CONFIG_TOI)
  extern void cancel_toi_hibernation(void);
  #endif
-@@ -4090,90 +4086,6 @@
+@@ -4023,90 +4019,6 @@
  EXPORT_SYMBOL(life_cycle_metrics_proc_init);
  #endif
  
@@ -102,7 +102,7 @@
  
  // will use clamp_soc * designed_cap to show the mah, so that the mah logged in kdm is consistent with
  // the soc show on the device.
-@@ -4798,9 +4710,6 @@
+@@ -4731,9 +4643,6 @@
  	&dev_attr_watchdog_use_warm_reset.attr,
  	&dev_attr_pwrkey_ctrl.attr,
  	&dev_attr_battery_mah.attr,
