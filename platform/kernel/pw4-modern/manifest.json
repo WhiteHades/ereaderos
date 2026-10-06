@@ -60,7 +60,12 @@
     "vendor_source_sha256": "f68d4303ef210679520130d8de283cd34c8d41907f5ed608c2d41d8a75262f2c",
     "temperature_units_patch": "patches/0002-bd71827-temperature-units.patch",
     "temperature_units_patch_sha256": "d046be1431d1f56f3157ff07445af51218d43ab7ea390991bbd0ca08dea64829",
-    "runtime_qualified": false
+    "runtime_qualified": false,
+    "panel_debug_removal_patch": "patches/0006-bd71827-remove-panel-debug-controls.patch",
+    "panel_debug_removal_patch_sha256": "a877294b75e77edbe02aa78cc61b0da1a95679491b425bd402f669428ac31f94",
+    "panel_debug_removal_native_base_sha256": "d34144320b83c5c54f76e425e047376d8247dc0fd674d25ec5a0c7f71aa8b438",
+    "panel_debug_removal_native_source_sha256": "4c38be78143855a33563eeb5545322c333c5fabd3a33e63083fc6dbe95537f5d",
+    "panel_debug_removal_scope": "Qualified native battery provider base; duplicate GPIO diagnostic sysfs controls only. Built-in ARM object comparison removes four imports with no new undefineds; full PMIC runtime is separate."
   },
   "verification_scope": [
     "PW4 board description compiled and decoded",
