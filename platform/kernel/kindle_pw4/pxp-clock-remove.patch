@@ -1,0 +1,16 @@
+--- a/drivers/dma/pxp/pxp_dma_v3.c
++++ b/drivers/dma/pxp/pxp_dma_v3.c
+@@ -8634,10 +8634,10 @@
+ 	kmem_cache_destroy(tx_desc_cache);
+ 	kmem_cache_destroy(edge_node_cache);
+ 	kthread_stop(pxp->dispatch);
+-	cancel_work_sync(&pxp->work);
+ 	timer_delete_sync(&pxp->clk_timer);
+-	clk_disable_unprepare(pxp->ipg_clk);
+-	clk_disable_unprepare(pxp->axi_clk);
++	cancel_work_sync(&pxp->work);
++	pxp_clk_disable(pxp);
++	pm_runtime_disable(pxp->dev);
+ 	pxp_remove_attrs(pdev);
+ 	dma_async_device_unregister(&(pxp->pxp_dma.dma));
+ }

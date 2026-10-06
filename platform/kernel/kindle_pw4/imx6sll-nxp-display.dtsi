@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/* Copyright 2016 Freescale Semiconductor, Inc.
+ * Copyright 2017-2018 NXP.
+ */
+
+/* NXP lf-6.18.37-2.1.0 i.MX6SLL controller bindings. */
+&pxp {
+	compatible = "fsl,imx6ull-pxp-dma", "fsl,imx7d-pxp-dma";
+	clocks = <&clks IMX6SLL_CLK_DUMMY>, <&clks IMX6SLL_CLK_PXP>;
+	clock-names = "pxp_ipg", "pxp_axi";
+	status = "okay";
+};
+
+&aips1 {
+	epdc: epdc@20f4000 {
+		compatible = "fsl,imx6sll-epdc", "fsl,imx7d-epdc";
+		reg = <0x20f4000 0x4000>;
+		interrupts = <GIC_SPI 97 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&clks IMX6SLL_CLK_EPDC_AXI>,
+			 <&clks IMX6SLL_CLK_EPDC_PIX>,
+			 <&clks IMX6SLL_CLK_DUMMY>;
+		clock-names = "epdc_axi", "epdc_pix", "epdc_ahb";
+		/* Panel rail ownership is a separate board integration. */
+		status = "disabled";
+	};
+};
