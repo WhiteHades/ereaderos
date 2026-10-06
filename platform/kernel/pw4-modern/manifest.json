@@ -12,13 +12,18 @@
   },
   "board": {
     "source": "imx6sll-ereaderos-pw4.dts",
-    "sha256": "770aad14e7882210a8182b1bb89c6c4d12bcdd62ef95a5b22e7e4cc027e3d6e2",
+    "sha256": "cbc182d81869f393d210542bbb73efa12735fced7b1a108600d0e8c8efacd4de",
     "scope": [
       "512MiB RAM",
       "UART1",
-      "native USDHC2 eMMC"
+      "native USDHC2 eMMC",
+      "I2C1 at 0x021a0000",
+      "I2C2 at 0x021a4000",
+      "I2C3 at 0x021a8000"
     ],
-    "epdc_and_pxp_enabled": false
+    "epdc_and_pxp_enabled": false,
+    "i2c_clock_frequency_hz": 375000,
+    "peripheral_driver_bindings_enabled": false
   },
   "display": {
     "repository": "https://github.com/nxp-imx/linux-imx",
@@ -45,7 +50,10 @@
     "Original NXP EPDC and PXP sources compiled",
     "GPIO descriptor port removes obsolete GPIO getter from strict symbol check",
     "Five real display and framebuffer modules pass strict kernel MODPOST and link",
-    "All five modules load and unload normally in emulator with their hardware nodes disabled"
+    "All five modules load and unload normally in emulator with their hardware nodes disabled",
+    "Three native I2C adapters register with published Moonshine WFO pinmux",
+    "Actual I2C_RDWR reads modeled PMIC, touch and charger identities; missing address returns ENXIO",
+    "Same kernel and initramfs pass read-only native eMMC system mount with I2C enabled"
   ],
   "installer_ready": false
 }
