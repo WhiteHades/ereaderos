@@ -43,7 +43,11 @@
       "cfbcopyarea.c",
       "cfbimgblt.c"
     ],
-    "runtime_qualified": false
+    "runtime_qualified": false,
+    "pxp_quiescence_patch": "patches/0004-pxp-native-quiescence.patch",
+    "pxp_quiescence_patch_sha256": "e7b63f10f6858820550361ca710c0a9b0c8981f51177616633493304bd3a2113",
+    "pxp_quiescence_native_base_sha256": "d8a9fb3f389d3e1d37af8979b8bdf45e69a388b6af6d06cee3378fcb79d113c8",
+    "pxp_quiescence_native_source_sha256": "cce6b919147d5e1cfc21ad82d4ea3579af50d8cc235ffd4cd3366e53bde86163"
   },
   "power": {
     "pmic": "BD71827",
