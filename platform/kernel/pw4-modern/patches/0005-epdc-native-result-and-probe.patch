@@ -1,0 +1,528 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -250,6 +250,10 @@
+ 	bool in_init;
+ 	bool hw_ready;
+ 	bool hw_initializing;
++	bool stopping;
++	bool epdc_irq_requested;
++	bool probe_defio_ready;
++	bool probe_i2c_registered;
+ 	bool waiting_for_idle;
+ 	u32 auto_mode;
+ 	u32 upd_scheme;
+@@ -338,6 +342,7 @@
+ 
+ 	/* FB elements related to PxP DMA */
+ 	struct completion pxp_tx_cmpl;
++	int pxp_tx_result;
+ 	struct pxp_channel *pxp_chan;
+ 	struct pxp_config_data pxp_conf;
+ 	dma_cookie_t cookie;
+@@ -3488,6 +3493,10 @@
+ 
+ 	/* Protect access to buffer queues and to update HW */
+ 	mutex_lock(&fb_data->queue_mutex);
++	if (READ_ONCE(fb_data->stopping)) {
++		mutex_unlock(&fb_data->queue_mutex);
++		return;
++	}
+ 
+ 	/*
+ 	 * Are any of our collision updates able to go now?
+@@ -5602,6 +5611,9 @@
+ 	struct mxc_epdc_fb_data *fb_data = dev_id;
+ 	u32 ints_fired, luts1_ints_fired, luts2_ints_fired;
+ 
++	if (READ_ONCE(fb_data->stopping))
++		return IRQ_HANDLED;
++
+ 	/*
+ 	 * If we just completed one-time panel init, bypass
+ 	 * queue handling, clear interrupt and return
+@@ -5703,6 +5715,10 @@
+ 
+ 	/* Protect access to buffer queues and to update HW */
+ 	mutex_lock(&fb_data->queue_mutex);
++	if (READ_ONCE(fb_data->stopping)) {
++		mutex_unlock(&fb_data->queue_mutex);
++		return;
++	}
+ 
+ 	/* Capture EPDC status one time to limit exposure to race conditions */
+ 	epdc_luts_active = epdc_any_luts_active(fb_data->rev);
+@@ -7099,6 +7115,88 @@
+ 	*hwid = board_hwid;
+ 	*vcom_uv = panel_uv;
+ 	return 0;
++}
++
++static void mxc_epdc_probe_init_async(struct mxc_epdc_fb_data *fb_data)
++{
++	mutex_init(&fb_data->cpu_boost_mutex);
++	mutex_init(&fb_data->queue_mutex);
++	mutex_init(&fb_data->pxp_mutex);
++	mutex_init(&fb_data->power_mutex);
++	INIT_LIST_HEAD(&fb_data->upd_pending_list);
++	INIT_LIST_HEAD(&fb_data->upd_buf_queue);
++	INIT_LIST_HEAD(&fb_data->upd_buf_free_list);
++	INIT_LIST_HEAD(&fb_data->upd_buf_collision_list);
++	INIT_LIST_HEAD(&fb_data->full_marker_list);
++	init_completion(&fb_data->updates_done);
++	init_completion(&fb_data->update_res_free);
++	init_completion(&fb_data->lut15_free);
++	init_completion(&fb_data->eof_event);
++	init_completion(&fb_data->powerdown_compl);
++	init_completion(&fb_data->pxp_tx_cmpl);
++	INIT_DELAYED_WORK(&fb_data->cpu_boost_work, mxc_epdc_cpu_boost_done);
++	INIT_DELAYED_WORK(&fb_data->epdc_done_work, epdc_done_work_func);
++	INIT_WORK(&fb_data->epdc_submit_work, epdc_submit_work_func);
++	INIT_WORK(&fb_data->epdc_intr_work, epdc_intr_work_func);
++#if defined(CONFIG_LAB126)
++	hrtimer_setup(&fb_data->vcom_timer, vcom_timer_func,
++		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++	INIT_DELAYED_WORK(&fb_data->nm_light_work, nm_light_work_func);
++	INIT_DELAYED_WORK(&fb_data->epdc_xon_done_work, epdc_xon_done_work_func);
++	mutex_init(&fb_data->marker_store.store_mutex);
++#endif
++}
++
++static int mxc_epdc_probe_create_queues(struct mxc_epdc_fb_data *fb_data)
++{
++	fb_data->epdc_submit_workqueue = alloc_workqueue("EPDC Submit",
++		WQ_MEM_RECLAIM | WQ_HIGHPRI | WQ_CPU_INTENSIVE | WQ_UNBOUND, 1);
++	if (!fb_data->epdc_submit_workqueue)
++		return -ENOMEM;
++	fb_data->epdc_intr_workqueue = alloc_workqueue("EPDC Interrupt",
++		WQ_MEM_RECLAIM | WQ_HIGHPRI | WQ_CPU_INTENSIVE | WQ_UNBOUND, 1);
++	return fb_data->epdc_intr_workqueue ? 0 : -ENOMEM;
++}
++
++/* Probe unwind only; DMA synchronization must precede buffer release. */
++static void mxc_epdc_probe_stop_async(struct platform_device *pdev,
++				    struct mxc_epdc_fb_data *fb_data)
++{
++	if (READ_ONCE(fb_data->stopping))
++		return;
++	WRITE_ONCE(fb_data->stopping, true);
++	if (fb_data->epdc_irq_requested) {
++		devm_free_irq(&pdev->dev, fb_data->epdc_irq, fb_data);
++		fb_data->epdc_irq_requested = false;
++	}
++#ifdef CONFIG_FB_MXC_EINK_AUTO_UPDATE_MODE
++	if (fb_data->probe_defio_ready) {
++		fb_deferred_io_cleanup(&fb_data->info);
++		fb_data->probe_defio_ready = false;
++	}
++#endif
++	/* Interrupt work may queue submit work; its producers are closed first. */
++	cancel_work_sync(&fb_data->epdc_intr_work);
++	cancel_work_sync(&fb_data->epdc_submit_work);
++	if (fb_data->pxp_chan) {
++		dma_release_channel(&fb_data->pxp_chan->dma_chan);
++		fb_data->pxp_chan = NULL;
++	}
++	cancel_delayed_work_sync(&fb_data->epdc_done_work);
++#if defined(CONFIG_LAB126)
++	cancel_delayed_work_sync(&fb_data->nm_light_work);
++	cancel_delayed_work_sync(&fb_data->epdc_xon_done_work);
++	hrtimer_cancel(&fb_data->vcom_timer);
++#endif
++	mxc_epdc_cpu_boost_stop(fb_data);
++	if (fb_data->epdc_intr_workqueue) {
++		destroy_workqueue(fb_data->epdc_intr_workqueue);
++		fb_data->epdc_intr_workqueue = NULL;
++	}
++	if (fb_data->epdc_submit_workqueue) {
++		destroy_workqueue(fb_data->epdc_submit_workqueue);
++		fb_data->epdc_submit_workqueue = NULL;
++	}
+ }
+ 
+ static int mxc_epdc_fb_probe(struct platform_device *pdev)
+@@ -7163,17 +7261,18 @@
+ 	if (ret)
+ 		return ret;
+ 
+-        ret = i2c_add_driver(&fp9929_driver);
+-
+ 	fb_data = (struct mxc_epdc_fb_data *)framebuffer_alloc(
+ 			sizeof(struct mxc_epdc_fb_data), &pdev->dev);
+ 	if (fb_data == NULL) {
+ 		ret = -ENOMEM;
+ 		goto out;
+ 	}
+-	mutex_init(&fb_data->cpu_boost_mutex);
+-	INIT_DELAYED_WORK(&fb_data->cpu_boost_work, mxc_epdc_cpu_boost_done);
++	mxc_epdc_probe_init_async(fb_data);
+ 	fb_data->dev = &pdev->dev;
++	ret = i2c_add_driver(&fp9929_driver);
++	if (ret)
++		goto out_fbdata;
++	fb_data->probe_i2c_registered = true;
+ 	fb_data->hv_gpio = hv_gpio;
+ 	fb_data->vcom_gpio = vcom_gpio;
+ 	fb_data->board_hwid = board_hwid;
+@@ -7325,8 +7424,8 @@
+ 	}
+ 
+ 	epdc_v2_base = devm_ioremap_resource(&pdev->dev, res);
+-	if (epdc_v2_base == NULL) {
+-		ret = -ENOMEM;
++	if (IS_ERR(epdc_v2_base)) {
++		ret = PTR_ERR(epdc_v2_base);
+ 		goto out_cmap;
+ 	}
+ 
+@@ -7483,10 +7582,6 @@
+ 	 * active update requests, update collisions,
+ 	 * and freely available updates.
+ 	 */
+-	INIT_LIST_HEAD(&fb_data->upd_pending_list);
+-	INIT_LIST_HEAD(&fb_data->upd_buf_queue);
+-	INIT_LIST_HEAD(&fb_data->upd_buf_free_list);
+-	INIT_LIST_HEAD(&fb_data->upd_buf_collision_list);
+ 
+ 	/* Allocate update buffers and add them to the list */
+ 	for (i = 0; i < fb_data->max_num_updates; i++) {
+@@ -7505,6 +7600,10 @@
+ 	fb_data->phys_addr_updbuf =
+ 		kzalloc(sizeof(dma_addr_t) * fb_data->max_num_buffers,
+ 			GFP_KERNEL);
++	if (!fb_data->virt_addr_updbuf || !fb_data->phys_addr_updbuf) {
++		ret = -ENOMEM;
++		goto out_upd_buffers;
++	}
+ 	for (i = 0; i < fb_data->max_num_buffers; i++) {
+ 		/*
+ 		 * Allocate memory for PxP output buffer.
+@@ -7513,12 +7612,12 @@
+ 		 */
+ 		fb_data->virt_addr_updbuf[i] =
+ 			kmalloc(fb_data->max_pix_size, GFP_KERNEL);
+-		fb_data->phys_addr_updbuf[i] =
+-			virt_to_phys(fb_data->virt_addr_updbuf[i]);
+ 		if (fb_data->virt_addr_updbuf[i] == NULL) {
+ 			ret = -ENOMEM;
+ 			goto out_upd_buffers;
+ 		}
++		fb_data->phys_addr_updbuf[i] =
++			virt_to_phys(fb_data->virt_addr_updbuf[i]);
+ 
+ 		dev_dbg(fb_data->info.device, "allocated %d bytes @ 0x%08X\n",
+ 			fb_data->max_pix_size, fb_data->phys_addr_updbuf[i]);
+@@ -7650,7 +7749,6 @@
+ 	fb_data->wv_modes_update = true;
+ 
+ 	/* Initialize marker list */
+-	INIT_LIST_HEAD(&fb_data->full_marker_list);
+ 
+ 	/* Initialize all LUTs to inactive */
+ 	fb_data->lut_update_order =
+@@ -7679,66 +7777,14 @@
+ #if defined(CONFIG_LAB126)
+ 	fb_data->mode_sel = 0; /* day mode by default*/
+ 	fb_data->pmic_setting_needed = 1; /* need to set timing and vcom step*/
+-	hrtimer_setup(&fb_data->vcom_timer, vcom_timer_func,
+-		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+-	INIT_DELAYED_WORK(&fb_data->nm_light_work, nm_light_work_func);
+-	INIT_DELAYED_WORK(&fb_data->epdc_xon_done_work, epdc_xon_done_work_func);
+-#endif
+-
+-	INIT_DELAYED_WORK(&fb_data->epdc_done_work, epdc_done_work_func);
+-	fb_data->epdc_submit_workqueue = alloc_workqueue("EPDC Submit",
+-					WQ_MEM_RECLAIM | WQ_HIGHPRI |
+-					WQ_CPU_INTENSIVE | WQ_UNBOUND, 1);
+-	INIT_WORK(&fb_data->epdc_submit_work, epdc_submit_work_func);
+-	fb_data->epdc_intr_workqueue = alloc_workqueue("EPDC Interrupt",
+-					WQ_MEM_RECLAIM | WQ_HIGHPRI |
+-					WQ_CPU_INTENSIVE | WQ_UNBOUND, 1);
+-	INIT_WORK(&fb_data->epdc_intr_work, epdc_intr_work_func);
+-
+-	/* Retrieve EPDC IRQ num */
+-	irq = platform_get_irq(pdev, 0);
+-	if (irq < 0) {
+-		dev_err(&pdev->dev, "cannot get IRQ resource\n");
+-		ret = -ENODEV;
++#endif
++
++	ret = mxc_epdc_probe_create_queues(fb_data);
++	if (ret)
+ 		goto out_dma_work_buf;
+-	}
+-	fb_data->epdc_irq = irq;
+-
+-	/* Register IRQ handler */
+-	ret = devm_request_irq(&pdev->dev, fb_data->epdc_irq,
+-				mxc_epdc_irq_handler, 0, "epdc", fb_data);
+-	if (ret) {
+-		dev_err(&pdev->dev, "request_irq (%d) failed with error %d\n",
+-			fb_data->epdc_irq, ret);
+-		ret = -ENODEV;
+-		goto out_dma_work_buf;
+-	}
+-
+-#ifdef CONFIG_FB_MXC_EINK_AUTO_UPDATE_MODE
+-	info->fbdefio = &mxc_epdc_fb_defio;
+-	fb_deferred_io_init(info);
+-#endif
+-
+-	if (device_create_file(info->dev, &fb_attrs[0]))
+-		dev_err(&pdev->dev, "Unable to create file from fb_attrs\n");
+-        if (device_create_file(&pdev->dev, &dev_attr_mxc_epdc_gpio_en) < 0)
+-                dev_err(&pdev->dev, "Unable to create mxc_epdc_gpio_en file\n");
+-        if (device_create_file(&pdev->dev, &dev_attr_mxc_epdc_gpio_enop) < 0)
+-                dev_err(&pdev->dev, "Unable to create mxc_epdc_gpio_enop file\n");
+-        if (device_create_file(&pdev->dev, &dev_attr_temperature_override)<0)
+-                dev_err(&pdev->dev, "Unable to create mxc_temperature_override file\n");
+-        if (device_create_file(&pdev->dev, &dev_attr_vcom_mv) < 0)
+-                dev_err(&pdev->dev, "Unable to create vcom_mv file\n");
+-#ifdef CONFIG_LAB126
+-	if (device_create_file(&pdev->dev, &dev_attr_mxc_epdc_debug) < 0)
+-		dev_err(&pdev->dev, "Unable to create mxc_epdc_debug file\n");
+-#endif
+ 
+ 	fb_data->cur_update = NULL;
+ 
+-	mutex_init(&fb_data->queue_mutex);
+-	mutex_init(&fb_data->pxp_mutex);
+-	mutex_init(&fb_data->power_mutex);
+ 
+ 	/*
+ 	 * Fill out PxP config data structure based on FB info and
+@@ -7846,14 +7892,6 @@
+ 	fb_data->updates_active = false;
+ 	fb_data->pwrdown_delay = 0;
+ 
+-	/* Register FB */
+-	ret = register_framebuffer(info);
+-	if (ret) {
+-		dev_err(&pdev->dev,
+-			"register_framebuffer failed with error %d\n", ret);
+-		goto out_lutmap;
+-	}
+-
+ 
+ #if defined(CONFIG_LAB126)
+ 	fb_data->busfreq_number = 0;
+@@ -7869,12 +7907,46 @@
+ #endif
+         fb_data->temp_override = TEMP_USE_AMBIENT;
+ 
+-	/* init the completed_marker_info structure */
+-	fb_data->marker_store.num_marker = 0;
+-	fb_data->marker_store.head = 0;
+-	fb_data->marker_store.tail = 0;
+-	mutex_init(&fb_data->marker_store.store_mutex);
+-#endif
++#endif
++
++#ifdef CONFIG_FB_MXC_EINK_AUTO_UPDATE_MODE
++	info->fbdefio = &mxc_epdc_fb_defio;
++	ret = fb_deferred_io_init(info);
++	if (ret) {
++		info->fbdefio = NULL;
++		goto out_lutmap;
++	}
++	fb_data->probe_defio_ready = true;
++#endif
++	/* Retrieve EPDC IRQ num */
++	irq = platform_get_irq(pdev, 0);
++	if (irq < 0) {
++		dev_err(&pdev->dev, "cannot get IRQ resource\n");
++		ret = -ENODEV;
++		goto out_dma_work_buf;
++	}
++	fb_data->epdc_irq = irq;
++
++	/* Register IRQ handler */
++	ret = devm_request_irq(&pdev->dev, fb_data->epdc_irq,
++				mxc_epdc_irq_handler, 0, "epdc", fb_data);
++	if (ret) {
++		dev_err(&pdev->dev, "request_irq (%d) failed with error %d\n",
++			fb_data->epdc_irq, ret);
++		ret = -ENODEV;
++		goto out_dma_work_buf;
++	}
++
++	fb_data->epdc_irq_requested = true;
++
++	/* Register FB */
++	ret = register_framebuffer(info);
++	if (ret) {
++		dev_err(&pdev->dev,
++			"register_framebuffer failed with error %d\n", ret);
++		goto out_lutmap;
++	}
++
+ 
+ 	pm_runtime_enable(fb_data->dev);
+ 
+@@ -7890,11 +7962,28 @@
+ #endif
+ 	mxc_epdc_do_panel_init(fb_data);
+ 	mxc_epdc_waveform_init(fb_data);
++
++	if (device_create_file(info->dev, &fb_attrs[0]))
++		dev_err(&pdev->dev, "Unable to create file from fb_attrs\n");
++        if (device_create_file(&pdev->dev, &dev_attr_mxc_epdc_gpio_en) < 0)
++                dev_err(&pdev->dev, "Unable to create mxc_epdc_gpio_en file\n");
++        if (device_create_file(&pdev->dev, &dev_attr_mxc_epdc_gpio_enop) < 0)
++                dev_err(&pdev->dev, "Unable to create mxc_epdc_gpio_enop file\n");
++        if (device_create_file(&pdev->dev, &dev_attr_temperature_override)<0)
++                dev_err(&pdev->dev, "Unable to create mxc_temperature_override file\n");
++        if (device_create_file(&pdev->dev, &dev_attr_vcom_mv) < 0)
++                dev_err(&pdev->dev, "Unable to create vcom_mv file\n");
++#ifdef CONFIG_LAB126
++	if (device_create_file(&pdev->dev, &dev_attr_mxc_epdc_debug) < 0)
++		dev_err(&pdev->dev, "Unable to create mxc_epdc_debug file\n");
++#endif
++
+ 	goto out;
+ 
+ out_lutmap:
++out_dma_work_buf:
++	mxc_epdc_probe_stop_async(pdev, fb_data);
+ 	kfree(fb_data->pxp_conf.proc_data.lut_map);
+-out_dma_work_buf:
+ 	kfree(fb_data->lut_update_order);
+ 	if (fb_data->tmp_working_buffer_virt)
+ 		dma_free_coherent(&pdev->dev, fb_data->working_buffer_size,
+@@ -7922,7 +8011,7 @@
+ 		dma_free_coherent(&pdev->dev, fb_data->max_pix_size*2,
+ 				  fb_data->virt_addr_copybuf, fb_data->phys_addr_copybuf);
+ out_upd_buffers:
+-	for (i = 0; i < fb_data->max_num_buffers; i++)
++	for (i = 0; fb_data->virt_addr_updbuf && i < fb_data->max_num_buffers; i++)
+ 		if (fb_data->virt_addr_updbuf[i] != NULL)
+ 			kfree(fb_data->virt_addr_updbuf[i]);
+ 	if (fb_data->virt_addr_updbuf != NULL)
+@@ -7941,7 +8030,14 @@
+ 
+ out_cmap:
+ out_fbdata:
+-	mxc_epdc_cpu_boost_stop(fb_data);
++	mxc_epdc_probe_stop_async(pdev, fb_data);
++	if (fb_data->probe_i2c_registered) {
++		i2c_del_driver(&fp9929_driver);
++		fp9929_i2c_client = NULL;
++	}
++	platform_set_drvdata(pdev, NULL);
++	if (g_fb_data == fb_data)
++		g_fb_data = NULL;
+ 	framebuffer_release(&fb_data->info);
+ out:
+ 	return ret;
+@@ -8102,26 +8198,31 @@
+ };
+ 
+ /* Callback function triggered after PxP receives an EOF interrupt */
+-static void pxp_dma_done(void *arg)
++static void pxp_dma_done(void *arg, const struct dmaengine_result *result)
+ {
+ 	struct pxp_tx_desc *tx_desc = to_tx_desc(arg);
+ 	struct dma_chan *chan = tx_desc->txd.chan;
+ 	struct pxp_channel *pxp_chan = to_pxp_channel(chan);
+ 	struct mxc_epdc_fb_data *fb_data = pxp_chan->client;
+ 
+-	/*
+-	 * if epd works in external mode, we should queue epdc_intr_workqueue
+-	 * after a wfe_a process finishes.
+-	 */
+-	if (fb_data->epdc_wb_mode && (tx_desc->proc_data.engine_enable & PXP_ENABLE_WFE_A)) {
+-		pxp_get_collision_info(&fb_data->col_info);
+-		queue_work(fb_data->epdc_intr_workqueue,
+-			   &fb_data->epdc_intr_work);
+-	}
+-
+-	/* The provider frees its descriptor after this callback returns. */
+-	fb_data->hist_status = tx_desc->hist_status;
+-	/* Completion publishes the owned result to the waiting consumer. */
++	/* Copy provider-owned status before publishing completion. */
++	fb_data->pxp_tx_result = result->result;
++	if (result->result == DMA_TRANS_NOERROR) {
++		/*
++		 * if epd works in external mode, we should queue epdc_intr_workqueue
++		 * after a wfe_a process finishes.
++		 */
++		if (!READ_ONCE(fb_data->stopping) && fb_data->epdc_wb_mode &&
++		    (tx_desc->proc_data.engine_enable & PXP_ENABLE_WFE_A)) {
++			pxp_get_collision_info(&fb_data->col_info);
++			queue_work(fb_data->epdc_intr_workqueue,
++				   &fb_data->epdc_intr_work);
++		}
++
++		/* The provider frees its descriptor after this callback returns. */
++		fb_data->hist_status = tx_desc->hist_status;
++	}
++
+ 	complete(&fb_data->pxp_tx_cmpl);
+ }
+ 
+@@ -8211,7 +8312,7 @@
+ 	}
+ 
+ 	txd->callback_param = txd;
+-	txd->callback = pxp_dma_done;
++	txd->callback_result = pxp_dma_done;
+ 
+ 	proc_data->working_mode = PXP_MODE_STANDARD;
+ 	proc_data->engine_enable = PXP_ENABLE_WFE_A;
+@@ -8398,7 +8499,7 @@
+ 	}
+ 
+ 	txd->callback_param = txd;
+-	txd->callback = pxp_dma_done;
++	txd->callback_result = pxp_dma_done;
+ 
+ 	memset(pxp_conf,0,sizeof(*pxp_conf));
+ 	proc_data->pxp_legacy = true;
+@@ -8534,7 +8635,7 @@
+ 	}
+ 
+ 	txd->callback_param = txd;
+-	txd->callback = pxp_dma_done;
++	txd->callback_result = pxp_dma_done;
+ 
+ 	proc_data->working_mode = PXP_MODE_LEGACY;
+ 	proc_data->engine_enable = PXP_ENABLE_PS_AS_OUT;
+@@ -8669,7 +8770,7 @@
+ 	}
+ 
+ 	txd->callback_param = txd;
+-	txd->callback = pxp_dma_done;
++	txd->callback_result = pxp_dma_done;
+ 
+ 	proc_data->working_mode = PXP_MODE_STANDARD;
+ 	proc_data->engine_enable = PXP_ENABLE_DITHER;
+@@ -8815,7 +8916,7 @@
+ 	}
+ 
+ 	txd->callback_param = txd;
+-	txd->callback = pxp_dma_done;
++	txd->callback_result = pxp_dma_done;
+ 
+ 	proc_data->working_mode = PXP_MODE_STANDARD;
+ 	proc_data->engine_enable = PXP_ENABLE_WFE_A;
+@@ -9006,7 +9107,7 @@
+ 	}
+ 
+ 	txd->callback_param = txd;
+-	txd->callback = pxp_dma_done;
++	txd->callback_result = pxp_dma_done;
+ 
+ 	proc_data->working_mode = PXP_MODE_STANDARD;
+ 	proc_data->engine_enable = PXP_ENABLE_WFE_B;
+@@ -9124,6 +9225,12 @@
+ 		return ret ? : -ETIMEDOUT;
+ 	}
+ 
++	if (fb_data->pxp_tx_result != DMA_TRANS_NOERROR) {
++		dma_release_channel(&fb_data->pxp_chan->dma_chan);
++		fb_data->pxp_chan = NULL;
++		return -EIO;
++	}
++
+ 	if ((fb_data->pxp_conf.proc_data.lut_transform & PXP_LUT_USE_CMAP) &&
+ 		fb_data->pxp_conf.proc_data.lut_map_updated)
+ 		fb_data->pxp_conf.proc_data.lut_map_updated = false;

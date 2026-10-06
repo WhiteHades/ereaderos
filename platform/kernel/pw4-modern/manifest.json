@@ -47,7 +47,12 @@
     "pxp_quiescence_patch": "patches/0004-pxp-native-quiescence.patch",
     "pxp_quiescence_patch_sha256": "e7b63f10f6858820550361ca710c0a9b0c8981f51177616633493304bd3a2113",
     "pxp_quiescence_native_base_sha256": "d8a9fb3f389d3e1d37af8979b8bdf45e69a388b6af6d06cee3378fcb79d113c8",
-    "pxp_quiescence_native_source_sha256": "cce6b919147d5e1cfc21ad82d4ea3579af50d8cc235ffd4cd3366e53bde86163"
+    "pxp_quiescence_native_source_sha256": "cce6b919147d5e1cfc21ad82d4ea3579af50d8cc235ffd4cd3366e53bde86163",
+    "native_consumer_patch": "patches/0005-epdc-native-result-and-probe.patch",
+    "native_consumer_patch_sha256": "3cde27c2ce589da940719265b47d3e8d2618154768d5613af65b1b8ed2c03f3e",
+    "native_consumer_base_sha256": "3678cb0a5361f358fbc8c1e80da837b4530e53dd56d1951a2d5209802dabf7a7",
+    "native_consumer_source_sha256": "03889cf75919d282c71ed8cb8bcf2da6136b8b604e62e757255d3ac96506857d",
+    "native_consumer_patch_scope": "Qualified native EPDC consumer base; callback_result and failed-probe lifecycle only; full physical display and runtime removal are separate"
   },
   "power": {
     "pmic": "BD71827",
