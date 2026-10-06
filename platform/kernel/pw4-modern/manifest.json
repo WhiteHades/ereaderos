@@ -35,12 +35,22 @@
     "pxp_source_sha256": "57b8b53877aed1d48192d81db02beb933ac0d6c144d30769d4732b83ffd8f16d",
     "gpio_patch": "patches/0001-epdc-use-managed-gpio-descriptor.patch",
     "gpio_patch_sha256": "174849b32c2a28eac84ae41ac78bc82b05a5a1f2a49023c4eb49adb4bb1f6b8f",
+    "pxp_cookie_patch": "patches/0003-pxp-native-cookie-state.patch",
+    "pxp_cookie_patch_sha256": "202a1e17586e54d71dc4587554bd62f6dc3b0235248194b7d0ab47591ae1a2cf",
     "patched_epdc_source_sha256": "3e7cdb57fc7717ae0fce3ce683fc54dbf0aac0b8a05eac6b865d0ce5161f4b66",
     "native_kernel_helpers": [
       "cfbfillrect.c",
       "cfbcopyarea.c",
       "cfbimgblt.c"
     ],
+    "runtime_qualified": false
+  },
+  "power": {
+    "pmic": "BD71827",
+    "source": "drivers/power/bd71827-power.c",
+    "vendor_source_sha256": "f68d4303ef210679520130d8de283cd34c8d41907f5ed608c2d41d8a75262f2c",
+    "temperature_units_patch": "patches/0002-bd71827-temperature-units.patch",
+    "temperature_units_patch_sha256": "d046be1431d1f56f3157ff07445af51218d43ab7ea390991bbd0ca08dea64829",
     "runtime_qualified": false
   },
   "verification_scope": [

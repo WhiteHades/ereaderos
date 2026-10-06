@@ -1,0 +1,102 @@
+--- a/drivers/dma/pxp/Makefile
++++ b/drivers/dma/pxp/Makefile
+@@ -1,3 +1,4 @@
++ccflags-y += -I$(srctree)/drivers/dma
+ obj-$(CONFIG_MXC_PXP_V2) += pxp_dma_v2.o
+ obj-$(CONFIG_MXC_PXP_V3) += pxp_dma_v3.o
+ obj-$(CONFIG_MXC_PXP_CLIENT_DEVICE) += pxp_device.o
+--- a/drivers/dma/pxp/pxp_dma_v3.c
++++ b/drivers/dma/pxp/pxp_dma_v3.c
+@@ -37,6 +37,7 @@
+ 
+ #include "regs-pxp_v3.h"
+ #include "reg_bitfields.h"
++#include "dmaengine.h"
+ 
+ #ifdef CONFIG_MXC_FPGA_M4_TEST
+ #include "cm4_image.c"
+@@ -4531,25 +4532,18 @@
+ 	struct pxp_tx_desc *desc = to_tx_desc(tx);
+ 	struct pxp_channel *pxp_chan = to_pxp_channel(tx->chan);
+ 	dma_cookie_t cookie;
++	unsigned long flags;
+ 
+ 	dev_dbg(&pxp_chan->dma_chan.dev->device, "received TX\n");
+ 
+ 	/* pxp_chan->lock can be taken under ichan->lock, but not v.v. */
+-	spin_lock(&pxp_chan->lock);
+-
+-	cookie = pxp_chan->dma_chan.cookie;
+-
+-	if (++cookie < 0)
+-		cookie = 1;
+-
+-	/* from dmaengine.h: "last cookie value returned to client" */
+-	pxp_chan->dma_chan.cookie = cookie;
+-	tx->cookie = cookie;
++	spin_lock_irqsave(&pxp_chan->lock, flags);
++	cookie = dma_cookie_assign(tx);
+ 
+ 	/* Here we add the tx descriptor to our PxP task queue. */
+ 	list_add_tail(&desc->list, &pxp_chan->queue);
+ 
+-	spin_unlock(&pxp_chan->lock);
++	spin_unlock_irqrestore(&pxp_chan->lock, flags);
+ 
+ 	dev_dbg(&pxp_chan->dma_chan.dev->device, "done TX\n");
+ 
+@@ -4672,6 +4666,7 @@
+ 	pxp_chan = to_pxp_channel(desc->txd.chan);
+ 
+ 	pxp_chan->completed = desc->txd.cookie;
++	dma_cookie_complete(&desc->txd);
+ 
+ 	callback = desc->txd.callback;
+ 	callback_param = desc->txd.callback_param;
+@@ -4845,8 +4840,8 @@
+ 	BUG_ON(chan->client_count > 1);
+ 	WARN_ON(pxp_chan->status != PXP_CHANNEL_FREE);
+ 
+-	chan->cookie = 1;
+-	pxp_chan->completed = -ENXIO;
++	dma_cookie_init(chan);
++	pxp_chan->completed = DMA_MIN_COOKIE;
+ 
+ 	pr_debug("%s dma_chan.chan_id %d\n", __func__, chan->chan_id);
+ 	ret = pxp_init_channel(pxp_dma, pxp_chan);
+@@ -4881,17 +4876,10 @@
+ 				     dma_cookie_t cookie,
+ 				     struct dma_tx_state *txstate)
+ {
+-	struct pxp_channel *pxp_chan = to_pxp_channel(chan);
+-
+-	if (cookie != chan->cookie)
++	enum dma_status status = dma_cookie_status(chan, cookie, txstate);
++	if (cookie < DMA_MIN_COOKIE)
+ 		return DMA_ERROR;
+-
+-	if (txstate) {
+-		txstate->last = pxp_chan->completed;
+-		txstate->used = chan->cookie;
+-		txstate->residue = 0;
+-	}
+-	return DMA_COMPLETE;
++	return status;
+ }
+ 
+ static void pxp_data_path_config_v3p(struct pxps *pxp)
+@@ -8045,12 +8033,12 @@
+ 		/* Only one EOF IRQ for PxP, shared by all channels */
+ 		pxp_chan->eof_irq = pxp->irq;
+ 		pxp_chan->status = PXP_CHANNEL_FREE;
+-		pxp_chan->completed = -ENXIO;
++		pxp_chan->completed = DMA_MIN_COOKIE;
+ 		snprintf(pxp_chan->eof_name, sizeof(pxp_chan->eof_name),
+ 			 "PXP EOF %d", i);
+ 
+ 		dma_chan->device = &pxp_dma->dma;
+-		dma_chan->cookie = 1;
++		dma_cookie_init(dma_chan);
+ 		dma_chan->chan_id = i;
+ 		list_add_tail(&dma_chan->device_node, &dma->channels);
+ 	}
