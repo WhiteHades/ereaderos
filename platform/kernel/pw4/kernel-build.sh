@@ -98,6 +98,7 @@ patches=(
   overlays/01-log2.patch overlays/02-vivante-db.patch overlays/03-vivante-debug.patch
   overlays/04-vivante-event.patch overlays/05-arm-boot-wrapper.patch overlays/06-lzo-piggy-wrapper.patch
   source-compat/01-proc-v7.patch source-compat/02-uaccess.patch
+  overlays/07-mmc-reset-irqs.patch
 )
 patch_hashes=(
   cc122eb596e4365800656f818de4cf8bf73b528f7550466c35306d096d87d988
@@ -108,6 +109,7 @@ patch_hashes=(
   f485d7d51e43684e92f18cf4729b3bde785c692e03eb91f53f24558a4a14a24c
   c2db53a049f00ba6378f93e92c42df641a418ab7245b7edb7754bf3a680cdbbc
   e7fb83a03a7f33d97be963f3239ee89e1554c7c72b7cc88f3191059a9aa40dbe
+  7256555c061e1ff7fb1ff8201ad6a3385236800945623c081b0344a9c31f046b
 )
 for i in "${!patches[@]}"; do
   [[ $(sha_file "$script_dir/assets/patches/${patches[$i]}") == "${patch_hashes[$i]}" ]] || fail patch_hash
@@ -123,6 +125,7 @@ targets=(
   arch/arm/boot/compressed/piggy.lzo.S
   arch/arm/mm/proc-v7.S
   arch/arm/include/asm/uaccess.h
+  drivers/mmc/host/sdhci-esdhc-imx.c
 )
 base_hashes=(
   08fa0ed8de04bff62582aec2373100023b906e55c7e922941154f2008975e0ae
@@ -133,6 +136,7 @@ base_hashes=(
   f38cb05a9f2415895fe4581a5642cd0aeed2d2b8d1c665397519b576568821e2
   d02e6ed8c02ee88e80b69e868878d6831543211a297b3524afdc4b91f94bc7b6
   e4d7db7e2b71527de462618a1d005c8eee40f21d6e96619b3be30ec1a9495744
+  3f32167ae1b66753d84e128f31ba4a14b17ceb34daefe412f40041e62c645f1a
 )
 target_hashes=(
   b33aeafcb6bea3942fd53e3d4227ec5843ca6f6b34d0663156b84d8f5e4c3c16
@@ -143,6 +147,7 @@ target_hashes=(
   4593b324f6db1bb186e28a39133531bcd5f15f18b4fa2cf94d38a683b5df5796
   648e395a38990b99971140b7d5c656b6e67edd0538f34096ca17d22d1ed96750
   66d44bcb6244b113939c94590c823ac9f03968711cd76864062281a04a206d3a
+  de90930470ab1226192165191ac9123fd65d735904d079ec31c63ceff64f524a
 )
 for i in "${!targets[@]}"; do
   [[ $(sha_file "$source_dir/${targets[$i]}") == "${base_hashes[$i]}" ]] || fail source_file_hash
@@ -188,7 +193,7 @@ for i in "${!patches[@]}"; do
   patch --batch --forward -p1 -d "$output_dir/source" <"$script_dir/assets/patches/${patches[$i]}" || fail patch_apply
   [[ $(sha_file "$output_dir/source/${targets[$i]}") == "${target_hashes[$i]}" ]] || fail overlaid_file_hash
 done
-[[ $(tree_hash "$output_dir/source") == c1f397f0f39068de869e346e68c9507d140a96cd92d48a16c6ea46d4659b900b ]] || fail patched_tree_hash
+[[ $(tree_hash "$output_dir/source") == ce3947e429946a40e7252cf184d424906db010d46be3d87d1da81bf82444f19b ]] || fail patched_tree_hash
 [[ $(tree_hash "$source_dir") == "$expected_source_tree" ]] || fail source_mutated
 chmod -R a-w -- "$output_dir/source"
 
@@ -257,14 +262,14 @@ if ! build_one d; then
 fi
 post_build_pins_match || { phase=build-d-pins-changed; exit 1; }
 phase=post_build_pin_check
-[[ $(tree_hash "$output_dir/source") == c1f397f0f39068de869e346e68c9507d140a96cd92d48a16c6ea46d4659b900b ]] || { phase=overlay_pin_changed; exit 1; }
+[[ $(tree_hash "$output_dir/source") == ce3947e429946a40e7252cf184d424906db010d46be3d87d1da81bf82444f19b ]] || { phase=overlay_pin_changed; exit 1; }
 phase=compare
 for rel in arch/arm/boot/zImage arch/arm/boot/dts/imx6sll-moonshine-wfo.dtb System.map; do
   [[ $(sha_file "$output_dir/build-c/obj/$rel") == "$(sha_file "$output_dir/build-d/obj/$rel")" ]] || { phase=output-mismatch; exit 1; }
 done
-[[ $(sha_file "$output_dir/build-c/obj/arch/arm/boot/zImage") == 06ebad70e65496ba045c79f7c0d1b9b51a95b9737177cb1746292727bff687fc ]] || { phase=zimage_reference_mismatch; exit 1; }
+[[ $(sha_file "$output_dir/build-c/obj/arch/arm/boot/zImage") == 419d07fb0c6d474e14892bb7a560d16b0fa69ce273517a3639c3514bea377125 ]] || { phase=zimage_reference_mismatch; exit 1; }
 [[ $(sha_file "$output_dir/build-c/obj/arch/arm/boot/dts/imx6sll-moonshine-wfo.dtb") == f3da45265567ea3702ef209d0f179d268f8cf1b4b711b4c66cbc3be97425f7d9 ]] || { phase=dtb_reference_mismatch; exit 1; }
-[[ $(sha_file "$output_dir/build-c/obj/System.map") == f69d2ec18301e82f6879426a30a06acc2f566eb8b226a2b0bdf153296c5a1ad6 ]] || { phase=system_map_reference_mismatch; exit 1; }
+[[ $(sha_file "$output_dir/build-c/obj/System.map") == 486d72cc29e0cf51a8072e8b2d57c68675159edad1214c205024ee7ebf24c6e8 ]] || { phase=system_map_reference_mismatch; exit 1; }
 mapfile -t modules_c < <(cd -- "$output_dir/build-c/obj" && find . -type f -name '*.ko' -print | LC_ALL=C sort)
 mapfile -t modules_d < <(cd -- "$output_dir/build-d/obj" && find . -type f -name '*.ko' -print | LC_ALL=C sort)
 [[ ${#modules_c[@]} == 65 && ${#modules_c[@]} == ${#modules_d[@]} ]] || { phase=module-set-mismatch; exit 1; }
