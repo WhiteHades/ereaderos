@@ -1,0 +1,11 @@
+--- a/drivers/power/bd71827-power.c
++++ b/drivers/power/bd71827-power.c
+@@ -3873,7 +3873,7 @@
+ 		val->intval = pwr->curr;
+ 		break;
+ 	case POWER_SUPPLY_PROP_TEMP:
+-		val->intval = pwr->temp;
++		val->intval = pwr->temp * 10;
+ 		break;
+ 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+ 		val->intval = max_voltage;
