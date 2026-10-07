@@ -90,6 +90,30 @@
         "patches/0006-bd71827-remove-panel-debug-controls.patch",
         "patches/0011-bd71827-check-charging-io-and-owner.patch"
       ]
+    },
+    "native_supplier_ownership": {
+      "patch": "patches/0014-bd71827-native-supplier-ownership.patch",
+      "patch_sha256": "3fa0967a39c819c75c489b199e4606ea4f6eb2eaa91b6cb25f9d262afce70a56",
+      "power_base_sha256": "6dcc977273cc5577197b4118d955afcdaa7b0e9196597ad59a133ffa40fd7a4a",
+      "power_patched_sha256": "58331bbaebea1780d31b239e9acfca03b70e8c88056ec46545b8774a53a97e49",
+      "mfd_source": "drivers/mfd/bd71827.c",
+      "mfd_base_sha256": "deb9e40a9580d4873ed22235c425c326f24e21a115f12c5f3e25489f875f906e",
+      "mfd_patched_sha256": "11d5acae2af40bc73eff9f59141e492d8110a85d7e899402afe6c538f148f1e3",
+      "scope": "Native MFD child OF association and firmware dependency edges before probe. Mandatory power_supply references acquired before PMIC writes; explicit failed-probe release and managed successful cleanup. Regenerate standard supplier edges before repeated MFD child creation.",
+      "required_boot_arguments": [
+        "fw_devlink=on",
+        "fw_devlink.strict=1"
+      ],
+      "model_qualified": true,
+      "model_scope": "Actual Linux OF/MFD/fw_devlink/platform/power_supply/devres E2E using exact selected production node preparation and reference ownership. Three scenarios in two load/unload cycles each: success, bound provider without power_supply, and provider that publishes power_supply then fails probe. Supplier removal first must remove accepted consumer. Full source objects compiled; full native MFD/PMIC module linkage and probe separate.",
+      "hardware_qualified": false,
+      "full_native_driver_probe_qualified": false,
+      "coherent_charging_policy_integrated": false,
+      "electrical_current_enforcement_qualified": false,
+      "allocation_failure_qualified": false,
+      "allocation_failure_note": "OF add_links returns success even if its internal firmware-link allocation fails. Checked operation return and model tests do not certify this failure path.",
+      "patch_base_note": "Power patch follows0011 on its qualified native lifecycle base. MFD patch applies to the exact pinned native MFD base; neither is a patch against an unmodified upstream power driver.",
+      "build_scope": "Source inputs only; does not alter the current physical RAM boot candidate."
     }
   },
   "verification_scope": [
@@ -167,7 +191,16 @@
       "qualification": "Compiled wiring and upstream driver/source contract only; physical rails, reset, touch, suspend and wake unqualified",
       "hardware_qualified": false
     },
-    "build_scope": "Board source inputs only. Full kernel/module/image build and installer are separate; these variants do not replace the early bringup board automatically."
+    "build_scope": "Board source inputs only. Full kernel/module/image build and installer are separate; these variants do not replace the early bringup board automatically.",
+    "power": {
+      "source": "imx6sll-ereaderos-pw4-power-probe.dts",
+      "sha256": "6bd8ac21f9a04eede6ba3bd671aed41cbc84a1f8cdbf589087881e5e504a0363",
+      "compiled_dtb_sha256": "4fb0bd1c5d9f5ea3c49e5fca04bda1a5f1768c427eb2f37f8dce184cd100b86c",
+      "base": "imx6sll-ereaderos-pw4-touch-probe.dts",
+      "scope": "PMIC power child references USBPHY1 current and MAX14656 on I2C3 address0x35,375000Hz. MAX has no fabricated IRQ or GPIO. USB PHY rail retains PMIC LDO3.",
+      "qualification": "Compiled and decoded child supply references. Separate real OF/MFD dependency model; physical hardware unqualified.",
+      "hardware_qualified": false
+    }
   },
   "charger_detection": {
     "driver": "drivers/power/supply/max14656_charger_detector.c",

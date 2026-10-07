@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Native supplier references. Physical charging qualification is separate. */
+#include "imx6sll-ereaderos-pw4-touch-probe.dts"
+
+&pmic {
+	power {
+		compatible = "rohm,bd71827-power";
+		usb-current-supply = <&usbphy1>;
+		charger-detector-supply = <&charger_detector>;
+	};
+};
+
+/* Stock bus2 maps to upstream i2c3 at 0x021a8000. */
+&i2c3 {
+	status = "okay";
+	clock-frequency = <375000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_i2c3>;
+	charger_detector: charger-detector@35 {
+		compatible = "maxim,max14656";
+		reg = <0x35>;
+	};
+};
