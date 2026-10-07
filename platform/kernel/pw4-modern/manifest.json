@@ -129,5 +129,18 @@
       "hardware_qualified": false
     },
     "build_scope": "Board source inputs only. Full kernel/module/image build and installer are separate; these variants do not replace the early bringup board automatically."
+  },
+  "charger_detection": {
+    "driver": "drivers/power/supply/max14656_charger_detector.c",
+    "base_sha256": "69ca51d4ceeaf969bdcaf563fa815c2e411bd6d1bd4b333d2b547d2a9300513a",
+    "status_read_patch": "patches/0008-max14656-check-status-read.patch",
+    "status_read_patch_sha256": "defce61f39195709d5a9f29af00c66d65578d7a769d6d750b385c02ee90bc903",
+    "patched_sha256": "f859cbd78b78f25b7c211f145c7ad70360ec385d5144becd2c66e852cb3040d3",
+    "read_error_policy": "Reject failed or incomplete block reads before status decoding. Preserve previous ONLINE and supply type without publishing a false transition.",
+    "model_qualified": true,
+    "model_scope": "Actual driver I2C bind, simulated IRQ, delayed worker and power_supply API; failed read and all short lengths0..4 preserve status; valid attach/recovery/detach; two complete bind/unbind cycles.",
+    "hardware_qualified": false,
+    "electrical_initialization_qualified": false,
+    "build_scope": "Pinned source patch only; not automatically included in existing kernel or physical RAM candidate."
   }
 }
