@@ -108,7 +108,29 @@
     },
     "model_qualified": true,
     "model_scope": "Native PMIC and regulator bind; PHY supply3000000; ChipIdea UDC registration; voltage error refusal. USB host enumeration and physical signaling are separate.",
-    "hardware_qualified": false
+    "hardware_qualified": false,
+    "current_request_supply": {
+      "patch": "patches/0009-usb-phy-publish-current-request.patch",
+      "patch_sha256": "4d340e23f3242a02088664d08422c24e76fcc5d8d0d9923d2acf3ec4558ca1b5",
+      "base_sha256": "d550bce115c75828b81978b7cf57ee1b3849a07c2c237da5f2ce1a37421c867f",
+      "patched_sha256": "1c9be8d60f7a85aaf2e1b30becc5c9a107c2b45084734d66a09bb240062f6f67",
+      "scope": "PW4 USB PHY port0 standard set_power request published as power_supply CURRENT_MAX in microamps. Initial0; USB2 request bound500mA. No physical current programming.",
+      "supplier_name": "<PHY device name>-current",
+      "supplied_to": [
+        "bd71827_ac"
+      ],
+      "fwnode": "PHY device node",
+      "required_config": "POWER_SUPPLY reachable from PHY build",
+      "model_qualified": true,
+      "model_scope": "Actual native PHY/regulator/UDC bind plus real power_supply consumer, initial0, unknown-property EINVAL,5 request/notification cases, cleanup and module unload. Synthetic USB current requests only.",
+      "hardware_qualified": false,
+      "pmic_enforcement_qualified": false,
+      "gadget_configuration_note": "Current test g_ether uses VBUS_DRAW2mA. Production power descriptor and suspend limits require explicit configuration and qualification.",
+      "patch_order": [
+        "patches/0007-usb-phy-preserve-pw4-supply.patch",
+        "patches/0009-usb-phy-publish-current-request.patch"
+      ]
+    }
   },
   "probe_boards": {
     "usb": {
