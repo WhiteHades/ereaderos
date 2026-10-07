@@ -1,0 +1,688 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -684,6 +684,7 @@
+ 
+ static void draw_mode0(struct mxc_epdc_fb_data *fb_data);
+ static bool is_free_list_full(struct mxc_epdc_fb_data *fb_data);
++static inline bool epdc_any_luts_active(int rev);
+ 
+ static void do_dithering_processing_Y1_v1_0(
+ 		unsigned char *update_region_virt_ptr,
+@@ -1077,6 +1078,36 @@
+ 	epdc_abort_descriptor(fb_data, update->update_desc, status);
+ 	update->update_desc = NULL;
+ 	list_add_tail(&update->list, &fb_data->upd_buf_free_list);
++	if (READ_ONCE(fb_data->stopping))
++		return;
++	/* A failed queued update must not strand the next queued request. */
++	if (fb_data->upd_scheme != UPDATE_SCHEME_SNAPSHOT &&
++	    (!list_empty(&fb_data->upd_pending_list) ||
++	     !list_empty(&fb_data->upd_buf_collision_list)))
++		queue_work(fb_data->epdc_submit_workqueue,
++			   &fb_data->epdc_submit_work);
++	if (!list_empty(&fb_data->upd_pending_list) ||
++	    !is_free_list_full(fb_data) || fb_data->cur_update)
++		return;
++	mutex_lock(&fb_data->power_mutex);
++	/* Read controller status only while the controller has its clocks. */
++	if (fb_data->power_state == POWER_STATE_OFF ||
++	    !epdc_any_luts_active(fb_data->rev)) {
++		fb_data->updates_active = false;
++		if (fb_data->waiting_for_idle)
++			complete(&fb_data->updates_done);
++		if (fb_data->power_state == POWER_STATE_ON &&
++		    fb_data->pwrdown_delay != FB_POWERDOWN_DISABLE) {
++			unsigned int delay = fb_data->pwrdown_delay;
++
++			if (!delay)
++				delay = FB_POWERDOWN_DELAY_MIN_MS;
++			fb_data->powering_down = true;
++			schedule_delayed_work(&fb_data->epdc_done_work,
++					      msecs_to_jiffies(delay));
++		}
++	}
++	mutex_unlock(&fb_data->power_mutex);
+ }
+ 
+ static int mxc_epdc_set_nightmode(struct mxc_epdc_fb_data *fb_data,
+@@ -1421,10 +1452,12 @@
+  */
+ static int epdc_choose_next_lut(struct mxc_epdc_fb_data *fb_data, int *next_lut)
+ {
+-	int cnt = 0;
++	int cnt = 0, ret;
+ 	while (!epdc_any_luts_available()) {
+ 		u64 luts_complete = fb_data->luts_complete;
+-		pxp_clear_wb_work_func(fb_data);
++		ret = pxp_clear_wb_work_func(fb_data);
++		if (ret)
++			return ret;
+ 		used_luts &= ~luts_complete;
+ 		fb_data->luts_complete &= ~luts_complete;
+ 		/* Give chance let fb_data->luts_complete get update. */
+@@ -1433,6 +1466,8 @@
+ 			mutex_unlock(&fb_data->queue_mutex);
+ 			msleep(1);
+ 			mutex_lock(&fb_data->queue_mutex);
++			if (READ_ONCE(fb_data->stopping))
++				return -ENXIO;
+ 		}
+ 
+ 		if(++cnt > 3)
+@@ -1872,30 +1907,54 @@
+ }
+ #endif
+ 
+-static void epdc_powerup(struct mxc_epdc_fb_data *fb_data)
+-{
++/* Caller holds power_mutex; retain the panel's XON discharge timing. */
++static void epdc_schedule_xon_off(struct mxc_epdc_fb_data *fb_data)
++{
++#if defined(CONFIG_LAB126) && defined(EINK_NIGHTMODE)
++	if (!fb_data->xon_gpio)
++		return;
++	if (fb_data->night_mode)
++		mod_delayed_work(system_percpu_wq, &fb_data->epdc_xon_done_work,
++			msecs_to_jiffies(fb_data->xon_delay * 5));
++	else if (fb_data->board_hwid >= HWID_EVT12_VAL)
++		mod_delayed_work(system_percpu_wq, &fb_data->epdc_xon_done_work,
++			msecs_to_jiffies(1000 * 30));
++#endif
++}
++
++static int epdc_powerup(struct mxc_epdc_fb_data *fb_data)
++{
++	int ret;
++
+ 	mutex_lock(&fb_data->power_mutex);
+ 
+ 	/*
+ 	 * If power down request is pending, clear
+ 	 * powering_down to cancel the request.
+ 	 */
+-	if (fb_data->powering_down)
++	if (fb_data->power_state == POWER_STATE_ON) {
+ 		fb_data->powering_down = false;
+-	cancel_delayed_work(&fb_data->epdc_done_work);
+-
+-	if (fb_data->power_state == POWER_STATE_ON) {
++		cancel_delayed_work(&fb_data->epdc_done_work);
+ 		fp9929_get_temperature(__LINE__);
+ 		mutex_unlock(&fb_data->power_mutex);
+-		return;
++		return 0;
+ 	}
+ 
+ 	dev_dbg(fb_data->dev, "EPDC Powerup\n");
++
++	ret = pm_runtime_resume_and_get(fb_data->dev);
++	if (ret)
++		goto out_unlock;
++	ret = clk_prepare_enable(fb_data->epdc_clk_axi);
++	if (ret)
++		goto out_pm;
++	ret = clk_prepare_enable(fb_data->epdc_clk_pix);
++	if (ret)
++		goto out_axi;
++
++	fb_data->powering_down = false;
++	cancel_delayed_work(&fb_data->epdc_done_work);
+ 	cancel_delayed_work(&fb_data->epdc_xon_done_work);
+-
+-	fb_data->updates_active = true;
+-
+-	pm_runtime_get_sync(fb_data->dev);
+ #if defined(CONFIG_LAB126) && defined(EINK_NIGHTMODE)
+ 	if (fb_data->xon_gpio) {
+ 		gpiod_set_raw_value(fb_data->xon_gpio, 1);
+@@ -1906,11 +1965,21 @@
+ 	}
+ 
+ 	if(	fb_data->pmic_setting_needed) { /* need to set timing and vcom step*/
+-		fp9929_write_reg(0x0A, fb_data->vddh_ext);
+-		fp9929_write_reg(0x0B, fb_data->vee_ext);
+-		fp9929_write_reg(0x0C, fb_data->vpdd_len);
+-		fp9929_write_reg(0x0D, 1); /*set VPDD = 11.53% of VGH( or VDDH)*/
+-		fp9929_write_vcom(fb_data->vcom_steps);
++		ret = fp9929_write_reg(0x0A, fb_data->vddh_ext);
++		if (ret)
++			goto out_rails;
++		ret = fp9929_write_reg(0x0B, fb_data->vee_ext);
++		if (ret)
++			goto out_rails;
++		ret = fp9929_write_reg(0x0C, fb_data->vpdd_len);
++		if (ret)
++			goto out_rails;
++		ret = fp9929_write_reg(0x0D, 1); /* VPDD = 11.53% of VGH */
++		if (ret)
++			goto out_rails;
++		ret = fp9929_write_vcom(fb_data->vcom_steps);
++		if (ret)
++			goto out_rails;
+ 		/* Assuming that parameters does not change per waveform mode/temperature
+ 		 * So we need to set the parameters only once.
+ 		 */
+@@ -1920,23 +1989,23 @@
+ 	fb_data->mode_sel = (fb_data->night_mode)? 0x10:0x00;
+ 
+ 	//reset FITI
+-	fp9929_write_reg(0x10, 0); //day mode
++	ret = fp9929_write_reg(0x10, 0); //day mode
++	if (ret)
++		goto out_rails;
+ 	dev_dbg(fb_data->dev,"%s:pull down NM. mode_sel=0x%x\n",__func__, fb_data->mode_sel);
+ 	udelay(300);//300uS
+ 	gpiod_set_raw_value(fb_data->hv_gpio, 1);
+ 	if(fb_data->mode_sel) { //night mode
+ 		udelay(1);
+-		fp9929_write_reg(0x10, fb_data->mode_sel);
++		ret = fp9929_write_reg(0x10, fb_data->mode_sel);
++		if (ret)
++			goto out_rails;
+ 	}
+ #endif
+ 
+-
+-	/* Enable clocks to EPDC */
+-	clk_prepare_enable(fb_data->epdc_clk_axi);
+-	clk_prepare_enable(fb_data->epdc_clk_pix);
+-
+ 	__raw_writel(EPDC_CTRL_CLKGATE, EPDC_CTRL_CLEAR);
+ 
++	fb_data->updates_active = true;
+ 	WRITE_ONCE(fb_data->power_state, POWER_STATE_ON);
+ #if defined(CONFIG_LAB126)
+ 	{
+@@ -1951,6 +2020,24 @@
+ 	fp9929_get_temperature(__LINE__);
+ 
+ 	mutex_unlock(&fb_data->power_mutex);
++	return 0;
++
++#if defined(CONFIG_LAB126) && defined(EINK_NIGHTMODE)
++out_rails:
++	/* Setup may be partial. Retry every calibration write next time. */
++	fb_data->pmic_setting_needed = 1;
++	gpiod_set_raw_value(fb_data->vcom_gpio, 0);
++	gpiod_set_raw_value(fb_data->hv_gpio, 0);
++	epdc_schedule_xon_off(fb_data);
++	clk_disable_unprepare(fb_data->epdc_clk_pix);
++#endif
++out_axi:
++	clk_disable_unprepare(fb_data->epdc_clk_axi);
++out_pm:
++	pm_runtime_put_sync_suspend(fb_data->dev);
++out_unlock:
++	mutex_unlock(&fb_data->power_mutex);
++	return ret;
+ }
+ 
+ static void epdc_powerdown(struct mxc_epdc_fb_data *fb_data)
+@@ -1982,18 +2069,7 @@
+ 	dev_dbg(fb_data->dev,"%s: night mode = %d \n",__func__,fb_data->night_mode);
+ 	// Make sure scheduling XON/VPDD and disabling VCOM/HV at the same time
+ 	preempt_disable();
+-	if (fb_data->xon_gpio) {
+-		if( fb_data->night_mode ){
+-			/* Default delay is 15ms in the most cases */
+-			schedule_delayed_work(&fb_data->epdc_xon_done_work, msecs_to_jiffies(fb_data->xon_delay * 5));
+-		} else {
+-			/* Turn off XON 5ms after VEE Off to save power, only for EVT1.2 and above*/
+-			if(fb_data->board_hwid >= HWID_EVT12_VAL) {
+-				/* based on lab measurement, Vee discharged time is 30 seconds  */
+-				schedule_delayed_work(&fb_data->epdc_xon_done_work, msecs_to_jiffies(1000* 30));
+-			}
+-		}
+-	}
++	epdc_schedule_xon_off(fb_data);
+ #endif
+ 	gpiod_set_raw_value(fb_data->vcom_gpio, 0);
+ 	gpiod_set_raw_value(fb_data->hv_gpio, 0);
+@@ -2021,14 +2097,11 @@
+ 		return ret;
+ 
+ 	fb_data->in_init = true;
+-	fp9929_write_reg(0x0A, fb_data->vddh_ext);
+-	fp9929_write_reg(0x0B, fb_data->vee_ext);
+-	fp9929_write_reg(0x0C, fb_data->vpdd_len);
+-	fp9929_write_reg(0x0D, 1); /*set VPDD = 11.53% of VGH( or VDDH)*/
+-	fp9929_write_vcom(fb_data->vcom_steps);
+-	/* unless power down, or suspend, we don't need to set fp9929 again */
+-	fb_data->pmic_setting_needed = 0;
+-	epdc_powerup(fb_data);
++	ret = epdc_powerup(fb_data);
++	if (ret) {
++		fb_data->in_init = false;
++		return ret;
++	}
+ 	draw_mode0(fb_data);
+ 	/* Force power down event */
+ 	fb_data->powering_down = true;
+@@ -2763,6 +2836,10 @@
+ 	u32 hist_stat;
+ 	struct update_desc_list *upd_desc_list;
+ 
++	ret = epdc_powerup(fb_data);
++	if (ret)
++		return ret;
++
+ 	/* get PXP mutex before updating PXP params */
+ 	mutex_lock(&fb_data->pxp_mutex);
+ 	/* Check if we are using advance waveform with ACD data.*/
+@@ -2799,11 +2876,6 @@
+ 	}
+ 	mutex_unlock(&fb_data->pxp_mutex);
+ 
+-	/* If needed, enable EPDC HW while ePxP is processing */
+-	if ((fb_data->power_state == POWER_STATE_OFF)
+-		|| fb_data->powering_down) {
+-		epdc_powerup(fb_data);
+-	}
+ 
+ 	/* This is a blocking call, so upon return PxP tx should be done */
+ 	ret = pxp_complete_update(fb_data, &fb_data->hist_status);
+@@ -2905,11 +2977,6 @@
+ 		}
+ 		mutex_unlock(&fb_data->pxp_mutex);
+ 
+-		/* If needed, enable EPDC HW while ePxP is processing */
+-		if ((fb_data->power_state == POWER_STATE_OFF)
+-			|| fb_data->powering_down) {
+-			epdc_powerup(fb_data);
+-		}
+ 
+ 		/* This is a blocking call, so upon return PxP tx should be done */
+ 		mutex_lock(&fb_data->pxp_mutex);
+@@ -2946,6 +3013,10 @@
+ 	struct update_desc_list *upd_desc_list = upd_data_list->update_desc;
+ 
+ 	int ret;
++
++	ret = epdc_powerup(fb_data);
++	if (ret)
++		return ret;
+ 
+ 	/*
+ 	 * Gotta do a whole bunch of buffer ptr manipulation to
+@@ -3180,11 +3251,6 @@
+ 		return ret;
+ 	}
+ 
+-	/* If needed, enable EPDC HW while ePxP is processing */
+-	if ((fb_data->power_state == POWER_STATE_OFF)
+-		|| fb_data->powering_down) {
+-		epdc_powerup(fb_data);
+-	}
+ 
+ 	/* This is a blocking call, so upon return PxP tx should be done */
+ 	ret = pxp_complete_update(fb_data, &hist_stat);
+@@ -3212,11 +3278,6 @@
+ 			return ret;
+ 		}
+ 
+-		/* If needed, enable EPDC HW while ePxP is processing */
+-		if ((fb_data->power_state == POWER_STATE_OFF)
+-			|| fb_data->powering_down) {
+-			epdc_powerup(fb_data);
+-		}
+ 
+ 		/* This is a blocking call, so upon return PxP tx should be done */
+ 		ret = pxp_complete_update(fb_data, &hist_stat);
+@@ -3759,10 +3820,9 @@
+ 		EPDC_FLAG_USE_ALT_BUFFER) &&
+ 		!fb_data->restrict_width && !halftone_needed) {
+ 
+-		/* If needed, enable EPDC HW while ePxP is processing */
+-		if ((fb_data->power_state == POWER_STATE_OFF)
+-			|| fb_data->powering_down)
+-			epdc_powerup(fb_data);
++		ret = epdc_powerup(fb_data);
++		if (ret)
++			goto out_error;
+ 
+ 		/*
+ 		 * Set update buffer pointer to the start of
+@@ -3937,6 +3997,8 @@
+ 	}
+ 
+ 	ret = epdc_choose_next_lut(fb_data, &upd_data_list->lut_num);
++	if (ret < 0)
++		goto out_error;
+ 	/*
+ 	 * If LUT15 is in use (for pre-EPDC v2.0 hardware):
+ 	 *   - Wait for LUT15 to complete is if TCE underrun prevent is enabled
+@@ -3957,7 +4019,9 @@
+ 		if (READ_ONCE(fb_data->stopping))
+ 			goto out_stopping;
+ 
+-		epdc_choose_next_lut(fb_data, &upd_data_list->lut_num);
++		ret = epdc_choose_next_lut(fb_data, &upd_data_list->lut_num);
++		if (ret < 0)
++			goto out_error;
+ 	} else if (ret && (fb_data->rev < 20)) {
+ 		/* Synchronize update submission time to reduce
+ 		   chances of TCE underrun */
+@@ -3980,11 +4044,18 @@
+ 
+ 	}
+ 
++	/* Publish the owner only after working buffer processing succeeds. */
++	fb_data->luts_complete_wb = 0;
++	if (fb_data->epdc_wb_mode) {
++		ret = epdc_working_buffer_update(fb_data, upd_data_list,
++				&adj_update_region);
++		if (ret)
++			goto out_error;
++	}
++
+ 	/* LUTs are available, so we get one here */
+ 	fb_data->cur_update = upd_data_list;
+ 
+-	/* Reset mask for LUTS that have completed during WB processing */
+-	fb_data->luts_complete_wb = 0;
+ 
+ 	/* If we are just testing for collision, we don't assign a LUT,
+ 	 * so we don't need to update LUT-related resources. */
+@@ -4006,10 +4077,6 @@
+ 	/* Enable Collision and WB complete IRQs */
+ 	epdc_working_buf_intr(true);
+ 
+-	/* add working buffer update here for external mode */
+-	if (fb_data->epdc_wb_mode)
+-		ret = epdc_working_buffer_update(fb_data, upd_data_list,
+-				&adj_update_region);
+ 
+ 	/* Program EPDC update to process buffer */
+ 	if (upd_data_list->update_desc->upd_data.temp != TEMP_USE_AMBIENT) {
+@@ -4074,6 +4141,11 @@
+ 	mutex_unlock(&fb_data->queue_mutex);
+ 	return;
+ 
++out_error:
++	epdc_discard_update(fb_data, upd_data_list, ret);
++	mutex_unlock(&fb_data->queue_mutex);
++	return;
++
+ out_stopping:
+ 	fb_data->waiting_for_wb = false;
+ 	fb_data->waiting_for_lut = false;
+@@ -4099,7 +4171,9 @@
+ 			epdc_xon_done_work.work);
+ 
+ 	mutex_lock(&fb_data->power_mutex);
+-	if( fb_data->power_state != POWER_STATE_ON ){
++	/* A prior run can wait here while powerup starts a new discharge delay. */
++	if (fb_data->power_state != POWER_STATE_ON &&
++	    !delayed_work_pending(&fb_data->epdc_xon_done_work)) {
+ 	   gpiod_set_raw_value(fb_data->xon_gpio, 0);
+ 	   dev_dbg(fb_data->dev,"%s: pull down xon gpio from work power_state = %d\n",__func__, fb_data->power_state);
+ 	}
+@@ -4139,11 +4213,9 @@
+ 	uint32_t temp_n = 1, temp_d = 1, temp_adjust = 0;
+ 	uint32_t scaled_width, scaled_height;
+ 
+-	/* If needed, enable EPDC HW while ePxP is processing */
+-	if ((fb_data->power_state == POWER_STATE_OFF)
+-		|| fb_data->powering_down) {
+-		epdc_powerup(fb_data);
+-	}
++	ret = epdc_powerup(fb_data);
++	if (ret)
++		return ret;
+ 
+ 	if (fb_data->sw_algo.scan_lines == 0)
+ 		return 0;
+@@ -4668,9 +4740,12 @@
+ 		mxc_epdc_cpu_boost(fb_data);
+ 		if (mitigation && upd_data->waveform_mode != WAVEFORM_MODE_GLR16) {
+ 			ret = mxc_epdc_pixel_pre_process(upd_data, fb_data);
+-			if (ret)
++			if (ret) {
+ 				dev_err(fb_data->dev,
+ 					"mxc_epdc_pixel_pre_process err=%d\n", ret);
++				mutex_unlock(&fb_data->queue_mutex);
++				return ret;
++			}
+ 		}
+ 	}
+ #else
+@@ -4870,6 +4945,8 @@
+ 
+ 	/* LUTs are available, so we get one here */
+ 	ret = epdc_choose_next_lut(fb_data, &upd_data_list->lut_num);
++	if (ret < 0)
++		goto out_processed_update;
+ 	if (ret && fb_data->tce_prevent && (fb_data->rev < 20)) {
+ 		dev_dbg(fb_data->dev, "Must wait for LUT15\n");
+ 		/* Add processed Y buffer to update list */
+@@ -4880,13 +4957,19 @@
+ 		return 0;
+ 	}
+ 
++	fb_data->luts_complete_wb = 0;
++	if (fb_data->epdc_wb_mode) {
++		ret = epdc_working_buffer_update(fb_data, upd_data_list,
++				screen_upd_region);
++		if (ret)
++			goto out_processed_update;
++	}
++
+ 	/* Dry-run completion and teardown also need the current node owner. */
+ 	fb_data->cur_update = upd_data_list;
+ 	if (!(upd_data_list->update_desc->upd_data.flags
+ 		& EPDC_FLAG_TEST_COLLISION)) {
+ 
+-		/* Reset mask for LUTS that have completed during WB processing */
+-		fb_data->luts_complete_wb = 0;
+ 
+ 		/* Associate LUT with update marker */
+ 		list_for_each_entry_safe(next_marker, temp_marker,
+@@ -4904,10 +4987,6 @@
+ 	/* Clear status and Enable LUT complete and WB complete IRQs */
+ 	epdc_working_buf_intr(true);
+ 
+-	/* add working buffer update before display for external mode */
+-	if (fb_data->epdc_wb_mode)
+-		ret = epdc_working_buffer_update(fb_data, upd_data_list,
+-				screen_upd_region);
+ 
+ 	/* Program EPDC update to process buffer */
+ 	epdc_set_update_addr(upd_data_list->phys_addr + upd_desc->epdc_offs);
+@@ -4939,6 +5018,11 @@
+ 
+ 	mutex_unlock(&fb_data->queue_mutex);
+ 	return 0;
++
++out_processed_update:
++	epdc_discard_update(fb_data, upd_data_list, ret);
++	mutex_unlock(&fb_data->queue_mutex);
++	return ret;
+ 
+ out_update_descriptor:
+ 	epdc_abort_descriptor(fb_data, upd_desc, ret);
+@@ -5912,7 +5996,7 @@
+ {
+ 	struct mxc_epdc_fb_data *fb_data =
+ 		container_of(work, struct mxc_epdc_fb_data, epdc_intr_work);
+-	struct update_data_list *collision_update;
++	struct update_data_list *collision_update, *next_update;
+ 	struct mxcfb_rect *next_upd_region;
+ 	struct update_marker_data *next_marker;
+ 	struct update_marker_data *temp;
+@@ -5923,7 +6007,7 @@
+ 	int i;
+ 	bool wb_lut_done = false;
+ 	bool free_update = true;
+-	int next_lut, epdc_next_lut_15;
++	int next_lut, epdc_next_lut_15, ret;
+ 	u32 epdc_luts_active, epdc_wb_busy, epdc_luts_avail, epdc_lut_cancelled;
+ 	u32 epdc_collision;
+ 	u64 epdc_irq_stat;
+@@ -6444,13 +6528,12 @@
+ 		return;
+ 	}
+ 
+-	epdc_next_lut_15 = epdc_choose_next_lut(fb_data, &next_lut);
+-	/* Check to see if there is a valid LUT to use */
+-	if (epdc_next_lut_15 && fb_data->tce_prevent && (fb_data->rev < 20)) {
+-		dev_dbg(fb_data->dev, "Must wait for LUT15\n");
++next_snapshot_update:
++	if (READ_ONCE(fb_data->stopping)) {
+ 		mutex_unlock(&fb_data->queue_mutex);
+ 		return;
+ 	}
++	next_update = NULL;
+ 
+ 	/*
+ 	 * Are any of our collision updates able to go now?
+@@ -6468,8 +6551,8 @@
+ 		 * We have a collision cleared, so select it
+ 		 * and we will retry the update
+ 		 */
+-		fb_data->cur_update = collision_update;
+-		list_del_init(&fb_data->cur_update->list);
++		next_update = collision_update;
++		list_del_init(&next_update->list);
+ 		break;
+ 	}
+ 
+@@ -6477,7 +6560,7 @@
+ 	 * If we didn't find a collision update ready to go,
+ 	 * we try to grab one from the update queue
+ 	 */
+-	if (fb_data->cur_update == NULL) {
++	if (next_update == NULL) {
+ 		/* Is update list empty? */
+ 		if (list_empty(&fb_data->upd_buf_queue)) {
+ 			dev_dbg(fb_data->dev, "No pending updates.\n");
+@@ -6489,62 +6572,81 @@
+ 			dev_dbg(fb_data->dev, "Found a pending update!\n");
+ 
+ 			/* Process next item in update list */
+-			fb_data->cur_update =
++			next_update =
+ 			    list_entry(fb_data->upd_buf_queue.next,
+ 				       struct update_data_list, list);
+-			list_del_init(&fb_data->cur_update->list);
+-		}
++			list_del_init(&next_update->list);
++		}
++	}
++
++	epdc_next_lut_15 = epdc_choose_next_lut(fb_data, &next_lut);
++	if (epdc_next_lut_15 < 0) {
++		epdc_discard_update(fb_data, next_update, epdc_next_lut_15);
++		goto next_snapshot_update;
++	}
++	/* Check to see if there is a valid LUT to use */
++	if (epdc_next_lut_15 > 0 && fb_data->tce_prevent && (fb_data->rev < 20)) {
++		dev_dbg(fb_data->dev, "Must wait for LUT15\n");
++		list_add_tail(&next_update->list, &fb_data->upd_buf_queue);
++		mutex_unlock(&fb_data->queue_mutex);
++		return;
+ 	}
+ 
+ 	/* Use LUT selected above */
+-	fb_data->cur_update->lut_num = next_lut;
++	next_update->lut_num = next_lut;
++
++	next_upd_region = &next_update->update_desc->upd_data.update_region;
++	fb_data->luts_complete_wb = 0;
++	if (fb_data->epdc_wb_mode) {
++		ret = epdc_working_buffer_update(fb_data, next_update,
++				next_upd_region);
++		if (ret) {
++			epdc_discard_update(fb_data, next_update, ret);
++			goto next_snapshot_update;
++		}
++	}
++	fb_data->cur_update = next_update;
+ 
+ 	/* Associate LUT with update markers */
+ 	list_for_each_entry_safe(next_marker, temp,
+-		&fb_data->cur_update->update_desc->upd_marker_list, upd_list)
+-		next_marker->lut_num = fb_data->cur_update->lut_num;
++		&next_update->update_desc->upd_marker_list, upd_list)
++		next_marker->lut_num = next_update->lut_num;
+ 
+ 	/* Mark LUT as containing new update */
+-	fb_data->lut_update_order[fb_data->cur_update->lut_num] =
+-		fb_data->cur_update->update_desc->update_order;
++	fb_data->lut_update_order[next_update->lut_num] =
++		next_update->update_desc->update_order;
+ 
+ 	/* Enable Collision and WB complete IRQs */
+ 	epdc_working_buf_intr(true);
+-	epdc_lut_complete_intr(fb_data->rev, fb_data->cur_update->lut_num, true);
++	epdc_lut_complete_intr(fb_data->rev, next_update->lut_num, true);
+ 
+ 	/* Program EPDC update to process buffer */
+-	next_upd_region =
+-		&fb_data->cur_update->update_desc->upd_data.update_region;
+-
+-	/* add working buffer update here for external mode */
+-	if (fb_data->epdc_wb_mode)
+-		epdc_working_buffer_update(fb_data, fb_data->cur_update,
+-				next_upd_region);
+-
+-	if (fb_data->cur_update->update_desc->upd_data.temp
++
++
++	if (next_update->update_desc->upd_data.temp
+ 		!= TEMP_USE_AMBIENT) {
+ 		temp_index = mxc_epdc_fb_get_temp_index(fb_data,
+-			fb_data->cur_update->update_desc->upd_data.temp);
++			next_update->update_desc->upd_data.temp);
+ 		epdc_set_temp(temp_index);
+ 	} else
+ 		epdc_set_temp(fb_data->temp_index);
+-	epdc_set_update_addr(fb_data->cur_update->phys_addr +
+-				fb_data->cur_update->update_desc->epdc_offs);
++	epdc_set_update_addr(next_update->phys_addr +
++				next_update->update_desc->epdc_offs);
+ 	epdc_set_update_coord(next_upd_region->left, next_upd_region->top);
+ 	epdc_set_update_dimensions(next_upd_region->width,
+ 				   next_upd_region->height);
+ 	if (fb_data->rev > 20)
+-		epdc_set_update_stride(fb_data->cur_update->update_desc->epdc_stride);
++		epdc_set_update_stride(next_update->update_desc->epdc_stride);
+ 	if (fb_data->wv_modes_update &&
+-		(fb_data->cur_update->update_desc->upd_data.waveform_mode
++		(next_update->update_desc->upd_data.waveform_mode
+ 			== WAVEFORM_MODE_AUTO)) {
+ 		epdc_set_update_waveform(&fb_data->wv_modes);
+ 		fb_data->wv_modes_update = false;
+ 	}
+ 
+-	epdc_submit_update(fb_data->cur_update->lut_num,
+-			   fb_data->cur_update->update_desc->upd_data.waveform_mode,
+-			   fb_data->cur_update->update_desc->upd_data.update_mode,
++	epdc_submit_update(next_update->lut_num,
++			   next_update->update_desc->upd_data.waveform_mode,
++			   next_update->update_desc->upd_data.update_mode,
+ 			   false, false, 0);
+ 
+ 	/* Release buffer queues */
+@@ -8764,6 +8866,10 @@
+ 
+ 	dev_dbg(fb_data->dev, "PxP WFE to clear working buffer.\n");
+ 
++	ret = epdc_powerup(fb_data);
++	if (ret)
++		return ret;
++
+ 	mutex_lock(&fb_data->pxp_mutex);
+ 	ret = pxp_wfe_a_process_clear_workingbuffer(fb_data, fb_data->cur_mode->vmode->xres, fb_data->cur_mode->vmode->yres);
+ 	if (ret) {
+@@ -8773,11 +8879,6 @@
+ 	}
+ 	mutex_unlock(&fb_data->pxp_mutex);
+ 
+-	/* If needed, enable EPDC HW while ePxP is processing */
+-	if ((fb_data->power_state == POWER_STATE_OFF)
+-		|| fb_data->powering_down) {
+-		epdc_powerup(fb_data);
+-	}
+ 
+ 	/* This is a blocking call, so upon return PxP tx should be done */
+ 	mutex_lock(&fb_data->pxp_mutex);

@@ -188,6 +188,27 @@
       "model_scope": "Native helper against QEMU EPDC registers and initial reset timeout RAM substitute; exact startup and wake source with explicitly modeled effects",
       "full_driver_probe_and_dma_shutdown_qualified": false,
       "full_image_recipe_ready": false
+    },
+    "checked_shared_powerup": {
+      "patch": "patches/0026-epdc-check-shared-powerup.patch",
+      "patch_sha256": "8ac593f95c303e2f374c7ca812fa5edda2645962b7c0ea773e442c0903be3bbb",
+      "apply_after": "patches/0025-epdc-bound-reset-and-wake.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "d9cf4671f5cdce21d5042c4c76a6171ba64f6e883c4a84f7cdfd241043f6e91b",
+          "patched_sha256": "d9fa435d5c4906539b3faef4f1e7d2e16df7a460c46fd1753661b8b879730727"
+        }
+      },
+      "native_target_module_compiled": true,
+      "native_runtime_pm_and_clock_failure_model_qualified": true,
+      "native_xon_work_race_model_qualified": true,
+      "caller_error_paths_source_reviewed": true,
+      "hardware_qualified": false,
+      "full_driver_probe_and_dma_shutdown_qualified": false,
+      "scope": "Check runtime PM, clock and PMIC acquisition; propagate refusal before DMA and display submission; release only owned resources; preserve panel discharge timing and finish failed update waiters",
+      "model_scope": "Exact power source with native Linux runtime PM and clock framework; GPIO, PMIC, MMIO and some timing effects modeled. Native delayed work timer proof has separate qualification. No physical panel claim.",
+      "requires_exact_native_consumer_base": true,
+      "full_image_recipe_ready": false
     }
   },
   "power": {
