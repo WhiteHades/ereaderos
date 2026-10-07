@@ -73,7 +73,24 @@
     "native_patch_order": [
       "patches/0002-bd71827-temperature-units.patch",
       "patches/0006-bd71827-remove-panel-debug-controls.patch"
-    ]
+    ],
+    "charging_io_patch": {
+      "patch": "patches/0011-bd71827-check-charging-io-and-owner.patch",
+      "patch_sha256": "906ed348fab4a4ab9a8b994f66f392b19cc6559dc129477cae71ec5f4006881b",
+      "base_sha256": "667c954bf2645706c4407264b40bdcefff79f7d41e803db9847b57701c2fc361",
+      "patched_sha256": "6dcc977273cc5577197b4118d955afcdaa7b0e9196597ad59a133ffa40fd7a4a",
+      "scope": "Existing charging callback checked register writes, attempted reset cleanup after assertion error, first-error return, live-owner locking and probe-ready gate. Shared battery/DCIN reads preserve both cached states on errors. Existing current policy and register encoding retained.",
+      "model_qualified": true,
+      "model_scope": "Selected exact source callback and status reader through actual Linux regmap and power_supply with source-shaped test owner;20cases in2 sessions and clean unload. Full source object compiled; full driver module/probe separate.",
+      "hardware_qualified": false,
+      "native_supplier_integration_complete": false,
+      "electrical_current_enforcement_qualified": false,
+      "patch_order": [
+        "patches/0002-bd71827-temperature-units.patch",
+        "patches/0006-bd71827-remove-panel-debug-controls.patch",
+        "patches/0011-bd71827-check-charging-io-and-owner.patch"
+      ]
+    }
   },
   "verification_scope": [
     "PW4 board description compiled and decoded",
