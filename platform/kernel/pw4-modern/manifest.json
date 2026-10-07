@@ -209,6 +209,28 @@
       "model_scope": "Exact power source with native Linux runtime PM and clock framework; GPIO, PMIC, MMIO and some timing effects modeled. Native delayed work timer proof has separate qualification. No physical panel claim.",
       "requires_exact_native_consumer_base": true,
       "full_image_recipe_ready": false
+    },
+    "checked_flush_and_blank_retry": {
+      "patch": "patches/0027-epdc-check-flush-and-blank-retry.patch",
+      "patch_sha256": "901b1355e0fb89498d3a75393fedad78522dbeefa735453091507d1c372be289",
+      "apply_after": "patches/0026-epdc-check-shared-powerup.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "d9fa435d5c4906539b3faef4f1e7d2e16df7a460c46fd1753661b8b879730727",
+          "patched_sha256": "2229c158543a686da6760abc7c01fba2674ce3ac475100b1d0db075173943c80"
+        }
+      },
+      "host_policy_model_qualified": true,
+      "composed_host_case_count": 11,
+      "native_target_module_compiled": true,
+      "caller_error_paths_source_reviewed": true,
+      "hardware_qualified": false,
+      "full_driver_probe_and_dma_shutdown_qualified": false,
+      "pinctrl_sleep_error_rollback_qualified": false,
+      "requires_exact_native_consumer_base": true,
+      "full_image_recipe_ready": false,
+      "scope": "Propagate update flush refusal; serialize blank transactions; restore failed blank requests and suspend delay policy; refuse manual powerdown after a wait timeout; preserve internal startup flush behavior",
+      "model_scope": "Three exact C functions executed together on the host with real pthread mutexes. Waits, powerdown, pinctrl and GPIO effects modeled. Strict target module compilation and import CRC checks are separate. No physical panel, native mutex runtime or controller DMA-stop qualification."
     }
   },
   "power": {

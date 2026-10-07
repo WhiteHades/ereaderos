@@ -1,0 +1,249 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -270,6 +270,7 @@
+ 	struct list_head upd_buf_collision_list;
+ 	struct update_data_list *cur_update;
+ 	struct mutex queue_mutex;
++	struct mutex blank_mutex;
+ 	struct mutex cpu_boost_mutex;
+ 	struct cpufreq_policy *cpu_boost_policy;
+ 	struct freq_qos_request cpu_boost_request;
+@@ -661,7 +662,7 @@
+ /* forward declaration */
+ static int mxc_epdc_fb_get_temp_index(struct mxc_epdc_fb_data *fb_data,
+ 						int temp);
+-static void mxc_epdc_fb_flush_updates(struct mxc_epdc_fb_data *fb_data);
++static int mxc_epdc_fb_flush_updates(struct mxc_epdc_fb_data *fb_data);
+ static int mxc_epdc_fb_blank(int blank, struct fb_info *info);
+ static int mxc_epdc_fb_init_hw(struct fb_info *info);
+ static int pxp_legacy_process(struct mxc_epdc_fb_data *fb_data,
+@@ -2201,7 +2202,9 @@
+ 		if (cmap->len != 256)
+ 			return 1;
+ 
+-		mxc_epdc_fb_flush_updates(fb_data);
++		r = mxc_epdc_fb_flush_updates(fb_data);
++		if (r)
++			return r;
+ 
+ 		mutex_lock(&fb_data->pxp_mutex);
+ 		/*
+@@ -2352,7 +2355,9 @@
+ 	 * Can't change the FB parameters until current updates have completed.
+ 	 * This function returns when all active updates are done.
+ 	 */
+-	mxc_epdc_fb_flush_updates(fb_data);
++	ret = mxc_epdc_fb_flush_updates(fb_data);
++	if (ret)
++		return ret;
+ 
+ 	mutex_lock(&fb_data->queue_mutex);
+ 	/*
+@@ -2739,13 +2744,17 @@
+ 	struct mxc_epdc_fb_data *fb_data = info ?
+ 		(struct mxc_epdc_fb_data *)info:g_fb_data;
+ 
++	int ret;
++
+ 	dev_dbg(fb_data->dev, "Setting optimization level to %d\n", upd_scheme);
+ 
+ 	/*
+ 	 * Can't change the scheme until current updates have completed.
+ 	 * This function returns when all active updates are done.
+ 	 */
+-	mxc_epdc_fb_flush_updates(fb_data);
++	ret = mxc_epdc_fb_flush_updates(fb_data);
++	if (ret)
++		return ret;
+ 
+ 	if ((upd_scheme == UPDATE_SCHEME_SNAPSHOT)
+ 		|| (upd_scheme == UPDATE_SCHEME_QUEUE)
+@@ -4765,7 +4774,9 @@
+ 		 */
+ 		if (upd_data->update_mode == UPDATE_MODE_FULL) {
+ 			mutex_unlock(&fb_data->queue_mutex);
+-			mxc_epdc_fb_flush_updates(fb_data);
++			ret = mxc_epdc_fb_flush_updates(fb_data);
++			if (ret)
++				return ret;
+ 			mutex_lock(&fb_data->queue_mutex);
+ 			if (READ_ONCE(fb_data->stopping)) {
+ 				mutex_unlock(&fb_data->queue_mutex);
+@@ -5573,15 +5584,20 @@
+ }
+ #endif
+ 
+-void mxc_epdc_fb_flush_updates(struct mxc_epdc_fb_data *fb_data)
+-{
+-	int ret;
+-
+-	if (fb_data->in_init)
+-		return;
++int mxc_epdc_fb_flush_updates(struct mxc_epdc_fb_data *fb_data)
++{
++	int ret = 0;
++
++	/* Internal panel startup skips flushing until its IRQ clears in_init. */
++	if (READ_ONCE(fb_data->in_init))
++		return 0;
+ 
+ 	/* Grab queue lock to prevent any new updates from being submitted */
+ 	mutex_lock(&fb_data->queue_mutex);
++	if (READ_ONCE(fb_data->stopping)) {
++		mutex_unlock(&fb_data->queue_mutex);
++		return -ENXIO;
++	}
+ 
+ 	/*
+ 	 * 3 places to check for updates that are active or pending:
+@@ -5604,29 +5620,50 @@
+ 		if (!ret)
+ 			dev_err(fb_data->dev,
+ 				"Flush updates timeout! ret = 0x%x\n", ret);
++		ret = ret ? 0 : -ETIMEDOUT;
+ 
+ 		mutex_lock(&fb_data->queue_mutex);
+ 		fb_data->waiting_for_idle = false;
+-	}
++		if (!ret && (!list_empty(&fb_data->upd_pending_list) ||
++		    !is_free_list_full(fb_data) || fb_data->updates_active))
++			ret = -EBUSY;
++	}
++	if (READ_ONCE(fb_data->stopping))
++		ret = -ENXIO;
+ 
+ 	mutex_unlock(&fb_data->queue_mutex);
++	return ret;
+ }
+ 
+ static int mxc_epdc_fb_blank(int blank, struct fb_info *info)
+ {
+ 	struct mxc_epdc_fb_data *fb_data = (struct mxc_epdc_fb_data *)info;
+-	int ret;
++	int ret, old_blank;
+ 
+ 	dev_dbg(fb_data->dev, "blank = %d\n", blank);
+ 
+-	if (fb_data->blank == blank)
+-		return 0;
+-
++	mutex_lock(&fb_data->blank_mutex);
++	mutex_lock(&fb_data->queue_mutex);
++	if (blank == FB_BLANK_POWERDOWN && READ_ONCE(fb_data->in_init)) {
++		mutex_unlock(&fb_data->queue_mutex);
++		ret = -EBUSY;
++		goto unlock_blank;
++	}
++	old_blank = fb_data->blank;
++	if (old_blank == blank && (blank != FB_BLANK_POWERDOWN ||
++	    READ_ONCE(fb_data->power_state) == POWER_STATE_OFF)) {
++		mutex_unlock(&fb_data->queue_mutex);
++		ret = 0;
++		goto unlock_blank;
++	}
+ 	fb_data->blank = blank;
++	mutex_unlock(&fb_data->queue_mutex);
+ 
+ 	switch (blank) {
+ 	case FB_BLANK_POWERDOWN:
+-		mxc_epdc_fb_flush_updates(fb_data);
++		ret = mxc_epdc_fb_flush_updates(fb_data);
++		if (ret)
++			goto restore_blank;
+ 		/* Wait for powerdown */
+ 		mutex_lock(&fb_data->power_mutex);
+ 		if ((fb_data->power_state == POWER_STATE_ON) &&
+@@ -5641,8 +5678,10 @@
+ 			/* If any active updates, wait for them to complete */
+ 			while (fb_data->updates_active) {
+ 				/* Timeout after 1 sec */
+-				if ((count * sleep_ms) > 1000)
+-					break;
++				if ((count * sleep_ms) > 1000) {
++					ret = -ETIMEDOUT;
++					goto restore_blank;
++				}
+ 				msleep(sleep_ms);
+ 				count++;
+ 			}
+@@ -5664,9 +5703,16 @@
+ 			ret = wait_for_completion_timeout(&fb_data->powerdown_compl,
+ 				msecs_to_jiffies(5000));
+ 			if (!ret) {
+-				dev_err(fb_data->dev,
+-					"No powerdown received!\n");
+-				return -ETIMEDOUT;
++				mutex_lock(&fb_data->power_mutex);
++				fb_data->wait_for_powerdown = false;
++				ret = fb_data->power_state == POWER_STATE_OFF ?
++					0 : -ETIMEDOUT;
++				mutex_unlock(&fb_data->power_mutex);
++				if (ret) {
++					dev_err(fb_data->dev,
++						"No powerdown received!\n");
++					goto restore_blank;
++				}
+ 			}
+ 		} else {
+ 
+@@ -5679,10 +5725,22 @@
+ 	case FB_BLANK_VSYNC_SUSPEND:
+ 	case FB_BLANK_HSYNC_SUSPEND:
+ 	case FB_BLANK_NORMAL:
+-		mxc_epdc_fb_flush_updates(fb_data);
++		ret = mxc_epdc_fb_flush_updates(fb_data);
++		if (ret)
++			goto restore_blank;
+ 		break;
+ 	}
+-	return 0;
++	ret = 0;
++	goto unlock_blank;
++
++restore_blank:
++	mutex_lock(&fb_data->queue_mutex);
++	fb_data->blank = old_blank;
++	mutex_unlock(&fb_data->queue_mutex);
++
++unlock_blank:
++	mutex_unlock(&fb_data->blank_mutex);
++	return ret;
+ }
+ 
+ static int mxc_epdc_fb_pan_display(struct fb_var_screeninfo *var,
+@@ -7457,6 +7515,7 @@
+ 	mutex_init(&fb_data->info.mm_lock);
+ 	mutex_init(&fb_data->cpu_boost_mutex);
+ 	mutex_init(&fb_data->queue_mutex);
++	mutex_init(&fb_data->blank_mutex);
+ 	mutex_init(&fb_data->pxp_mutex);
+ 	mutex_init(&fb_data->power_mutex);
+ 	INIT_LIST_HEAD(&fb_data->upd_pending_list);
+@@ -8581,16 +8640,22 @@
+ static int mxc_epdc_fb_suspend(struct device *dev)
+ {
+ 	struct mxc_epdc_fb_data *data = dev_get_drvdata(dev);
+-	int ret;
+-
++	int ret, old_delay;
++
++	mutex_lock(&data->power_mutex);
++	old_delay = data->pwrdown_delay;
+ 	data->pwrdown_delay = FB_POWERDOWN_DISABLE;
++	mutex_unlock(&data->power_mutex);
+ 	ret = mxc_epdc_fb_blank(FB_BLANK_POWERDOWN, &data->info);
+ 
+-	if (ret)
+-		goto out;
++	if (ret) {
++		mutex_lock(&data->power_mutex);
++		data->pwrdown_delay = old_delay;
++		mutex_unlock(&data->power_mutex);
++		return ret;
++	}
+ 	mxc_epdc_cpu_boost_stop(data);
+ 
+-out:
+ 	pinctrl_pm_select_sleep_state(dev);
+ 	data->mode_sel = 0;
+ 	data->pmic_setting_needed = 1; /* need to set timing and vcom step*/
