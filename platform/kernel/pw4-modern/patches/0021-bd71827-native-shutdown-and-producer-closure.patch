@@ -1,0 +1,1088 @@
+--- a/drivers/power/bd71827-power.c
++++ b/drivers/power/bd71827-power.c
+@@ -18,6 +18,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/power_supply.h>
+ #include <linux/mfd/bd71827.h>
++#include <linux/mmc/host.h>
+ #include <linux/delay.h>
+ #include <linux/notifier.h>
+ #include <linux/module.h>
+@@ -26,6 +27,7 @@
+ #include <asm/uaccess.h>
+ #include <linux/input.h>
+ #include <linux/reboot.h>
++#include <linux/jiffies.h>
+ #include <linux/of.h>
+ #include <linux/atomic.h>
+ #include <linux/workqueue.h>
+@@ -1020,7 +1022,12 @@
+ 	struct notifier_block charging_notifier;
+ 	bool charging_notifier_registered;
+ 	bool previous_wakeup_capable;
+-	void (*previous_power_off)(void);
++	int irqs[4];
++	unsigned int num_irqs;
++	bool sysfs_registered;
++	bool quiesced;
++	struct device_node *shutdown_emmc;
++	int poweroff_error;
+ };
+ 
+ struct bd71827 *pmic_data;
+@@ -1033,9 +1040,14 @@
+ /*This function is called after binding fsg...*/
+ void bd71827_ums_callback(void (*func)(bool connected))
+ {
+-	ums_cb = func;
+-	cancel_delayed_work(&pmic_pwr->bd_ums_work);
+-	schedule_delayed_work(&pmic_pwr->bd_ums_work, msecs_to_jiffies(JITTER_UMS_DELAY));
++	mutex_lock(&pwrkey_lock);
++	if (pmic_pwr && !pmic_pwr->stopping) {
++		ums_cb = func;
++		cancel_delayed_work(&pmic_pwr->bd_ums_work);
++		schedule_delayed_work(&pmic_pwr->bd_ums_work,
++				      msecs_to_jiffies(JITTER_UMS_DELAY));
++	}
++	mutex_unlock(&pwrkey_lock);
+ }
+ EXPORT_SYMBOL(bd71827_ums_callback);
+ 
+@@ -1244,7 +1256,7 @@
+ 	if (READ_ONCE(pwr->stopping) || !READ_ONCE(pwr->charging_ready))
+ 		return;
+ 	atomic_set(&pwr->charging_retries, 3);
+-	mod_delayed_work(system_wq, &pwr->charging_work, 0);
++	mod_delayed_work(system_percpu_wq, &pwr->charging_work, 0);
+ }
+ 
+ static int bd71827_charging_notifier(struct notifier_block *nb,
+@@ -1272,7 +1284,7 @@
+ 	/* The blocking notifier lacks its lifetime barrier during early boot. */
+ 	state = READ_ONCE(system_state);
+ 	if (state < SYSTEM_RUNNING) {
+-		queue_delayed_work(system_wq, &pwr->charging_work, msecs_to_jiffies(500));
++		queue_delayed_work(system_percpu_wq, &pwr->charging_work, msecs_to_jiffies(500));
+ 		return;
+ 	}
+ 	if (state != SYSTEM_RUNNING)
+@@ -1288,7 +1300,7 @@
+ 	if (ret && ret != -EINVAL && ret != -ENODEV &&
+ 	    atomic_dec_if_positive(&pwr->charging_retries) >= 0)
+ 		/* Preserve an immediate new event already queued during this run. */
+-		queue_delayed_work(system_wq, &pwr->charging_work, msecs_to_jiffies(500));
++		queue_delayed_work(system_percpu_wq, &pwr->charging_work, msecs_to_jiffies(500));
+ }
+ 
+ static void bd71827_charger_rescan_work(struct work_struct *work)
+@@ -1306,7 +1318,7 @@
+ {
+ 	if (READ_ONCE(pwr->stopping) || !READ_ONCE(pwr->charging_ready))
+ 		return;
+-	mod_delayed_work(system_wq, &pwr->charger_rescan_work, msecs_to_jiffies(delay_ms));
++	mod_delayed_work(system_percpu_wq, &pwr->charger_rescan_work, msecs_to_jiffies(delay_ms));
+ 	bd71827_queue_charging(pwr);
+ }
+ 
+@@ -1844,11 +1856,13 @@
+ 
+ int bd71827_get_temperature(void)
+ {
+-	if(pmic_pwr) {
+-		return bd71827_get_temp(pmic_pwr);
+-	}
+-	else
+-		return 25;
++	int temperature = 25;
++
++	mutex_lock(&pwrkey_lock);
++	if (pmic_pwr && !pmic_pwr->stopping)
++		temperature = bd71827_get_temp(pmic_pwr);
++	mutex_unlock(&pwrkey_lock);
++	return temperature;
+ }
+ EXPORT_SYMBOL(bd71827_get_temperature);
+ 
+@@ -2630,18 +2644,18 @@
+  */
+ int bd71827_get_battery_soc(void)
+ {
+-//	struct bd71827* mfd = pmic_data;
+-//	struct power_supply *psy = dev_get_drvdata(mfd->dev);
+-	if(pmic_pwr) {
+-		/* On page update, display driver will call this function, so driver can piggy back an internal pmic update to the high
+-		   current situation. We can keep the regular update interval longer.*/
+-                if(!schedule_delayed_work(&pmic_pwr->bd_soc_update_work, msecs_to_jiffies(SCREEN_UPDATE_DELAY))) {
+-			printk(KERN_INFO "screen update triggered SOC update skipped\n");
+-		}
+-		return pmic_pwr->clamp_soc;
+-	}
+-	else
+-		return 0;
++	int soc = 0;
++
++	mutex_lock(&pwrkey_lock);
++	if (pmic_pwr && !pmic_pwr->stopping) {
++		/* A display update can trigger a later gauge update. */
++		if (!schedule_delayed_work(&pmic_pwr->bd_soc_update_work,
++					   msecs_to_jiffies(SCREEN_UPDATE_DELAY)))
++			pr_info("screen update triggered SOC update skipped\n");
++		soc = pmic_pwr->clamp_soc;
++	}
++	mutex_unlock(&pwrkey_lock);
++	return soc;
+ }
+ EXPORT_SYMBOL(bd71827_get_battery_soc);
+ 
+@@ -2651,16 +2665,13 @@
+  */
+ int bd71827_get_battery_mah(void)
+ {
+-//	struct bd71827* mfd = pmic_data;
+-//	struct power_supply *psy = dev_get_drvdata(mfd->dev);
+-	if(pmic_pwr)
+-	{
+-		printk(KERN_ERR "FRED: pmic_pwr->clamp_soc:%d, designed_cap:%d\n",pmic_pwr->clamp_soc, pmic_pwr->designed_cap);
+-
+-		return pmic_pwr->clamp_soc * pmic_pwr->designed_cap/100;
+-	}
+-	else
+-		return 0;
++	int mah = 0;
++
++	mutex_lock(&pwrkey_lock);
++	if (pmic_pwr && !pmic_pwr->stopping)
++		mah = pmic_pwr->clamp_soc * pmic_pwr->designed_cap / 100;
++	mutex_unlock(&pwrkey_lock);
++	return mah;
+ }
+ EXPORT_SYMBOL(bd71827_get_battery_mah);
+ 
+@@ -3342,7 +3353,7 @@
+         struct device *dev = pwrsys;
+         struct bd71827 *mfd = dev_get_drvdata(dev->parent);
+ 	    struct bd71827_power *pwr = dev_get_drvdata(dev);
+-        int reg, r;
++        int reg, r, acknowledgements = 0;
+ 
+         reg = bd71827_reg_read(mfd, BD71827_REG_INT_STAT_03);
+         if (reg <= 0)
+@@ -3359,6 +3370,8 @@
+ 	}
+ 
+ handle_again:
++	if (READ_ONCE(pwr->stopping))
++		return IRQ_HANDLED;
+         r = bd71827_reg_write(mfd, BD71827_REG_INT_STAT_03, reg);
+         if (r)
+                 return IRQ_NONE;
+@@ -3397,7 +3410,9 @@
+         if (reg > 0)
+         {
+                 printk(KERN_ERR "Handle INT again\n");
+-                goto handle_again;
++		if (++acknowledgements < 16)
++			goto handle_again;
++		dev_warn_ratelimited(dev, "Power IRQ status remains pending\n");
+         }
+ 
+         return IRQ_HANDLED;
+@@ -3592,6 +3607,13 @@
+ {
+ 	struct bd71827_power *pwr = dev_get_drvdata(psy->dev.parent);
+ 	u32 vot;
++	int ret = 0;
++
++	mutex_lock(&pwrkey_lock);
++	if (!pwr || pwr->stopping) {
++		ret = -ESHUTDOWN;
++		goto out;
++	}
+ 
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_ONLINE:
+@@ -3602,10 +3624,12 @@
+ 		val->intval = 5000 * vot;		// 5 milli volt steps
+ 		break;
+ 	default:
+-		return -EINVAL;
+-	}
+-
+-	return 0;
++		ret = -EINVAL;
++	}
++
++out:
++	mutex_unlock(&pwrkey_lock);
++	return ret;
+ }
+ 
+ /** @brief get property of power supply bat
+@@ -3620,6 +3644,13 @@
+ 					enum power_supply_property psp, union power_supply_propval *val)
+ {
+ 	struct bd71827_power *pwr = dev_get_drvdata(psy->dev.parent);
++	int ret = 0;
++
++	mutex_lock(&pwrkey_lock);
++	if (!pwr || pwr->stopping) {
++		ret = -ESHUTDOWN;
++		goto out;
++	}
+ 
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_STATUS:
+@@ -3687,10 +3718,12 @@
+ 		val->intval = max_current;
+ 		break;
+ 	default:
+-		return -EINVAL;
+-	}
+-
+-	return 0;
++		ret = -EINVAL;
++	}
++
++out:
++	mutex_unlock(&pwrkey_lock);
++	return ret;
+ }
+ 
+ /** @brief ac properties */
+@@ -3979,309 +4012,7 @@
+ 
+ static DEVICE_ATTR(shutdown_mode, S_IRUGO | S_IWUSR, bd71827_sysfs_show_shutdown_mode, bd71827_sysfs_set_shutdown_mode);
+ 
+-static int first_offset(struct bd71827_power *pwr)
+-{
+-	unsigned char ra2, ra3, ra6, ra7;
+-	unsigned char ra2_temp;
+-	struct bd71827 *mfd = pwr->mfd;
+-
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_1);
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_2);
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_3);
+-
+-
+-	ra2 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_11);	// I want to know initial A2 & A3.
+-	ra3 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_12);	// I want to know initial A2 & A3.
+-	ra6 = bd71827_reg_read_nocheck(mfd, 0xA6);
+-	ra7 = bd71827_reg_read_nocheck(mfd, 0xA7);
+-
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_11, 0x00);
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_12, 0x00);
+-
+-	dev_info(pwr->dev, "TEST[A2] = 0x%.2X\n", ra2);
+-	dev_info(pwr->dev, "TEST[A3] = 0x%.2X\n", ra3);
+-	dev_info(pwr->dev, "TEST[A6] = 0x%.2X\n", ra6);
+-	dev_info(pwr->dev, "TEST[A7] = 0x%.2X\n", ra7);
+-
+-	//-------------- First Step -------------------
+-	dev_info(pwr->dev, "Frist Step begginning \n");
+-
+-	// delay some time , Make a state of IBAT=0mA
+-	// mdelay(1000 * 10);
+-
+-	ra2_temp = ra2;
+-
+-	if (ra7 != 0) {
+-		//if 0<0xA7<20 decrease the Test register 0xA2[7:3] until 0xA7 becomes 0x00.
+-		if ((ra7 > 0) && (ra7 < 20)) {
+-			do {
+-				ra2 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_11);
+-				ra2_temp = ra2 >> 3;
+-				ra2_temp -= 1;
+-				ra2_temp <<= 3;
+-				bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_11, ra2_temp);
+-				dev_info(pwr->dev, "TEST[A2] = 0x%.2X\n", ra2_temp);
+-
+-				ra7 = bd71827_reg_read_nocheck(mfd, 0xA7);
+-				dev_info(pwr->dev, "TEST[A7] = 0x%.2X\n", ra7);
+-				mdelay(1000);	// 1sec?
+-			} while (ra7);
+-
+-			dev_info(pwr->dev, "A7 becomes 0 . \n");
+-
+-		}		// end if((ra7 > 0)&&(ra7 < 20))
+-		else if ((ra7 > 0xDF) && (ra7 < 0xFF))
+-			//if DF<0xA7<FF increase the Test register 0xA2[7:3] until 0xA7 becomes 0x00.
+-		{
+-			do {
+-				ra2 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_11);
+-				ra2_temp = ra2 >> 3;
+-				ra2_temp += 1;
+-				ra2_temp <<= 3;
+-
+-				bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_11, ra2_temp);
+-				dev_info(pwr->dev, "TEST[A2] = 0x%.2X\n", ra2_temp);
+-
+-				ra7 = bd71827_reg_read_nocheck(mfd, 0xA7);
+-				dev_info(pwr->dev, "TEST[A7] = 0x%.2X\n", ra7);
+-				mdelay(1000);	// 1sec?
+-			} while (ra7);
+-
+-			dev_info(pwr->dev, "A7 becomes 0 . \n");
+-		}
+-	}
+-
+-	// please use "ra2_temp" at step2.
+-	return ra2_temp;
+-}
+-
+-static int second_step(struct bd71827_power *pwr, u8 ra2_temp)
+-{
+-	u16 ra6, ra7;
+-	u8 aft_ra2, aft_ra3;
+-	u8 r79, r7a;
+-	unsigned int LNRDSA_FUSE;
+-	long ADC_SIGN;
+-	long DSADGAIN1_INI;
+-	struct bd71827 *mfd = pwr->mfd;
+-
+-	//-------------- Second Step -------------------
+-	dev_info(pwr->dev, "Second Step begginning \n");
+-
+-	// need to change boad setting ( input 1A tio 10mohm)
+-	// delay some time , Make a state of IBAT=1000mA
+-	// mdelay(1000 * 10);
+-
+-// rough adjust
+-	dev_info(pwr->dev, "ra2_temp = 0x%.2X\n", ra2_temp);
+-
+-	ra6 = bd71827_reg_read_nocheck(mfd, 0xA6);
+-	ra7 = bd71827_reg_read_nocheck(mfd, 0xA7);
+-	ra6 <<= 8;
+-	ra6 |= ra7;		// [0xA6 0xA7]
+-	dev_info(pwr->dev, "TEST[A6,A7] = 0x%.4X\n", ra6);
+-
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_11, ra2_temp);	// this value from step1
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_12, 0x00);
+-
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_USER_AREA);
+-
+-	r79 = bd71827_reg_read(mfd, 0x79);
+-	r7a = bd71827_reg_read(mfd, 0x7A);
+-
+-	ADC_SIGN = r79 >> 7;
+-	ADC_SIGN = 1 - (2 * ADC_SIGN);
+-	DSADGAIN1_INI = r79 << 8;
+-	DSADGAIN1_INI = DSADGAIN1_INI + r7a;
+-	DSADGAIN1_INI = DSADGAIN1_INI & 0x7FFF;
+-	DSADGAIN1_INI = DSADGAIN1_INI * ADC_SIGN; //  unit 0.001
+-
+-	// unit 0.000001
+-	DSADGAIN1_INI *= 1000;
+-	{
+-	if (DSADGAIN1_INI > 1000001) {
+-		DSADGAIN1_INI = 2048000000UL - (DSADGAIN1_INI - 1000000) * 8187;
+-	} else if (DSADGAIN1_INI < 999999) {
+-		DSADGAIN1_INI = -(DSADGAIN1_INI - 1000000) * 8187;
+-	} else {
+-		DSADGAIN1_INI = 0;
+-	}
+-	}
+-
+-	LNRDSA_FUSE = (int) DSADGAIN1_INI / 1000000;
+-
+-	dev_info(pwr->dev, "LNRDSA_FUSE = 0x%.8X\n", LNRDSA_FUSE);
+-
+-	aft_ra2 = (LNRDSA_FUSE >> 8) & 255;
+-	aft_ra3 = (LNRDSA_FUSE) & 255;
+-
+-	aft_ra2 = aft_ra2 + ra2_temp;
+-
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_1);
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_2);
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_3);
+-
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_11, aft_ra2);
+-	bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_12, aft_ra3);
+-
+-	return 0;
+-}
+-
+-static int third_step(struct bd71827_power *pwr, unsigned thr)
+-{
+-	u16 ra2_a3, ra6, ra7;
+-	u8 ra2, ra3;
+-	u8 aft_ra2, aft_ra3;
+-	struct bd71827 *mfd = pwr->mfd;
+-
+-// fine adjust
+-	ra2 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_11);	//
+-	ra3 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_12);	//
+-
+-	ra6 = bd71827_reg_read_nocheck(mfd, 0xA6);
+-	ra7 = bd71827_reg_read_nocheck(mfd, 0xA7);
+-	ra6 <<= 8;
+-	ra6 |= ra7;		// [0xA6 0xA7]
+-	dev_info(pwr->dev, "TEST[A6,A7] = 0x%.4X\n", ra6);
+-
+-
+-	if (ra6 > thr) {
+-		do {
+-			ra2_a3 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_11);
+-			ra2_a3 <<= 8;
+-			ra3 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_12);
+-			ra2_a3 |= ra3;
+-			//ra2_a3 >>= 3; // ? 0xA3[7:3] , or 0xA3[7:0]
+-
+-			ra2_a3 -= 1;
+-			//ra2_a3 <<= 3;
+-			ra3 = ra2_a3;
+-			bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_12, ra3);
+-
+-			ra2_a3 >>= 8;
+-			ra2 = ra2_a3;
+-			bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_11, ra2);
+-
+-			dev_info(pwr->dev, "TEST[A2] = 0x%.2X , TEST[A3] = 0x%.2X \n", ra2, ra3);
+-
+-			mdelay(1000);	// 1sec?
+-
+-			ra6 = bd71827_reg_read_nocheck(mfd, 0xA6);
+-			ra7 = bd71827_reg_read_nocheck(mfd, 0xA7);
+-			ra6 <<= 8;
+-			ra6 |= ra7;	// [0xA6 0xA7]
+-			dev_info(pwr->dev, "TEST[A6,A7] = 0x%.4X\n", ra6);
+-		} while (ra6 > thr);
+-	} else if (ra6 < thr) {
+-		do {
+-			ra2_a3 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_11);
+-			ra2_a3 <<= 8;
+-			ra3 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_12);
+-			ra2_a3 |= ra3;
+-			//ra2_a3 >>= 3; // ? 0xA3[7:3] , or 0xA3[7:0]
+-
+-			ra2_a3 += 1;
+-			//ra2_a3 <<= 3;
+-			ra3 = ra2_a3;
+-			bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_12, ra3);
+-
+-			ra2_a3 >>= 8;
+-			ra2 = ra2_a3;
+-			bd71827_reg_write_nocheck(mfd, BD71827_REG_INT_STAT_11, ra2);
+-
+-			dev_info(pwr->dev, "TEST[A2] = 0x%.2X , TEST[A3] = 0x%.2X \n", ra2, ra3);
+-
+-			mdelay(1000);	// 1sec?
+-
+-			ra6 = bd71827_reg_read_nocheck(mfd, 0xA6);
+-			ra7 = bd71827_reg_read_nocheck(mfd, 0xA7);
+-			ra6 <<= 8;
+-			ra6 |= ra7;	// [0xA6 0xA7]
+-			dev_info(pwr->dev, "TEST[A6,A7] = 0x%.4X\n", ra6);
+-
+-		} while (ra6 < thr);
+-	}
+-
+-	dev_info(pwr->dev, "[0xA6 0xA7] becomes [0x%.4X] . \n", thr);
+-	dev_info(pwr->dev, " Calibation finished ... \n\n");
+-
+-	aft_ra2 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_11);	//
+-	aft_ra3 = bd71827_reg_read_nocheck(mfd, BD71827_REG_INT_STAT_12);	// I want to know initial A2 & A3.
+-
+-	dev_info(pwr->dev, "TEST[A2,A3] = 0x%.2X%.2X\n", aft_ra2, aft_ra3);
+-
+-	// bd71827_reg_write_nocheck(mfd, BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_USER_AREA);
+-
+-	return 0;
+-}
+-
+-static ssize_t bd71827_sysfs_set_calibrate(struct device *dev,
+-					   struct device_attribute *attr,
+-					   const char *buf,
+-					   size_t count)
+-{
+-	struct power_supply *psy = dev_get_drvdata(dev);
+-	struct bd71827_power *pwr = power_supply_get_drvdata(psy);
+-	ssize_t ret = 0;
+-	unsigned int val, mA;
+-	static u8 rA2;
+-
+-	ret = sscanf(buf, "%d %d", &val, &mA);
+-	if (ret < 1) {
+-		dev_err(pwr->dev, "error: write a integer string");
+-		return count;
+-	}
+-
+-	if (val == 1) {
+-		pwr->calib_current = CALIB_START;
+-		while (pwr->calib_current != CALIB_GO) {
+-			msleep(500);
+-		}
+-		rA2 = first_offset(pwr);
+-	}
+-	if (val == 2) {
+-		second_step(pwr, rA2);
+-	}
+-	if (val == 3) {
+-		if (ret <= 1) {
+-			dev_err(pwr->dev, "error: Fine adjust need a mA argument!");
+-		} else {
+-		unsigned int ra6_thr;
+-
+-		ra6_thr = mA * 0xFFFF / 20000;
+-		dev_info(pwr->dev, "Fine adjust at %d mA, ra6 threshold %d(0x%X)\n", mA, ra6_thr, ra6_thr);
+-		third_step(pwr, ra6_thr);
+-		}
+-	}
+-	if (val == 4) {
+-		bd71827_reg_write_nocheck(pwr->mfd, BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_USER_AREA);
+-		pwr->calib_current = CALIB_NORM;
+-		pwr->gauge_delay = 0;
+-		schedule_delayed_work(&pwr->bd_work, msecs_to_jiffies(0));
+-	}
+-
+-	return count;
+-}
+-
+-static ssize_t bd71827_sysfs_show_calibrate(struct device *dev,
+-					    struct device_attribute *attr,
+-					    char *buf)
+-{
+-	// struct power_supply *psy = dev_get_drvdata(dev);
+-	// struct bd71827_power *pwr = power_supply_get_drvdata(psy);
+-	ssize_t ret = 0;
+-
+-	ret = 0;
+-	ret += sprintf(buf + ret, "write string value\n"
+-		"\t1      0 mA for step one\n"
+-		"\t2      1000 mA for rough adjust\n"
+-		"\t3 <mA> for fine adjust\n"
+-		"\t4      exit current calibration\n");
+-	return ret;
+-}
+-
+-static DEVICE_ATTR(calibrate, S_IWUSR | S_IRUGO,
+-		bd71827_sysfs_show_calibrate, bd71827_sysfs_set_calibrate);
++
+ 
+ /*
+  * Post a low battery or a critical battery event to the userspace
+@@ -4507,7 +4238,6 @@
+ 	&dev_attr_registers.attr,
+ 	&dev_attr_charging.attr,
+ #ifdef DEVELOPMENT_MODE
+-	&dev_attr_calibrate.attr,
+ 	&dev_attr_send_overheat_uevent.attr,
+ 	&dev_attr_send_lobat_uevent.attr,
+ 	&dev_attr_battery_soc.attr,
+@@ -4549,241 +4279,106 @@
+ 	.get_property	= bd71827_battery_get_property,
+ };
+ 
+-/* called from pm inside machine_halt */
+-void bd71827_chip_hibernate(void)
+-{
+-    /* Disable Coulomb Counter before entering ship mode*/
+-    ext_bd71827_reg_write8(BD71827_REG_CC_CTRL,0x0);
+-	/* programming sequence in EANAB-151 */
+-	ext_bd71827_reg_write8(BD71827_REG_PWRCTRL, PWRCTRL_NORMAL);
+-	ext_bd71827_reg_write8(BD71827_REG_PWRCTRL, PWRCTRL_RESET);
+-
+-}
+-
+-/* called from pm inside machine_power_off */
+-#if defined(CONFIG_LAB126) && defined(CONFIG_TOI)
+-void bd71827_chip_poweroff(void)
+-{
+-	int i = 0;
+-    mutex_lock(&bd_work_lock);
+-
+-    if (!is_hibernation) {
+-	    ext_bd71827_reg_write8(BD71827_REG_BUCK1_VOLT_RUN, BD71827_REG_BUCK1_VOLT_H_DEFAULT);
+-	    ext_bd71827_reg_write8(BD71827_REG_BUCK1_VOLT_SUSP, BD71827_REG_BUCK1_VOLT_L_DEFAULT);
+-	    ext_bd71827_reg_write8(BD71827_REG_BUCK2_VOLT_RUN,BD71827_REG_BUCK2_VOLT_H_DEFAULT);
+-	    ext_bd71827_reg_write8(BD71827_REG_BUCK2_VOLT_SUSP,BD71827_REG_BUCK2_VOLT_L_DEFAULT);
+-	    /* Disable ALM0 RTC interrupts in shutdown */
+-	    ext_bd71827_reg_write8(BD71827_REG_ALM0_MASK, 0x0);
+-	    /* Disable Coulomb Counter before entering ship mode*/
+-	    ext_bd71827_reg_write8(BD71827_REG_CC_CTRL,0x0);
+-	}
+-
+-    if (is_hibernation) {
+-    	/*Enable ALM0 RTC interrupts in hibernation*/
+-	    ext_bd71827_reg_write8(BD71827_REG_ALM0_MASK, 0x77);
+-
+-		/* Set Vsys_MIN (regadd:0x46) to 3.392V (0x35) before HBNT */
+-		printk("Set Vsys_MIN (regadd:0x46) to 3.392V (0x35) before HBNT\n");
+-		ext_bd71827_reg_write8(0x46, 0x35);
+-		printk("Reading back value of Vsys_MIN = 0x%X\n", ext_bd71827_reg_read8(0x46));
+-
+-		printk("Disabling wifi card.\n");
+-		extern int wifi_card_disable(void);
+-   		wifi_card_disable();
+-	}
+-
+-    if (default_warm_reset) {
+-	    ext_bd71827_reg_write8(BD71827_REG_PWRCTRL, PWRCTRL_NORMAL_BATCUT_COLDRST_WDG_WARMRST);
+-	    ext_bd71827_reg_write8(BD71827_REG_PWRCTRL, PWRCTRL_RESET_BATCUT_COLDRST_WDG_WARMRST);
+-    } else {
+-	    ext_bd71827_reg_write8(BD71827_REG_PWRCTRL, PWRCTRL_NORMAL);
+-	    ext_bd71827_reg_write8(BD71827_REG_PWRCTRL, PWRCTRL_RESET);
+-    }
+-
+-    if (!is_hibernation) {
+-	    /* Disable Hall sensor and RTC0 but keep power button and DCIN enabled for ONEVENT */
+-	    ext_bd71827_reg_write8(BD71827_REG_ONEVNT_MODE_2,
+-	                ext_bd71827_reg_read8(BD71827_REG_ONEVNT_MODE_2) &
+-	                ~(HALL_ONEVENT_BIT | RTC0_ONEVENT_BIT));
+-	}
+-
+-	printk("BD71827_REG_ALM0_MASK = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_ALM0_MASK) );
+-	printk("BD71827_REG_ALM0_SEC = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_ALM0_SEC) );
+-	printk("BD71827_REG_ALM0_MIN = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_ALM0_MIN) );
+-	printk("BD71827_REG_ALM0_HOUR = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_ALM0_HOUR) );
+-	printk("BD71827_REG_ALM0_WEEK = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_ALM0_WEEK) );
+-	printk("BD71827_REG_ALM0_DAY = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_ALM0_DAY) );
+-	printk("BD71827_REG_ALM0_MONTH = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_ALM0_MONTH) );
+-	printk("BD71827_REG_ALM0_YEAR = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_ALM0_YEAR) );
+-
+-	printk("BD71827_REG_CC_CTRL = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_CC_CTRL) );
+-	printk("BD71827_REG_ONEVNT_MODE_1 = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_ONEVNT_MODE_1) );
+-	printk("BD71827_REG_ONEVNT_MODE_2 = 0x%X\n", ext_bd71827_reg_read8(BD71827_REG_ONEVNT_MODE_2) );
+-
+-    if (is_hibernation) {
+-        pr_info("Enable HALL_DET\n");
+-        ext_bd71827_reg_write8(BD71827_REG_INT_EN_13, 0x02);
+-
+-	/* set hibernation flag */
+-	ext_bd71827_reg_write8(BD71827_REG_RESERVE_0, BD71827_RESET_MARKER_HIBERNATION);
+-
+-    	printk("Enter hibernation mode\n");
+-	    /* PWRCTRL3 bit 1 to enter hibernation mode from RUN mode */
+-	    for(i = 0; i < 5; i++) {
+-		    ext_bd71827_reg_write8(BD71827_REG_PWRCTRL3, 0x02);
+-		    /*sleep 3 seconds to ensure device go into hibernation mode*/
+-		    msleep(3000);
+-		    printk("We should never see this message!\n");
+-	    }
+-    } else {
+-	/* set poweroff flag */
+-	ext_bd71827_reg_write8(BD71827_REG_RESERVE_0, BD71827_RESET_MARKER_POWER_OFF);
+-
+-	while(true)
+-	{
+-		vm_dcin_value = ext_bd71827_reg_read16(BD71827_REG_VM_DCIN_U);
+-		printk(KERN_INFO "%s: DCIN=0x%x\n", __func__, vm_dcin_value);
+-		if(vm_dcin_value < 0xFA) {
+-			printk(KERN_INFO "DCIN=0x%x below threshold, proceed with poweroff\n", vm_dcin_value);
+-			break;
+-		}
++static int bd71827_wait_dcin_low(struct bd71827 *mfd)
++{
++	unsigned long deadline = jiffies + msecs_to_jiffies(3000);
++	__be16 raw;
++	int ret;
++
++	for (;;) {
++		ret = regmap_bulk_read(mfd->regmap, BD71827_REG_VM_DCIN_U,
++				       &raw, sizeof(raw));
++		if (ret)
++			return ret;
++		if (time_after_eq(jiffies, deadline))
++			return -ETIMEDOUT;
++		if (be16_to_cpu(raw) < 0xfa)
++			return 0;
+ 		msleep(200);
+ 	}
+-	/*First disable all pmic interrupts*/
+-	/*mask all pmic interrputs*/
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_01, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_02, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_03, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_04, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_05, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_06, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_07, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_08, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_09, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_10, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_11, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_12, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_13, 0x0);
+-
+-	mdelay(100);
+-	if(pmic_pwr && pmic_pwr->shutdown_mode == SHUTDOWN_SHPM){
+-		printk("Poweroff, PMIC entering ship mode!\n");
+-		if(pmic_data)
+-			bd71827_testmode_workaround(pmic_data, SHIPMODE_WORKAROUND);
+-
+-		ext_bd71827_reg_write8(BD71827_REG_LDO_PD_DIS, 0x01);
+-		    /* PWRCTRL3 bit 0 to enter ship mode from RUN mode */
+-		ext_bd71827_reg_write8(BD71827_REG_PWRCTRL3, 0x01);
+-	}
+-	else if (pmic_pwr && pmic_pwr->shutdown_mode == SHUTDOWN_HBNT) {
+-		printk("Poweroff, PMIC entering hibernate mode!\n");
+-		ext_bd71827_reg_write8(BD71827_REG_LDO_PD_DIS, 0x01);
+-		    /* PWRCTRL3 bit 0 to enter ship mode from RUN mode */
+-		for(i = 0; i < 5; i++) {
+-		    ext_bd71827_reg_write8(BD71827_REG_PWRCTRL3, 0x02);
+-		    /*sleep 3 seconds to ensure pmic go into hibernation mode*/
+-		    msleep(3000);
+-		    printk("We should never see this message!\n");
+-		}
+-	}
+-    }
+-    mutex_unlock(&bd_work_lock);
+-}
+-#else
+-void bd71827_chip_poweroff(void)
+-{
+-	u16 vm_dcin_value;
+-	int i=0;
+-	/* Make sure EMMC data cache completely write-back to NAND flash */
+-	extern void mmc_shipmode(void);
+-
+-	/* set poweroff flag */
+-	ext_bd71827_reg_write8(BD71827_REG_RESERVE_0, BD71827_RESET_MARKER_POWER_OFF);
+-
+-	ext_bd71827_reg_write8(BD71827_REG_BUCK1_VOLT_RUN, BD71827_REG_BUCK1_VOLT_H_DEFAULT);
+-	ext_bd71827_reg_write8(BD71827_REG_BUCK1_VOLT_SUSP, BD71827_REG_BUCK1_VOLT_L_DEFAULT);
+-	ext_bd71827_reg_write8(BD71827_REG_BUCK2_VOLT_RUN,BD71827_REG_BUCK2_VOLT_H_DEFAULT);
+-	ext_bd71827_reg_write8(BD71827_REG_BUCK2_VOLT_SUSP,BD71827_REG_BUCK2_VOLT_L_DEFAULT);
+-	/* Disable ALM0 RTC interrupts in shutdown */
+-	ext_bd71827_reg_write8(BD71827_REG_ALM0_MASK, 0x0);
+-	/* Disable Coulomb Counter before entering ship mode*/
+-	ext_bd71827_reg_write8(BD71827_REG_CC_CTRL,0x0);
+-	if (default_warm_reset) {
+-		ext_bd71827_reg_write8(BD71827_REG_PWRCTRL, PWRCTRL_NORMAL_BATCUT_COLDRST_WDG_WARMRST);
+-		ext_bd71827_reg_write8(BD71827_REG_PWRCTRL, PWRCTRL_RESET_BATCUT_COLDRST_WDG_WARMRST);
+-	} else {
+-		ext_bd71827_reg_write8(BD71827_REG_PWRCTRL, PWRCTRL_NORMAL);
+-		ext_bd71827_reg_write8(BD71827_REG_PWRCTRL, PWRCTRL_RESET);
+-	}
+-	/* Disable Hall sensor and RTC0 but keep power button and DCIN enabled for ONEVENT */
+-	ext_bd71827_reg_write8(BD71827_REG_ONEVNT_MODE_2,
+-		ext_bd71827_reg_read8(BD71827_REG_ONEVNT_MODE_2) &
+-		~(HALL_ONEVENT_BIT | RTC0_ONEVENT_BIT));
+-
+-	while(true)
+-	{
+-		vm_dcin_value = ext_bd71827_reg_read16(BD71827_REG_VM_DCIN_U);
+-		printk(KERN_INFO "%s: DCIN=0x%x\n", __func__, vm_dcin_value);
+-		if(vm_dcin_value < 0xFA) {
+-			printk(KERN_INFO "DCIN=0x%x below threshold, proceed with poweroff.\n", vm_dcin_value);
+-			break;
+-		}
+-		msleep(200);
+-	}
+-
+-	/* Make sure EMMC data cache completely write-back to NAND flash */
+-	extern void mmc_shipmode(void);
+-	mmc_shipmode();
++}
++
++/* Caller must stop and join PMIC producers before this sleepable sequence. */
++static int bd71827_prepare_poweroff(struct bd71827_power *pwr)
++{
++	static const struct { u8 reg; u8 value; } initial[] = {
++		{ BD71827_REG_RESERVE_0, BD71827_RESET_MARKER_POWER_OFF },
++		{ BD71827_REG_BUCK1_VOLT_RUN, BD71827_REG_BUCK1_VOLT_H_DEFAULT },
++		{ BD71827_REG_BUCK1_VOLT_SUSP, BD71827_REG_BUCK1_VOLT_L_DEFAULT },
++		{ BD71827_REG_BUCK2_VOLT_RUN, BD71827_REG_BUCK2_VOLT_H_DEFAULT },
++		{ BD71827_REG_BUCK2_VOLT_SUSP, BD71827_REG_BUCK2_VOLT_L_DEFAULT },
++		{ BD71827_REG_ALM0_MASK, 0 },
++		{ BD71827_REG_CC_CTRL, 0 },
++	};
++	static const u8 irq_masks[] = {
++		BD71827_REG_INT_EN_01, BD71827_REG_INT_EN_02,
++		BD71827_REG_INT_EN_03, BD71827_REG_INT_EN_04,
++		BD71827_REG_INT_EN_05, BD71827_REG_INT_EN_06,
++		BD71827_REG_INT_EN_07, BD71827_REG_INT_EN_08,
++		BD71827_REG_INT_EN_09, BD71827_REG_INT_EN_10,
++		BD71827_REG_INT_EN_11, BD71827_REG_INT_EN_12,
++		BD71827_REG_INT_EN_13,
++	};
++	struct bd71827 *mfd;
++	int mode, ret;
++	unsigned int i;
++	u8 control;
++
++	if (!pwr || !pwr->mfd || !pwr->mfd->regmap)
++		return -EINVAL;
++	mode = READ_ONCE(pwr->shutdown_mode);
++	if (mode != SHUTDOWN_SHPM && mode != SHUTDOWN_HBNT)
++		return -EINVAL;
++	mfd = pwr->mfd;
++	for (i = 0; i < ARRAY_SIZE(initial); ++i) {
++		ret = bd71827_reg_write(mfd, initial[i].reg, initial[i].value);
++		if (ret)
++			return ret;
++	}
++	control = default_warm_reset ?
++		PWRCTRL_NORMAL_BATCUT_COLDRST_WDG_WARMRST : PWRCTRL_NORMAL;
++	ret = bd71827_reg_write(mfd, BD71827_REG_PWRCTRL, control);
++	if (ret)
++		return ret;
++	ret = bd71827_reg_write(mfd, BD71827_REG_PWRCTRL, control | 1);
++	if (ret)
++		return ret;
++	ret = bd71827_reg_read(mfd, BD71827_REG_ONEVNT_MODE_2);
++	if (ret < 0)
++		return ret;
++	ret = bd71827_reg_write(mfd, BD71827_REG_ONEVNT_MODE_2,
++				 ret & ~(HALL_ONEVENT_BIT | RTC0_ONEVENT_BIT));
++	if (ret)
++		return ret;
++	ret = bd71827_wait_dcin_low(mfd);
++	if (ret)
++		return ret;
++	/* Native MMC device_shutdown owns cache flushing before sys-off prepare. */
+ 	msleep(100);
+-
+-	/*First disable all pmic interrupts*/
+-	/*mask all pmic interrputs*/
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_01, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_02, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_03, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_04, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_05, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_06, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_07, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_08, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_09, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_10, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_11, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_12, 0x0);
+-	ext_bd71827_reg_write8(BD71827_REG_INT_EN_13, 0x0);
+-
+-	mdelay(100);
+-
+-	if(pmic_pwr && pmic_pwr->shutdown_mode == SHUTDOWN_SHPM){
+-		printk("Poweroff, PMIC entering ship mode!\n");
+-		if(pmic_data)
+-			bd71827_testmode_workaround(pmic_data, SHIPMODE_WORKAROUND);
+-
+-		ext_bd71827_reg_write8(BD71827_REG_LDO_PD_DIS, 0x01);
+-		    /* PWRCTRL3 bit 0 to enter ship mode from RUN mode */
+-		ext_bd71827_reg_write8(BD71827_REG_PWRCTRL3, 0x01);
+-	}
+-	else if (pmic_pwr && pmic_pwr->shutdown_mode == SHUTDOWN_HBNT) {
+-		printk("Poweroff, PMIC entering hibernate mode!\n");
+-		ext_bd71827_reg_write8(BD71827_REG_LDO_PD_DIS, 0x01);
+-		    /* PWRCTRL3 bit 0 to enter ship mode from RUN mode */
+-		for(i = 0; i < 5; i++) {
+-		    ext_bd71827_reg_write8(BD71827_REG_PWRCTRL3, 0x02);
+-		    /*sleep 3 seconds to ensure pmic go into hibernation mode*/
+-		    msleep(3000);
+-		    printk("We should never see this message!\n");
+-		}
+-	}
+-
+-}
+-#endif
+-
+-
+-/** @brief probe pwr device
+- * @param pdev platform deivce of bd71827_power
+- * @retval 0 success
+- * @retval negative fail
+- */
++	for (i = 0; i < ARRAY_SIZE(irq_masks); ++i) {
++		ret = bd71827_reg_write(mfd, irq_masks[i], 0);
++		if (ret)
++			return ret;
++	}
++	msleep(100);
++	if (mode == SHUTDOWN_SHPM) {
++		ret = bd71827_testmode_workaround(mfd, SHIPMODE_WORKAROUND);
++		if (ret)
++			return ret;
++	}
++	ret = bd71827_reg_write(mfd, BD71827_REG_LDO_PD_DIS, 1);
++	if (ret)
++		return ret;
++	for (i = 0; i < (mode == SHUTDOWN_SHPM ? 1 : 5); ++i) {
++		ret = bd71827_reg_write(mfd, BD71827_REG_PWRCTRL3,
++					 mode == SHUTDOWN_SHPM ? 1 : 2);
++		if (ret)
++			return ret;
++		msleep(3000);
++	}
++	return -ETIMEDOUT;
++}
++
+ static void bd71827_disable_works(struct bd71827_power *pwr)
+ {
+ 	bd71827_stop_charging_work(pwr);
+@@ -4794,14 +4389,66 @@
+ 	disable_delayed_work_sync(&pwr->bd_safe_charging_work);
+ }
+ 
++static void bd71827_unpublish(void *data);
++static void bd71827_remove_sysfs(void *data);
++
++static void bd71827_quiesce(struct bd71827_power *pwr)
++{
++	unsigned int i;
++
++	if (pwr->quiesced)
++		return;
++	bd71827_stop_power_key(pwr);
++	/* These joins must not hold locks needed by a producer. */
++	bd71827_remove_sysfs(pwr);
++	for (i = 0; i < pwr->num_irqs; ++i)
++		disable_irq(pwr->irqs[i]);
++	pwr->gauge_delay = -1;
++	bd71827_disable_works(pwr);
++	/* Workers can use the globals until they have all finished. */
++	bd71827_unpublish(pwr);
++	WRITE_ONCE(pwr->quiesced, true);
++}
++
++static int bd71827_poweroff_prepare(struct sys_off_data *data)
++{
++	struct bd71827_power *pwr = data->cb_data;
++	int ret = -EBUSY;
++
++	if (READ_ONCE(pwr->quiesced)) {
++		ret = mmc_shutdown_status(pwr->shutdown_emmc);
++		if (!ret)
++			ret = bd71827_prepare_poweroff(pwr);
++	}
++	WRITE_ONCE(pwr->poweroff_error, ret);
++	dev_err(pwr->dev, "Poweroff did not complete: %d; restarting\n", ret);
++	/* STOP ends later prepare handlers, not kernel_power_off itself. */
++	return NOTIFY_STOP;
++}
++
++static int bd71827_poweroff_restart(struct sys_off_data *data)
++{
++	reboot_mode = REBOOT_HARD;
++	machine_restart(NULL);
++	/* Do not allow a lower-priority cutoff if restart returns. */
++	return NOTIFY_STOP;
++}
++
++static void bd71827_put_shutdown_emmc(void *data)
++{
++	of_node_put(data);
++}
++
+ /* Devres unwinds IRQ producers before works, then their input/supply targets. */
+ static void bd71827_release_works(void *data)
+ {
+ 	struct bd71827_power *pwr = data;
+ 
+-	bd71827_stop_power_key(pwr);
+-	pwr->gauge_delay = -1;
+-	bd71827_disable_works(pwr);
++	if (!pwr->quiesced) {
++		bd71827_stop_power_key(pwr);
++		pwr->gauge_delay = -1;
++		bd71827_disable_works(pwr);
++	}
+ }
+ 
+ static void bd71827_unpublish(void *data)
+@@ -4811,8 +4458,6 @@
+ 	mutex_lock(&pwrkey_lock);
+ 	WRITE_ONCE(pwr->stopping, true);
+ 	_heisenberg_pwrkey_initialized = 0;
+-	if (pm_power_off == bd71827_chip_poweroff)
+-		pm_power_off = pwr->previous_power_off;
+ 	if (pwr->mfd->input == pwr->input)
+ 		pwr->mfd->input = NULL;
+ 	if (pmic_pwr == pwr) {
+@@ -4828,7 +4473,10 @@
+ {
+ 	struct bd71827_power *pwr = data;
+ 
+-	sysfs_remove_group(&pwr->bat->dev.kobj, &bd71827_sysfs_attr_group);
++	if (pwr->sysfs_registered) {
++		sysfs_remove_group(&pwr->bat->dev.kobj, &bd71827_sysfs_attr_group);
++		pwr->sysfs_registered = false;
++	}
+ }
+ 
+ static void bd71827_release_wakeup(void *data)
+@@ -4885,6 +4533,8 @@
+ 	int j;
+ #endif
+ 
++	BUILD_BUG_ON(ARRAY_SIZE(handlers) != ARRAY_SIZE(pwr->irqs));
++
+ 	if (!pdev->dev.parent)
+ 		return -ENODEV;
+ 	if (!dev_fwnode(&pdev->dev))
+@@ -4906,6 +4556,16 @@
+ 	pwr->board_hwid = hwid;
+ 	pwr->dev = &pdev->dev;
+ 	pwr->mfd = bd71827;
++	pwr->poweroff_error = -ENODATA;
++	pwr->shutdown_emmc = of_parse_phandle(pdev->dev.of_node,
++					    "ereaderos,shutdown-emmc", 0);
++	if (!pwr->shutdown_emmc)
++		return dev_err_probe(&pdev->dev, -ENODEV,
++				     "Missing shutdown eMMC controller\n");
++	ret = devm_add_action_or_reset(&pdev->dev, bd71827_put_shutdown_emmc,
++				       pwr->shutdown_emmc);
++	if (ret)
++		return ret;
+ 	pwr->reg_index = -1;
+ 	pwr->calib_current = CALIB_NORM;
+ 	pwr->gauge_delay = 0;
+@@ -5020,7 +4680,6 @@
+ 	if (ret)
+ 		goto put_suppliers;
+ #endif
+-	pwr->previous_power_off = pm_power_off;
+ 	ret = devm_add_action_or_reset(&pdev->dev, bd71827_unpublish, pwr);
+ 	if (ret)
+ 		goto put_suppliers;
+@@ -5059,10 +4718,12 @@
+ 			ret = dev_err_probe(&pdev->dev, ret, "IRQ %d request failed\n", irq);
+ 			goto put_suppliers;
+ 		}
++		pwr->irqs[pwr->num_irqs++] = irq;
+ 	}
+ 	ret = sysfs_create_group(&pwr->bat->dev.kobj, &bd71827_sysfs_attr_group);
+ 	if (ret)
+ 		goto put_suppliers;
++	pwr->sysfs_registered = true;
+ 	ret = devm_add_action_or_reset(&pdev->dev, bd71827_remove_sysfs, pwr);
+ 	if (ret)
+ 		goto put_suppliers;
+@@ -5077,7 +4738,16 @@
+ 		ret | HALL_ONEVENT_BIT | RTC0_ONEVENT_BIT);
+ 	if (ret)
+ 		goto put_suppliers;
+-	pm_power_off = bd71827_chip_poweroff;
++	ret = devm_register_sys_off_handler(&pdev->dev,
++			SYS_OFF_MODE_POWER_OFF_PREPARE, SYS_OFF_PRIO_HIGH,
++			bd71827_poweroff_prepare, pwr);
++	if (ret)
++		goto put_suppliers;
++	ret = devm_register_sys_off_handler(&pdev->dev,
++			SYS_OFF_MODE_POWER_OFF, SYS_OFF_PRIO_HIGH,
++			bd71827_poweroff_restart, pwr);
++	if (ret)
++		goto put_suppliers;
+ 	mutex_lock(&pwrkey_lock);
+ 	heisenberg_pwrkey_enabled = 1;
+ 	_heisenberg_pwrkey_initialized = 1;
+@@ -5091,6 +4761,14 @@
+ 	bd71827_stop_charging_work(pwr);
+ 	bd71827_release_suppliers(pwr);
+ 	return ret;
++}
++
++static void bd71827_power_shutdown(struct platform_device *pdev)
++{
++	struct bd71827_power *pwr = platform_get_drvdata(pdev);
++
++	if (pwr)
++		bd71827_quiesce(pwr);
+ }
+ 
+ static void bd71827_power_remove(struct platform_device *pdev)
+@@ -5187,6 +4865,7 @@
+ 	},
+ 	.probe = bd71827_power_probe,
+ 	.remove = bd71827_power_remove,
++	.shutdown = bd71827_power_shutdown,
+ };
+ 
+ /** @brief module initialize function */

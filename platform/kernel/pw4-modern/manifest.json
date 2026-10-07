@@ -177,6 +177,27 @@
       "full_shutdown_integration_complete": false,
       "remaining_callers": "Two active legacy ship-mode callers still ignore the helper result. Native sleepable preparation, producer closure and atomic final restart are separate work.",
       "build_scope": "Source patch only; current physical RAM candidate unchanged."
+    },
+    "native_shutdown": {
+      "patch": "patches/0021-bd71827-native-shutdown-and-producer-closure.patch",
+      "patch_sha256": "8485d064cfdec2d18d0a44698aeabf9bddf3208840afc040d86c620b2b1b54e1",
+      "apply_after": "patches/0019-bd71827-check-protected-shutdown-writes.patch",
+      "base_sha256": "1901e1abb8c03228ebb44292d80e3a75680fbedf93ad3487400f3e9ead25409a",
+      "patched_sha256": "5e52f4c4774c98abf6bf778bbae3d823dc8b7bd3778c7b89cb0b12d25058cd24",
+      "required_shutdown_controller_phandle": "ereaderos,shutdown-emmc",
+      "requires_storage_patch": "patches/0020-mmc-report-controller-shutdown-status.patch",
+      "scope": "Owner stop gate, synchronous sysfs/IRQ/work closure, exact-controller MMC shutdown result, checked sleepable PMIC prepare and owned atomic native restart fallback. Remove legacy pm_power_off and mmc_shipmode dependency plus factory calibration control. Use modern native per-CPU charging workqueue.",
+      "software_qualified": true,
+      "software_scope": "54 preparation cases twice via actual Linux I2C/regmap with modeled PMIC; 16 admission cases twice; 28 expanded closure cases twice through real workqueues, IRQ descriptors, blocked kernfs reader and power_supply notifier. Five diskless real kernel_power_off cases use exact extracted platform shutdown and HIGH callback pair with actual reboot_mode and default lower sentinel. Preparation body, header helpers and admission bodies match prior checked sources. The now-used preparation declaration drops only its unused annotation.",
+      "software_limits": "Work/IRQ callback effects, supplier and transport boundaries, MMC results and restart action are modeled in selected consumers. IRQ bookkeeping in closure consumer is manually assembled. Full probe/remove, electrical cutoff, watchdog reset and suspend behavior remain separate.",
+      "full_kernel_compiled": true,
+      "hardware_qualified": false,
+      "full_native_driver_probe_qualified": false,
+      "physical_shutdown_qualified": false,
+      "current_supplier_required": "patches/0009-usb-phy-publish-current-request.patch",
+      "required_board_revision_data": "Provide verified model hardware revision to the retained board parser before PMIC initialization. Do not assume bootloader insertion.",
+      "build_scope": "Clean coherent ARM kernel, four matching native supplier modules and board DTB compiled and checked. No deployment or physical probe/shutdown acceptance.",
+      "compiled_kernel_release": "7.2.9-ereaderos-native-power2"
     }
   },
   "verification_scope": [
