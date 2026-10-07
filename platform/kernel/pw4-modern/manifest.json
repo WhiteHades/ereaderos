@@ -163,6 +163,20 @@
       "hardware_qualified": false,
       "full_native_driver_probe_qualified": false,
       "build_scope": "Source-only patch; prepared physical RAM boot kernel unchanged."
+    },
+    "checked_shutdown_transaction": {
+      "patch": "patches/0019-bd71827-check-protected-shutdown-writes.patch",
+      "patch_sha256": "1e298e2a4b1e33b56035567abe8bacb4770fa76f7257cab9728191989679790a",
+      "apply_after": "patches/0018-bd71827-native-power-key.patch",
+      "base_sha256": "74ad95406f442bb63861f1ab9187350aaa2f4c2b2b2e7970bb86d97d07281420",
+      "patched_sha256": "1901e1abb8c03228ebb44292d80e3a75680fbedf93ad3487400f3e9ead25409a",
+      "scope": "Check each protected ship-mode write, stop on first error, always attempt test-mode exit and preserve the first error. Retain all active register values, ordering and delays. Remove inactive BOOTUP writes only.",
+      "model_qualified": true,
+      "model_scope": "Exact selected helper and production header through real Linux I2C core with a synthetic PMIC adapter. 38 cases in each of two diskless ARM load/unload cycles; exactly three declared injected exit warnings per cycle. Full source object compiles. Zero-fuzz, zero-offset patch replay.",
+      "hardware_qualified": false,
+      "full_shutdown_integration_complete": false,
+      "remaining_callers": "Two active legacy ship-mode callers still ignore the helper result. Native sleepable preparation, producer closure and atomic final restart are separate work.",
+      "build_scope": "Source patch only; current physical RAM candidate unchanged."
     }
   },
   "verification_scope": [

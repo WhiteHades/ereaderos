@@ -1,0 +1,109 @@
+--- a/drivers/power/bd71827-power.c
++++ b/drivers/power/bd71827-power.c
+@@ -2705,70 +2705,53 @@
+  */
+ static int bd71827_testmode_workaround(struct bd71827 *bd71827, enum bd71827_workarounds workaround)
+ {
++	static const struct {
++		u8 reg;
++		u8 value;
++	} ship_sequence[] = {
++		{ BD71827_TEST_REG_POWER_SEQ_REG, BD71827_TEST_REG_DISABLE_OFF_SEQUENCE },
++		{ BD71827_TEST_REG_BUTTON_PRESS_COUNTER_REG, BD71827_TEST_REG_BUTTON_PRESS_COUNTER_CLEAR },
++		{ BD71827_TEST_REG_BUTTON_PRESS_COUNTER_REG, BD71827_TEST_REG_BUTTON_PRESS_COUNTER_NORMAL },
++		{ BD71827_TEST_REG_BATFET_CFG_REG, BD71827_TEST_REG_BATFET_OFF },
++		{ BD71827_TEST_REG_TS_MONITOR_CFG_REG, BD71827_TEST_REG_TS_MONITOR_OFF },
++	};
+ 	struct i2c_client *client = bd71827->i2c_client;
+-	int ret;
++	int ret, exit_ret, i;
+ 
+ 	if (unlikely(!client))
+ 		return -EINVAL;
+ 
+-	/*
+-	 * lock at the adapter level explicitly. If there are any other processes
+-	 * (including threaded IRQ handlers) who wish to access the i2c, it will
+-	 * need to wait.
+-	 * This is a poor man's way to ensure atomicity in executing a
+-	 * a sequence of i2c operations back to back.
+-	 */
++	/* Test registers share the normal address space. Exclude all bus users. */
+ 	i2c_lock_bus(client->adapter, I2C_LOCK_ROOT_ADAPTER);
+-
+-	/* Enter PMIC test mode */
+ 	ret = bd71827_enter_test_mode(client);
+ 	if (ret) {
+-		printk(KERN_ERR "bd71827 entering test mode failed in %s",__func__);
+-		goto out;
+-	}
+-	switch (workaround)
+-	{
+-#if 0 //BOOTUP workaround is moved to u-boot
+-		case BOOTUP_WORKAROUND:
+-			//workaround #1: Extend the vsys_min sampling window to reduce the impact of sudden vsys dip
+-			bd71827_write_i2c_reg(client, BD71827_TEST_REG_SARADC_REG, BD71827_TEST_REG_SARADC_VALUE_256);
+-			//workaround #2: Enable OFF sequence This should already be in initialization code for SUSPEND latency workaround
+-			bd71827_write_i2c_reg(client, BD71827_TEST_REG_POWER_SEQ_REG, BD71827_TEST_REG_ENABLE_OFF_SEQUENCE);
+-			//workaround #3: BATFET ON to avoid DCIN insertion failure inside latency
+-			bd71827_write_i2c_reg(client, BD71827_TEST_REG_BATFET_CFG_REG, BD71827_TEST_REG_BATFET_ON);
+-			// Enable TS monitor
+-			bd71827_write_i2c_reg(client, BD71827_TEST_REG_TS_MONITOR_CFG_REG, BD71827_TEST_REG_TS_MONITOR_ON);
+-		break;
+-#endif
+-		case SHIPMODE_WORKAROUND:
+-			// Disable OFF sequence to minimize latency 1.64sec to 480usec
+-			bd71827_write_i2c_reg(client, BD71827_TEST_REG_POWER_SEQ_REG, BD71827_TEST_REG_DISABLE_OFF_SEQUENCE);
+-			// Clear button press counter to avoid button press failure inside latency
+-			bd71827_write_i2c_reg(client, BD71827_TEST_REG_BUTTON_PRESS_COUNTER_REG, BD71827_TEST_REG_BUTTON_PRESS_COUNTER_CLEAR);
+-			mdelay(20);
+-			// Resume normal button press counter
+-			bd71827_write_i2c_reg(client, BD71827_TEST_REG_BUTTON_PRESS_COUNTER_REG, BD71827_TEST_REG_BUTTON_PRESS_COUNTER_NORMAL);
+-			// BATFET automatic control for ship mode
+-			bd71827_write_i2c_reg(client, BD71827_TEST_REG_BATFET_CFG_REG, BD71827_TEST_REG_BATFET_OFF);
+-			// Disable TS monitor
+-			bd71827_write_i2c_reg(client, BD71827_TEST_REG_TS_MONITOR_CFG_REG, BD71827_TEST_REG_TS_MONITOR_OFF);
+-
+-
+-		break;
+-		default:
+-			printk(KERN_INFO "unknown bd71827 workaround:%d, do nothing\n", workaround);
+-		break;
+-	}
+-	/* Exit PMIC test mode, back to normal */
+-	bd71827_exit_test_mode(client);
+-
+-out:
++		dev_err(&client->dev, "Entering PMIC test mode failed: %d\n", ret);
++		goto exit_mode;
++	}
++	if (workaround == SHIPMODE_WORKAROUND) {
++		for (i = 0; i < ARRAY_SIZE(ship_sequence); i++) {
++			ret = bd71827_write_i2c_reg(client, ship_sequence[i].reg,
++						  ship_sequence[i].value);
++			if (ret)
++				break;
++			/* Retain the button counter clear interval. */
++			if (i == 1)
++				mdelay(20);
++		}
++	} else {
++		pr_info("unknown bd71827 workaround:%d, do nothing\n", workaround);
++	}
++
++exit_mode:
++	/* A failed transfer may have reached the device. Always leave test mode. */
++	exit_ret = bd71827_exit_test_mode(client);
++	if (exit_ret)
++		dev_err(&client->dev, "Leaving PMIC test mode failed: %d\n", exit_ret);
++	if (!ret)
++		ret = exit_ret;
+ 	i2c_unlock_bus(client->adapter, I2C_LOCK_ROOT_ADAPTER);
+-
+-	/* everything went ok, delay a bit for test setting to take effect */
+ 	if (!ret)
+ 		udelay(2000);
+-
+ 	return ret;
+ }
+ 
