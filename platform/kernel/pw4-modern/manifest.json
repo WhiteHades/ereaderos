@@ -57,9 +57,9 @@
     "native_consumer_patch_scope": "Qualified native EPDC consumer base; callback_result and failed-probe lifecycle only; full physical display and runtime removal are separate",
     "native_frontlight_provider": {
       "patch": "patches/0022-lm3695-native-backlight-provider.patch",
-      "patch_sha256": "c4930312948ed640dd098c21ba1e0fb556adf25fd4c617039bcd08cce752e8a6",
+      "patch_sha256": "a7d8ecbf40591f8d02cc77f24836614f5dd3949700dcc2f01d922aef3ee4e656",
       "driver": "drivers/video/backlight/lm3695-backlight.c",
-      "driver_sha256": "c1c6130f2ebb6e241b8087447ca18c3654c1b5f631a96080f9006335eb07e453",
+      "driver_sha256": "bc4f097a90ee801493e1e48150ef2d0830f526af112928ab688d7ea7bff5a33c",
       "kernel_config": [
         "CONFIG_BACKLIGHT_CLASS_DEVICE",
         "CONFIG_MFD_TI_LMU",
@@ -79,7 +79,7 @@
         {
           "path": "drivers/video/backlight/lm3695-backlight.c",
           "base_sha256": null,
-          "patched_sha256": "c1c6130f2ebb6e241b8087447ca18c3654c1b5f631a96080f9006335eb07e453"
+          "patched_sha256": "bc4f097a90ee801493e1e48150ef2d0830f526af112928ab688d7ea7bff5a33c"
         }
       ],
       "native_target_module_compiled": true,
@@ -98,7 +98,12 @@
         "native TI LMU parent and OF compatible child identity",
         "parent unbind, inherited off rebind and explicit enable",
         "invalid nested OF configuration without register I/O",
-        "transport read failure with parent bound and child unbound"
+        "transport read failure with parent bound and child unbound",
+        "temporary hardware brightness ceiling preserves live requested brightness",
+        "native actual brightness read and force update semantics",
+        "power store error rollback retained through cap clear",
+        "native class reference refusal after unregister",
+        "callback drain during unregister with retained task references"
       ],
       "model_exclusions": [
         "allocation exhaustion",
@@ -106,7 +111,40 @@
         "physical I2C and electrical behavior",
         "physical GPIO enable and I2C controller behavior"
       ],
-      "MFD_OF_binding_scope": "Unmodified TI LMU parent and native child through actual Linux OF, I2C, regmap and MFD in four isolated model runs; synthetic transport, no physical qualification"
+      "MFD_OF_binding_scope": "Unmodified TI LMU parent and native child through actual Linux OF, I2C, regmap and MFD in four isolated model runs; synthetic transport, no physical qualification",
+      "patch_order": [
+        "patches/0023-backlight-native-refresh-limit.patch",
+        "patches/0022-lm3695-native-backlight-provider.patch"
+      ],
+      "coherent_core_required": true,
+      "refresh_limit_core": {
+        "patch": "patches/0023-backlight-native-refresh-limit.patch",
+        "patch_sha256": "e5f755382239b6061165694c0a38167cfdcf0f0e57128cd54139f24d6f11e23b",
+        "files": [
+          {
+            "path": "include/linux/backlight.h",
+            "base_sha256": "c4eeec641692447363505193c53342e921502cd0a7895827e2d2bbf1c1ffe562",
+            "patched_sha256": "8c3abb431b8446c4c63565959c7e0d1a7124f6436b625df13e45b54cf1ebc478"
+          },
+          {
+            "path": "drivers/video/backlight/backlight.c",
+            "base_sha256": "0a8aae84abb7de26ce6369db335fec3694c112c2ec00d9dac97f775672e1c812",
+            "patched_sha256": "60a94c53de270d33385fad58da4c98d83d66a23ba40121903e228e744b018b11"
+          }
+        ],
+        "kernel_abi_change": true,
+        "rebuild_kernel_and_modules": true,
+        "exports": [
+          "backlight_device_set_refresh_limit",
+          "backlight_device_clear_refresh_limit",
+          "backlight_device_get_requested_brightness"
+        ],
+        "model_qualified": true,
+        "model_scope": "Coherent ARM Linux kernel with actual native backlight class and regmap transport model.44 preserved/new power,limit,error,lifetime cases and four native TI parent/child binding runs. No physical qualification.",
+        "hardware_qualified": false,
+        "failure_semantics": "Requested limit may remain active after I/O error; exact transport error propagates. Requested brightness remains owned by backlight core. No atomic hardware rollback claim.",
+        "consumer_integration_complete": false
+      }
     }
   },
   "power": {

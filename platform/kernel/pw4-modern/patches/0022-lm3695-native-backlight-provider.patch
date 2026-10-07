@@ -20,7 +20,7 @@
  obj-$(CONFIG_BACKLIGHT_LOCOMO)		+= locomolcd.o
 --- /dev/null
 +++ b/drivers/video/backlight/lm3695-backlight.c
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,317 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * TI LM3695 Backlight Driver
@@ -62,6 +62,7 @@
 +	u8 config;
 +	u8 original_gp;
 +	bool disable_on_release;
++	int refresh_limit;
 +};
 +
 +static int lm3695_set_brightness(struct lm3695_bl *priv, int brightness)
@@ -103,7 +104,8 @@
 +
 +	if (requested < 0 || requested > LM3695_MAX_BRIGHTNESS)
 +		return -EINVAL;
-+	brightness = backlight_is_blank(backlight) ? 0 : requested;
++	brightness = backlight_is_blank(backlight) ? 0 :
++		     min_t(int, requested, priv->refresh_limit);
 +	ret = regmap_read(priv->regmap, LM3695_REG_GP, &old);
 +	if (ret)
 +		return ret;
@@ -116,6 +118,17 @@
 +		usleep_range(600, 700);
 +	}
 +	return lm3695_set_brightness(priv, brightness);
++}
++
++static int lm3695_bl_set_refresh_limit(struct backlight_device *backlight,
++				     int limit)
++{
++	struct lm3695_bl *priv = bl_get_data(backlight);
++
++	if (limit < 0 || limit > LM3695_MAX_BRIGHTNESS)
++		return -EINVAL;
++	priv->refresh_limit = limit;
++	return lm3695_bl_update_status(backlight);
 +}
 +
 +static int lm3695_bl_get_brightness(struct backlight_device *backlight)
@@ -147,6 +160,7 @@
 +	.options = BL_CORE_SUSPENDRESUME,
 +	.update_status = lm3695_bl_update_status,
 +	.get_brightness = lm3695_bl_get_brightness,
++	.set_refresh_limit = lm3695_bl_set_refresh_limit,
 +};
 +
 +static void lm3695_disable(void *data)
@@ -253,6 +267,7 @@
 +	if (!priv)
 +		return -ENOMEM;
 +	priv->dev = dev;
++	priv->refresh_limit = LM3695_MAX_BRIGHTNESS;
 +	priv->regmap = lmu->regmap;
 +	ret = lm3695_parse_config(dev, &priv->config, &name);
 +	if (ret)
