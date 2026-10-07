@@ -203,7 +203,7 @@
       "patched_sha256": "32f7aa4c0f1a85d4ecb27bea46ea497060ef2184d3be9574174a8f864b49da1c",
       "scope": "Standard external_power_changed rescan queues existing worker after probe ready. Explicit detector firmware node and downstream bd71827_ac relation. Work initialized before publication and disabled before supply release. IRQ wake setup checked and paired with managed disable. Original IRQ/decode/read-error behavior retained.",
       "model_qualified": true,
-      "model_scope": "24 status/read cases in each of2 upstream-supplier graph sessions and2 original IRQ sessions, actual ARM driver bind/work/power_supply/unbind, firmware identity and balanced wake. Synthetic I2C/IRQ/upstream supplier. Baseline rescan request times out.",
+      "model_scope": "Original evidence contained four graph rescan sessions; intended IRQ sessions repeated rescan because test shell ignored module options. IRQ claim withdrawn. Corrected board_noirq qualification includes actual positive IRQ and graph regressions with exact mode assertions.",
       "hardware_qualified": false,
       "native_PMIC_rescan_consumer_integrated": false,
       "electrical_current_enforcement_qualified": false,
@@ -212,6 +212,26 @@
         "patches/0008-max14656-check-status-read.patch",
         "patches/0010-max14656-report-native-usb-type.patch",
         "patches/0012-max14656-native-rescan-and-supplier-identity.patch"
+      ]
+    },
+    "board_noirq": {
+      "patch": "patches/0013-max14656-pw4-event-driven-noirq.patch",
+      "patch_sha256": "efa6c8494f40373986ed83cbe112af970f2d66fb09f03a22de8e7970e6fc0426",
+      "base_sha256": "32f7aa4c0f1a85d4ecb27bea46ea497060ef2184d3be9574174a8f864b49da1c",
+      "patched_sha256": "4418b32a1139b9b0da74011d853553b7e68019d2002a27acd3a4d3ed75a383af",
+      "scope": "IRQ0 uses PW4 legacy setup writes05=01,06=01,08=8e,09=8d in that order, with checked writes and no CONTROL1 write. Uses initial scan and external_power_changed; skips IRQ request/wake. Negative IRQ errors propagate. Positive IRQ setup remains unchanged. No GPIO or PMIC writes.",
+      "model_qualified": true,
+      "model_scope": "Actual ARM driver and real Linux power_supply API with synthetic I2C/IRQ.24 status/read cases in each of2 noIRQ graph sessions,2 positiveIRQ graph sessions and2 positiveIRQ interrupt sessions. Four setup write failures checked in2 cycles each, asserting exact write prefix and no published supply/status worker. Exact test mode checked; no physical or electrical qualification.",
+      "hardware_qualified": false,
+      "electrical_current_enforcement_qualified": false,
+      "native_PMIC_rescan_consumer_integrated": false,
+      "multi_property_atomic_snapshot": false,
+      "build_scope": "Source patch only; not automatically integrated in the current physical RAM boot candidate.",
+      "patch_order": [
+        "patches/0008-max14656-check-status-read.patch",
+        "patches/0010-max14656-report-native-usb-type.patch",
+        "patches/0012-max14656-native-rescan-and-supplier-identity.patch",
+        "patches/0013-max14656-pw4-event-driven-noirq.patch"
       ]
     }
   }
