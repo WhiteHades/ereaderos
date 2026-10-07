@@ -1,0 +1,266 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -647,7 +647,6 @@
+ 
+ static struct mxc_epdc_fb_data *g_fb_data;
+ static DEFINE_MUTEX(epdc_owner_mutex);
+-static int mxc_epdc_fb_load_new_fw(struct mxc_epdc_fb_data *fb_data);
+ 
+ static int mxc_epdc_fb_set_temperature(int temperature, struct fb_info *info);
+ #ifdef CONFIG_LAB126
+@@ -656,7 +655,7 @@
+ 
+ 
+ static int fp9929_write_vcom(u8);
+-static void mxc_epdc_hw_init(struct mxc_epdc_fb_data *fb_data);
++static int mxc_epdc_hw_init(struct mxc_epdc_fb_data *fb_data);
+ #endif
+ /* forward declaration */
+ static int mxc_epdc_fb_get_temp_index(struct mxc_epdc_fb_data *fb_data,
+@@ -2408,6 +2407,7 @@
+ 		ret =
+ 		    mxc_epdc_fb_init_hw((struct fb_info *)fb_data);
+ 		if (ret) {
++			fb_data->hw_initializing = false;
+ 			dev_err(fb_data->dev,
+ 				"Failed to load panel waveform data\n");
+ 			return ret;
+@@ -6749,8 +6749,7 @@
+ 				fb_data->waveform_trc - 1);
+ 	}
+ #endif
+-	mxc_epdc_hw_init(fb_data);
+-	return 0;
++	return mxc_epdc_hw_init(fb_data);
+ }
+ 
+ static void mxc_epdc_fb_fw_handler(const struct firmware *fw, void *context)
+@@ -6773,53 +6772,104 @@
+ }
+ 
+ 
+-static void mxc_epdc_hw_init(struct mxc_epdc_fb_data *fb_data)
++/* Success transfers one enabled AXI and pixel clock reference to the caller. */
++static int mxc_epdc_enable_init_clocks(struct mxc_epdc_fb_data *fb_data)
++{
++	struct clk *epdc_parent;
++	unsigned long target_pix_clk, epdc_pix_rate;
++	long rounded_parent_rate, rounded_pix_clk, expected_parent_rate;
++	int ret;
++
++	if (!fb_data->cur_mode || !fb_data->cur_mode->vmode ||
++	    IS_ERR_OR_NULL(fb_data->epdc_clk_axi) ||
++	    IS_ERR_OR_NULL(fb_data->epdc_clk_pix))
++		return -EINVAL;
++	target_pix_clk = fb_data->cur_mode->vmode->pixclock;
++	if (!target_pix_clk || target_pix_clk > LONG_MAX)
++		return -EINVAL;
++	ret = clk_prepare_enable(fb_data->epdc_clk_axi);
++	if (ret)
++		return ret;
++
++	rounded_pix_clk = clk_round_rate(fb_data->epdc_clk_pix, target_pix_clk);
++	if (rounded_pix_clk <= 0) {
++		ret = rounded_pix_clk ? rounded_pix_clk : -ERANGE;
++		goto disable_axi;
++	}
++	if (rounded_pix_clk > target_pix_clk + target_pix_clk / 100 ||
++	    rounded_pix_clk < target_pix_clk - target_pix_clk / 100) {
++		epdc_parent = clk_get_parent(fb_data->epdc_clk_pix);
++		if (IS_ERR_OR_NULL(epdc_parent)) {
++			ret = -ENODEV;
++			goto disable_axi;
++		}
++		rounded_parent_rate = clk_round_rate(epdc_parent, target_pix_clk);
++		if (rounded_parent_rate <= 0) {
++			ret = rounded_parent_rate ? rounded_parent_rate : -ERANGE;
++			goto disable_axi;
++		}
++		epdc_pix_rate = target_pix_clk;
++		/* Positive signed rounding bounds every doubling below ULONG_MAX. */
++		while (epdc_pix_rate < rounded_parent_rate)
++			epdc_pix_rate *= 2;
++		expected_parent_rate = clk_round_rate(epdc_parent, epdc_pix_rate);
++		if (expected_parent_rate <= 0) {
++			ret = expected_parent_rate ? expected_parent_rate : -ERANGE;
++			goto disable_axi;
++		}
++		ret = clk_set_rate(epdc_parent, epdc_pix_rate);
++		if (ret)
++			goto disable_axi;
++		/* CCF does not propagate provider set_rate errors. */
++		if (clk_get_rate(epdc_parent) != expected_parent_rate) {
++			ret = -EIO;
++			goto disable_axi;
++		}
++		rounded_pix_clk = clk_round_rate(fb_data->epdc_clk_pix, target_pix_clk);
++		if (rounded_pix_clk <= 0) {
++			ret = rounded_pix_clk ? rounded_pix_clk : -ERANGE;
++			goto disable_axi;
++		}
++	}
++	if (rounded_pix_clk > target_pix_clk + target_pix_clk / 100 ||
++	    rounded_pix_clk < target_pix_clk - target_pix_clk / 100) {
++		ret = -ERANGE;
++		goto disable_axi;
++	}
++	ret = clk_set_rate(fb_data->epdc_clk_pix, rounded_pix_clk);
++	if (ret)
++		goto disable_axi;
++	if (clk_get_rate(fb_data->epdc_clk_pix) != rounded_pix_clk) {
++		ret = -EIO;
++		goto disable_axi;
++	}
++	ret = clk_prepare_enable(fb_data->epdc_clk_pix);
++	if (!ret)
++		return 0;
++disable_axi:
++	clk_disable_unprepare(fb_data->epdc_clk_axi);
++	return ret;
++}
++
++static int mxc_epdc_hw_init(struct mxc_epdc_fb_data *fb_data)
+ {
+ 	struct mxcfb_update_data update;
+ 	struct mxcfb_update_marker_data upd_marker_data;
+ 	struct fb_var_screeninfo *screeninfo = &fb_data->epdc_fb_var;
+ 	u32 xres, yres;
+ 	int ret;
+-	struct clk *epdc_parent;
+-	unsigned long rounded_parent_rate, epdc_pix_rate, rounded_pix_clk, target_pix_clk;
+-
+-	/* Enable clocks to access EPDC regs */
+-	clk_prepare_enable(fb_data->epdc_clk_axi);
+-
+-	target_pix_clk = fb_data->cur_mode->vmode->pixclock;
+-
+-	rounded_pix_clk = clk_round_rate(fb_data->epdc_clk_pix, target_pix_clk);
+-
+-	if (((rounded_pix_clk >= target_pix_clk + target_pix_clk/100) ||
+-		(rounded_pix_clk <= target_pix_clk - target_pix_clk/100))) {
+-		/* Can't get close enough without changing parent clk */
+-		epdc_parent = clk_get_parent(fb_data->epdc_clk_pix);
+-		rounded_parent_rate = clk_round_rate(epdc_parent, target_pix_clk);
+-
+-		epdc_pix_rate = target_pix_clk;
+-		while (epdc_pix_rate < rounded_parent_rate)
+-			epdc_pix_rate *= 2;
+-		clk_set_rate(epdc_parent, epdc_pix_rate);
+-
+-		rounded_pix_clk = clk_round_rate(fb_data->epdc_clk_pix, target_pix_clk);
+-		if (((rounded_pix_clk >= target_pix_clk + target_pix_clk/100) ||
+-			(rounded_pix_clk <= target_pix_clk - target_pix_clk/100)))
+-			/* Still can't get a good clock, provide warning */
+-			dev_err(fb_data->dev, "Unable to get an accurate EPDC pix clk"
+-				"desired = %lu, actual = %lu\n", target_pix_clk,
+-				rounded_pix_clk);
+-	}
+-
+-	clk_set_rate(fb_data->epdc_clk_pix, rounded_pix_clk);
+-
+-	/* Enable pix clk for EPDC */
+-	clk_prepare_enable(fb_data->epdc_clk_pix);
+-
++
++	ret = mxc_epdc_enable_init_clocks(fb_data);
++	if (ret) {
++		fb_data->hw_initializing = false;
++		return dev_err_probe(fb_data->dev, ret,
++				     "Display clock initialization failed\n");
++	}
+ 	epdc_init_sequence(fb_data);
+ 
+ 	/* Disable clocks */
++	clk_disable_unprepare(fb_data->epdc_clk_pix);
+ 	clk_disable_unprepare(fb_data->epdc_clk_axi);
+-	clk_disable_unprepare(fb_data->epdc_clk_pix);
+ 
+ 	fb_data->hw_ready = true;
+ 	fb_data->hw_initializing = false;
+@@ -6847,7 +6897,9 @@
+ 
+ 	upd_marker_data.update_marker = update.update_marker;
+ 
+-	mxc_epdc_fb_send_update(&update, &fb_data->info);
++	ret = mxc_epdc_fb_send_update(&update, &fb_data->info);
++	if (ret)
++		return ret;
+ 
+ 	/* Block on initial update */
+ 	ret = mxc_epdc_fb_wait_update_complete(&upd_marker_data,
+@@ -6856,6 +6908,7 @@
+ 		dev_err(fb_data->dev,
+ 			"Wait for initial update complete failed."
+ 			" Error = 0x%x", ret);
++	return ret < 0 ? ret : 0;
+ }
+ 
+ static int request_builtin_firmware(struct mxc_epdc_fb_data *fb_data)
+@@ -6931,30 +6984,6 @@
+ 	return ret;
+ #endif
+ }
+-
+-#ifdef CONFIG_LAB126
+-static int mxc_epdc_fb_load_new_fw(struct mxc_epdc_fb_data *fb_data)
+-{
+-	void *data;
+-	size_t size;
+-	int ret;
+-
+-	data = read_mnt_wfm_v2(fb_data, &size);
+-	if (!data)
+-		return -ENOENT;
+-	ret = mxc_epdc_prepare_waveform(fb_data, data, size);
+-	vfree(data);
+-	if (!ret) {
+-		if (fb_data->waveform_vcd_buffer)
+-			fetch_epdc_vdc_04_data(fb_data, fb_data->waveform_mc - 1,
+-				fb_data->waveform_trc - 1);
+-		mxc_epdc_hw_init(fb_data);
+-	}
+-	return ret;
+-}
+-
+-#endif
+-
+ 
+ static ssize_t store_update(struct device *device,
+ 			     struct device_attribute *attr,
+--- a/drivers/video/fbdev/mxc/mxc_epdc_fb_lab126.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_fb_lab126.c
+@@ -1092,29 +1092,9 @@
+ }
+ 
+ #define STR_MAX (32*2)
+-static ssize_t proc_wfm_source_write(struct file *file, const char __user *buffer, size_t count, loff_t *ppos) {
+-        char src_str[STR_MAX + 1];
+-        size_t len;
+-
+-        len = min_t(size_t, count, STR_MAX);
+-        if (copy_from_user(src_str, buffer, len))
+-                return -EFAULT;
+-        src_str[len] = '\0';
+-
+-        if (strstr(src_str,"reload")) {
+-                int ret = mxc_epdc_fb_load_new_fw(g_fb_data);
+-                if (ret)
+-                        return ret;
+-                wfm_using_builtin = false;
+-        }
+-
+-        return len;
+-}
+-
+ static /*const*/ struct proc_ops proc_wfm_source_ops = {
+      .proc_open    = proc_wfm_source_open,
+      .proc_read    = seq_read,
+-     .proc_write   = proc_wfm_source_write,
+      .proc_release = single_release,
+ };
+ 
+@@ -2635,4 +2615,3 @@
+ 	return 0;
+ }
+ #endif
+-

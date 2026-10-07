@@ -145,6 +145,28 @@
         "failure_semantics": "Requested limit may remain active after I/O error; exact transport error propagates. Requested brightness remains owned by backlight core. No atomic hardware rollback claim.",
         "consumer_integration_complete": false
       }
+    },
+    "checked_startup_clocks": {
+      "patch": "patches/0024-epdc-check-startup-clocks.patch",
+      "patch_sha256": "349a5bdc07440b8816e3ccd62c06da3b7c1cc45ee7d0c384c04a692add18c593",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "ebfa7ebed87c5a041b4be2ad8cf5d5914a067a0e85df0e6122e173dd5aaaee9d",
+          "patched_sha256": "83037f0107ec00f8a04683342a6ae32b1914f633f03301d629d1a7c71d3e6928"
+        },
+        "drivers/video/fbdev/mxc/mxc_epdc_fb_lab126.c": {
+          "base_sha256": "11fe17607f8b82b1bbcb4b577ed22bd71788a205edf9fb5d82da6d2d257f29d4",
+          "patched_sha256": "fda648d8c17db56ad80f4ffedc10682e17e1f8849ff678326e85ae51b3628624"
+        }
+      },
+      "native_target_module_compiled": true,
+      "native_clock_model_qualified": true,
+      "hardware_qualified": false,
+      "requires_exact_native_consumer_base": true,
+      "base_integration_scope": "Native frontlight, battery, bus clocks, marker and framebuffer ownership integrations",
+      "scope": "Checked signed clock round results, native rate readback, balanced acquisitions and initial update error propagation; remove unused unsafe factory waveform reload write",
+      "model_scope": "Actual Linux clock framework with synthetic providers; initial MMIO/update callbacks modeled",
+      "full_image_recipe_ready": false
     }
   },
   "power": {
