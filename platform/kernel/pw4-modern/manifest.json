@@ -147,6 +147,22 @@
       "electrical_current_enforcement_qualified": false,
       "electrical_limit": "Refusing new programming does not reduce a prior hardware setting or prove low-current USB suspend compliance. Physical code0 current and input-disable behavior remain unqualified. Repeated reads are not an atomic hardware snapshot.",
       "build_scope": "Source-only patch; prepared physical RAM boot kernel unchanged."
+    },
+    "native_input_events": {
+      "patch": "patches/0018-bd71827-native-power-key.patch",
+      "patch_sha256": "c05afc69b30442c792cb2634d2bb5b00de20beb37cbdefa2972685c337c00087",
+      "apply_after": "patches/0017-bd71827-native-charging-events.patch",
+      "base_sha256": "128332f08aeb98a7b04eae192628e2ea722f008026748c28e073aadf808c0c72",
+      "patched_sha256": "74ad95406f442bb63861f1ab9187350aaa2f4c2b2b2e7970bb86d97d07281420",
+      "scope": "Replace self-only private PMIC notifier chains with owned KEY_POWER events in the existing threaded IRQ. Process press before short/mid release; release on disable and teardown. Keep optional Hall ONLINE gate and MID OFFLINE behavior; LONG policy unchanged.",
+      "removed": "Private chain subscriptions and all eight imports, dead skip job/flag, button and unproduced battery work, shared IRQ status array. Real battery, temperature and low voltage IRQ handlers and charging helper bodies unchanged.",
+      "model_qualified": true,
+      "model_scope": "18 real Linux input-core cases twice without Hall;20 twice with a modeled Hall boolean. Exact source dispatch/control/stop bodies with modeled owner. Covers release, combined bits, enable/disable, missing input/owner, stopped dispatch, teardown and cover gate. No uevent subscriber capture or physical IRQ proof.",
+      "full_source_object_compiled": true,
+      "private_pmic_notifier_imports_removed": true,
+      "hardware_qualified": false,
+      "full_native_driver_probe_qualified": false,
+      "build_scope": "Source-only patch; prepared physical RAM boot kernel unchanged."
     }
   },
   "verification_scope": [
