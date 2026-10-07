@@ -54,7 +54,54 @@
     "native_consumer_patch_sha256": "3cde27c2ce589da940719265b47d3e8d2618154768d5613af65b1b8ed2c03f3e",
     "native_consumer_base_sha256": "3678cb0a5361f358fbc8c1e80da837b4530e53dd56d1951a2d5209802dabf7a7",
     "native_consumer_source_sha256": "03889cf75919d282c71ed8cb8bcf2da6136b8b604e62e757255d3ac96506857d",
-    "native_consumer_patch_scope": "Qualified native EPDC consumer base; callback_result and failed-probe lifecycle only; full physical display and runtime removal are separate"
+    "native_consumer_patch_scope": "Qualified native EPDC consumer base; callback_result and failed-probe lifecycle only; full physical display and runtime removal are separate",
+    "native_frontlight_provider": {
+      "patch": "patches/0022-lm3695-native-backlight-provider.patch",
+      "patch_sha256": "9532fda968b731e7880eee1b5f6ea269edcf1fc0f6eb83b3155e576974d708a9",
+      "driver": "drivers/video/backlight/lm3695-backlight.c",
+      "driver_sha256": "5fe03edcb93df200496bacac1039c8180b4280a766a1ad8f901dafdf033a8d27",
+      "kernel_config": [
+        "CONFIG_BACKLIGHT_CLASS_DEVICE",
+        "CONFIG_MFD_TI_LMU",
+        "CONFIG_BACKLIGHT_LM3695_NATIVE"
+      ],
+      "files": [
+        {
+          "path": "drivers/video/backlight/Kconfig",
+          "base_sha256": "142d2c193dbf97c7f82e9877f8e7c914d02d555dc3c67ef3e8cdb2ce3f6becfd",
+          "patched_sha256": "51eba02c1858b00c67f1d616ad6393c55917fd823074d264f75af009b8371939"
+        },
+        {
+          "path": "drivers/video/backlight/Makefile",
+          "base_sha256": "a37c261423c7652b9879b5f85efbfdc1acfa5c8b07ab3cfc19e6357b010998b6",
+          "patched_sha256": "9fef39288c43de116cdaaffc42ab9747fe07c3011d202677c081406e6bf1fb67"
+        },
+        {
+          "path": "drivers/video/backlight/lm3695-backlight.c",
+          "base_sha256": null,
+          "patched_sha256": "5fe03edcb93df200496bacac1039c8180b4280a766a1ad8f901dafdf033a8d27"
+        }
+      ],
+      "native_target_module_compiled": true,
+      "model_consumer_qualified": true,
+      "MFD_OF_binding_qualified": false,
+      "hardware_qualified": false,
+      "model_coverage": [
+        "enable-preserving probe",
+        "real regmap and backlight class",
+        "blank and class PM callbacks",
+        "invalid firmware without I/O",
+        "checked register errors and first-error propagation",
+        "failed GP restoration without success claim",
+        "enabled unbind and reference disposal"
+      ],
+      "model_exclusions": [
+        "allocation exhaustion",
+        "class registration failure",
+        "native MFD and OF association",
+        "physical I2C and electrical behavior"
+      ]
+    }
   },
   "power": {
     "pmic": "BD71827",
