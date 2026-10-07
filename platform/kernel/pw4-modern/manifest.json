@@ -163,6 +163,21 @@
     "model_scope": "Actual driver I2C bind, simulated IRQ, delayed worker and power_supply API; failed read and all short lengths0..4 preserve status; valid attach/recovery/detach; two complete bind/unbind cycles.",
     "hardware_qualified": false,
     "electrical_initialization_qualified": false,
-    "build_scope": "Pinned source patch only; not automatically included in existing kernel or physical RAM candidate."
+    "build_scope": "Pinned source patch only; not automatically included in existing kernel or physical RAM candidate.",
+    "usb_type_property": {
+      "patch": "patches/0010-max14656-report-native-usb-type.patch",
+      "patch_sha256": "23fd84ace6ce84051f8791e1a1f2e444f6bfc50de51b442d39a94fd98815f52c",
+      "base_sha256": "f859cbd78b78f25b7c211f145c7ad70360ec385d5144becd2c66e852cb3040d3",
+      "patched_sha256": "ff9e42bc0989e6fff1473b638cc180ffcc908c17191f7f48a61056a681f02038",
+      "scope": "Native power_supply USB_TYPE reports raw standard SDP/CDP/DCP codes only. Proprietary and invalid codes, missing VBUS and detach return UNKNOWN. Existing descriptor type mapping and electrical initialization unchanged. No current permission or PMIC programming.",
+      "model_qualified": true,
+      "model_scope": "Initial UNKNOWN plus24 status/read cases in each of2 real ARM driver bind/IRQ/work/property/unbind sessions; synthetic I2C and IRQ.",
+      "hardware_qualified": false,
+      "multi_property_atomic_snapshot": false,
+      "patch_order": [
+        "patches/0008-max14656-check-status-read.patch",
+        "patches/0010-max14656-report-native-usb-type.patch"
+      ]
+    }
   }
 }
