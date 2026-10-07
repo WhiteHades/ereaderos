@@ -354,5 +354,37 @@
         "patches/0015-max14656-fresh-usb-classification.patch"
       ]
     }
+  },
+  "storage": {
+    "shutdown_status": {
+      "patch": "patches/0020-mmc-report-controller-shutdown-status.patch",
+      "patch_sha256": "27327816e2d05251fc73a23112c05c8280ffc77ecfc1fa2031c9825d50de71ec",
+      "kernel_version": "7.2.9",
+      "files": [
+        {
+          "path": "drivers/mmc/core/host.c",
+          "base_sha256": "934fa12c7aa9d25f19a8c344afe4c3d4c1da5ad25bc95a86e7a01585a614b51e",
+          "patched_sha256": "db9fc7d687f85880124f7d4d6f02937980df0fa25b6e95ea11e1c9e51cfefb10"
+        },
+        {
+          "path": "drivers/mmc/core/bus.c",
+          "base_sha256": "0f69e70f4bc8226d270c34200e7002840161b4a8f2137b0a4728f3463e1ba695",
+          "patched_sha256": "56680b97772df9c5f8bc1441476779671a7451aded91f06d708175f78285acf8"
+        },
+        {
+          "path": "include/linux/mmc/host.h",
+          "base_sha256": "48ddebc041d079a90ba43628d106acbd2b0a09bbe459deca9d7a73ae561945cc",
+          "patched_sha256": "a7ee0b8b11229514e2c8f019a340a66cf949786eb4adc88e990a1189ba18196a"
+        }
+      ],
+      "scope": "Store native MMC shutdown result on its live host; query only the exact controller firmware node with a held class-device reference. Unknown, absent, removed and non-MMC states refuse success.",
+      "model_qualified": true,
+      "model_scope": "16 cases in each of two diskless ARM sessions. Exact native bus shutdown, cache-flush path and controller lookup through real class/device reference APIs; mmc_switch transport and selected host effects explicitly modeled. Injected EIO propagates to exact-controller query.",
+      "full_kernel_compiled": true,
+      "build_requirement": "Rebuild the complete kernel and all MMC-dependent modules together because struct mmc_host layout changes. Never mix module ABIs.",
+      "hardware_qualified": false,
+      "physical_cache_flush_qualified": false,
+      "build_scope": "Source patch only; installer and permanent kernel replacement remain separate."
+    }
   }
 }
