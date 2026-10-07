@@ -20,7 +20,7 @@
  obj-$(CONFIG_BACKLIGHT_LOCOMO)		+= locomolcd.o
 --- /dev/null
 +++ b/drivers/video/backlight/lm3695-backlight.c
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,302 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * TI LM3695 Backlight Driver
@@ -287,6 +287,8 @@
 +	props.type = BACKLIGHT_PLATFORM;
 +	props.max_brightness = LM3695_MAX_BRIGHTNESS;
 +	props.brightness = brightness;
++	props.power = gp & LM3695_BL_EN_MASK ?
++		      BACKLIGHT_POWER_ON : BACKLIGHT_POWER_OFF;
 +	priv->backlight = devm_backlight_device_register(dev, name, dev, priv,
 +							 &lm3695_bl_ops, &props);
 +	if (IS_ERR(priv->backlight)) {

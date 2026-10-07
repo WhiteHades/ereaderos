@@ -57,9 +57,9 @@
     "native_consumer_patch_scope": "Qualified native EPDC consumer base; callback_result and failed-probe lifecycle only; full physical display and runtime removal are separate",
     "native_frontlight_provider": {
       "patch": "patches/0022-lm3695-native-backlight-provider.patch",
-      "patch_sha256": "9532fda968b731e7880eee1b5f6ea269edcf1fc0f6eb83b3155e576974d708a9",
+      "patch_sha256": "c4930312948ed640dd098c21ba1e0fb556adf25fd4c617039bcd08cce752e8a6",
       "driver": "drivers/video/backlight/lm3695-backlight.c",
-      "driver_sha256": "5fe03edcb93df200496bacac1039c8180b4280a766a1ad8f901dafdf033a8d27",
+      "driver_sha256": "c1c6130f2ebb6e241b8087447ca18c3654c1b5f631a96080f9006335eb07e453",
       "kernel_config": [
         "CONFIG_BACKLIGHT_CLASS_DEVICE",
         "CONFIG_MFD_TI_LMU",
@@ -79,7 +79,7 @@
         {
           "path": "drivers/video/backlight/lm3695-backlight.c",
           "base_sha256": null,
-          "patched_sha256": "5fe03edcb93df200496bacac1039c8180b4280a766a1ad8f901dafdf033a8d27"
+          "patched_sha256": "c1c6130f2ebb6e241b8087447ca18c3654c1b5f631a96080f9006335eb07e453"
         }
       ],
       "native_target_module_compiled": true,
@@ -93,7 +93,8 @@
         "invalid firmware without I/O",
         "checked register errors and first-error propagation",
         "failed GP restoration without success claim",
-        "enabled unbind and reference disposal"
+        "enabled unbind and reference disposal",
+        "inherited off power preserved across suspend and blanking until explicit enable"
       ],
       "model_exclusions": [
         "allocation exhaustion",
