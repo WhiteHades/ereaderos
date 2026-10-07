@@ -231,6 +231,27 @@
       "full_image_recipe_ready": false,
       "scope": "Propagate update flush refusal; serialize blank transactions; restore failed blank requests and suspend delay policy; refuse manual powerdown after a wait timeout; preserve internal startup flush behavior",
       "model_scope": "Three exact C functions executed together on the host with real pthread mutexes. Waits, powerdown, pinctrl and GPIO effects modeled. Strict target module compilation and import CRC checks are separate. No physical panel, native mutex runtime or controller DMA-stop qualification."
+    },
+    "checked_sleep_pins_rollback": {
+      "patch": "patches/0028-epdc-check-sleep-pins-and-rollback.patch",
+      "patch_sha256": "f71e17693de58cbef8946221d1a412e6136841a7212af082e1b569d54e1674c3",
+      "apply_after": "patches/0027-epdc-check-flush-and-blank-retry.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "2229c158543a686da6760abc7c01fba2674ce3ac475100b1d0db075173943c80",
+          "patched_sha256": "d42beac519c9f6db463a9265678e51b3e56a56ec144387c033a64df442b90281"
+        }
+      },
+      "host_policy_model_qualified": true,
+      "composed_host_case_count": 22,
+      "native_target_module_compiled": true,
+      "caller_error_paths_source_reviewed": true,
+      "hardware_qualified": false,
+      "full_driver_probe_and_dma_shutdown_qualified": false,
+      "requires_exact_native_consumer_base": true,
+      "full_image_recipe_ready": false,
+      "scope": "Check sleep pins; roll back failed suspend inside its callback; preserve the original error and prior blank and delay; serialize blank/suspend/resume; validate default pins before common controller reset; keep updates closed on failed recovery",
+      "model_scope": "Exact flush, blank, suspend and resume callbacks on host with real pthread synchronization. Settings entry prefix and unwind tail executed; post-reset register programming omitted. Pin, clock, reset, GPIO and powerdown effects modeled. Separate strict ARM module build and exact import CRC checks. No physical pin or controller DMA-stop qualification."
     }
   },
   "power": {
