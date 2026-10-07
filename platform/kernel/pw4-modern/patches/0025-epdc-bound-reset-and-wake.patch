@@ -1,0 +1,141 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -41,6 +41,7 @@
+ #include <linux/dma-mapping.h>
+ #include <linux/err.h>
+ #include <linux/clk.h>
++#include <linux/stmp_device.h>
+ #include <linux/uaccess.h>
+ #include <linux/cpufreq.h>
+ #include <linux/pm_qos.h>
+@@ -1589,32 +1590,28 @@
+ 	__raw_writel(reg_val, EPDC_TCE_VSCAN);
+ }
+ 
+-static void epdc_init_settings(struct mxc_epdc_fb_data *fb_data)
++static int epdc_init_settings(struct mxc_epdc_fb_data *fb_data)
+ {
+ 	struct imx_epdc_fb_mode *epdc_mode = fb_data->cur_mode;
+ 	struct fb_var_screeninfo *screeninfo = &fb_data->epdc_fb_var;
+ 	u32 reg_val;
+-	int num_ce;
++	int num_ce, ret;
+ #ifndef EPDC_STANDARD_MODE
+ 	int i;
+ #endif
+ 	int j;
+ 	unsigned char *bb_p;
+ 
+-	/* Enable clocks to access EPDC regs */
+-	clk_prepare_enable(fb_data->epdc_clk_axi);
+-	clk_prepare_enable(fb_data->epdc_clk_pix);
+-
+-	/* Reset */
+-	__raw_writel(EPDC_CTRL_SFTRST, EPDC_CTRL_SET);
+-	while (!(__raw_readl(EPDC_CTRL) & EPDC_CTRL_CLKGATE))
+-		;
+-	__raw_writel(EPDC_CTRL_SFTRST, EPDC_CTRL_CLEAR);
+-
+-	/* Enable clock gating (clear to enable) */
+-	__raw_writel(EPDC_CTRL_CLKGATE, EPDC_CTRL_CLEAR);
+-	while (__raw_readl(EPDC_CTRL) & (EPDC_CTRL_SFTRST | EPDC_CTRL_CLKGATE))
+-		;
++	/* Only access registers while both clock references are owned. */
++	ret = clk_prepare_enable(fb_data->epdc_clk_axi);
++	if (ret)
++		return ret;
++	ret = clk_prepare_enable(fb_data->epdc_clk_pix);
++	if (ret)
++		goto disable_axi;
++	ret = stmp_reset_block(EPDC_CTRL);
++	if (ret)
++		goto disable_pixel;
+ 
+ 	/* EPDC_CTRL */
+ 	reg_val = __raw_readl(EPDC_CTRL);
+@@ -1814,9 +1811,12 @@
+ 	__raw_writel(0xFFFFFFFF, EPDC_STATUS_LUTS_CLEAR);
+ 	__raw_writel(0xFFFFFFFF, EPDC_STATUS_LUTS2_CLEAR);
+ 
+-	/* Disable clock */
++	ret = 0;
++disable_pixel:
++	clk_disable_unprepare(fb_data->epdc_clk_pix);
++disable_axi:
+ 	clk_disable_unprepare(fb_data->epdc_clk_axi);
+-	clk_disable_unprepare(fb_data->epdc_clk_pix);
++	return ret;
+ }
+ 
+ #ifdef CONFIG_LAB126
+@@ -2011,10 +2011,14 @@
+ 	mutex_unlock(&fb_data->power_mutex);
+ }
+ 
+-static void epdc_init_sequence(struct mxc_epdc_fb_data *fb_data)
+-{
++static int epdc_init_sequence(struct mxc_epdc_fb_data *fb_data)
++{
++	int ret;
++
+ 	/* Initialize EPDC, passing pointer to EPDC registers */
+-	epdc_init_settings(fb_data);
++	ret = epdc_init_settings(fb_data);
++	if (ret)
++		return ret;
+ 
+ 	fb_data->in_init = true;
+ 	fp9929_write_reg(0x0A, fb_data->vddh_ext);
+@@ -2030,6 +2034,7 @@
+ 	fb_data->powering_down = true;
+ 	epdc_powerdown(fb_data);
+ 	fb_data->updates_active = false;
++	return 0;
+ }
+ 
+ static int mxc_epdc_fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
+@@ -6865,11 +6870,16 @@
+ 		return dev_err_probe(fb_data->dev, ret,
+ 				     "Display clock initialization failed\n");
+ 	}
+-	epdc_init_sequence(fb_data);
++	ret = epdc_init_sequence(fb_data);
+ 
+ 	/* Disable clocks */
+ 	clk_disable_unprepare(fb_data->epdc_clk_pix);
+ 	clk_disable_unprepare(fb_data->epdc_clk_axi);
++	if (ret) {
++		fb_data->hw_initializing = false;
++		return dev_err_probe(fb_data->dev, ret,
++				     "Display controller reset failed\n");
++	}
+ 
+ 	fb_data->hw_ready = true;
+ 	fb_data->hw_initializing = false;
+@@ -8488,11 +8498,21 @@
+ static int mxc_epdc_fb_resume(struct device *dev)
+ {
+ 	struct mxc_epdc_fb_data *data = dev_get_drvdata(dev);
+-
+-	pinctrl_pm_select_default_state(dev);
+-
+-	mxc_epdc_fb_blank(FB_BLANK_UNBLANK, &data->info);
+-	epdc_init_settings(data);
++	bool was_ready = data->hw_ready;
++	int ret;
++
++	ret = pinctrl_pm_select_default_state(dev);
++	if (ret)
++		return ret;
++	/* Keep updates closed until the controller reset succeeds. */
++	WRITE_ONCE(data->hw_ready, false);
++	ret = epdc_init_settings(data);
++	if (ret)
++		return ret;
++	WRITE_ONCE(data->hw_ready, was_ready);
++	ret = mxc_epdc_fb_blank(FB_BLANK_UNBLANK, &data->info);
++	if (ret)
++		return ret;
+ 	data->updates_active = false;
+ 	data->pwrdown_delay = 0;
+ 	return 0;

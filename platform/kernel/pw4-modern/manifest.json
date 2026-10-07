@@ -167,6 +167,27 @@
       "scope": "Checked signed clock round results, native rate readback, balanced acquisitions and initial update error propagation; remove unused unsafe factory waveform reload write",
       "model_scope": "Actual Linux clock framework with synthetic providers; initial MMIO/update callbacks modeled",
       "full_image_recipe_ready": false
+    },
+    "bounded_reset_and_wake": {
+      "patch": "patches/0025-epdc-bound-reset-and-wake.patch",
+      "patch_sha256": "f5b87c1eebc5b7446f9a7110808b883ba19e0d062f1e780e288504e1a6c87c90",
+      "apply_after": "patches/0024-epdc-check-startup-clocks.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "83037f0107ec00f8a04683342a6ae32b1914f633f03301d629d1a7c71d3e6928",
+          "patched_sha256": "d9cf4671f5cdce21d5042c4c76a6171ba64f6e883c4a84f7cdfd241043f6e91b"
+        }
+      },
+      "native_kernel_helper": "stmp_reset_block",
+      "kernel_config": "CONFIG_STMP_DEVICE",
+      "native_target_module_compiled": true,
+      "native_reset_helper_model_qualified": true,
+      "startup_and_wake_policy_model_qualified": true,
+      "hardware_qualified": false,
+      "scope": "Bound controller reset with the native library, balance setup clocks and propagate reset failures; keep wake update admission closed until reset succeeds",
+      "model_scope": "Native helper against QEMU EPDC registers and initial reset timeout RAM substitute; exact startup and wake source with explicitly modeled effects",
+      "full_driver_probe_and_dma_shutdown_qualified": false,
+      "full_image_recipe_ready": false
     }
   },
   "power": {
