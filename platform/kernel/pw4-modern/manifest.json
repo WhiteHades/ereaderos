@@ -195,6 +195,24 @@
         "patches/0008-max14656-check-status-read.patch",
         "patches/0010-max14656-report-native-usb-type.patch"
       ]
+    },
+    "native_rescan": {
+      "patch": "patches/0012-max14656-native-rescan-and-supplier-identity.patch",
+      "patch_sha256": "704ed0da53ce0ebbc8575d03a42bee55f91f20711eb3c509ac2599319624e753",
+      "base_sha256": "ff9e42bc0989e6fff1473b638cc180ffcc908c17191f7f48a61056a681f02038",
+      "patched_sha256": "32f7aa4c0f1a85d4ecb27bea46ea497060ef2184d3be9574174a8f864b49da1c",
+      "scope": "Standard external_power_changed rescan queues existing worker after probe ready. Explicit detector firmware node and downstream bd71827_ac relation. Work initialized before publication and disabled before supply release. IRQ wake setup checked and paired with managed disable. Original IRQ/decode/read-error behavior retained.",
+      "model_qualified": true,
+      "model_scope": "24 status/read cases in each of2 upstream-supplier graph sessions and2 original IRQ sessions, actual ARM driver bind/work/power_supply/unbind, firmware identity and balanced wake. Synthetic I2C/IRQ/upstream supplier. Baseline rescan request times out.",
+      "hardware_qualified": false,
+      "native_PMIC_rescan_consumer_integrated": false,
+      "electrical_current_enforcement_qualified": false,
+      "multi_property_atomic_snapshot": false,
+      "patch_order": [
+        "patches/0008-max14656-check-status-read.patch",
+        "patches/0010-max14656-report-native-usb-type.patch",
+        "patches/0012-max14656-native-rescan-and-supplier-identity.patch"
+      ]
     }
   }
 }
