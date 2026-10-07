@@ -88,7 +88,8 @@ int ereaderos_input_open(const char *path, int replay,
     (void)replay;
 #endif
     if (ioctl(input->fd, EVIOCGNAME(sizeof(name)), name) < 0 ||
-        strcmp(name, "goodix-ts") ||
+        (strcmp(name, "goodix-ts") &&
+         strcmp(name, "Goodix Capacitive TouchScreen")) ||
         ioctl(input->fd, EVIOCGABS(ABS_MT_SLOT), &slots) < 0 ||
         ioctl(input->fd, EVIOCGABS(ABS_MT_POSITION_X), &x) < 0 ||
         ioctl(input->fd, EVIOCGABS(ABS_MT_POSITION_Y), &y) < 0 ||
