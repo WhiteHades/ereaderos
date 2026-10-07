@@ -129,6 +129,24 @@
       "electrical_current_enforcement_qualified": false,
       "current_encoding_note": "The50mA guard is a software arithmetic boundary. Register code0 physical current and low-current USB suspend compliance remain unqualified; existing hardware encoding is unchanged.",
       "build_scope": "Source patch and selected callback software qualification only. Current physical RAM boot candidate unchanged."
+    },
+    "native_charging_events": {
+      "patch": "patches/0017-bd71827-native-charging-events.patch",
+      "patch_sha256": "51bb36ab9b19e027c334f75fd8f265a6cf891520d4acd264dbc0f12fdf9bde26",
+      "apply_after": "patches/0016-bd71827-reject-invalid-current-inputs.patch",
+      "base_sha256": "4b98e32a733d1182488dcc4dc0f3e88f3bee80407f646efb2d5571178b33169b",
+      "patched_sha256": "128332f08aeb98a7b04eae192628e2ea722f008026748c28e073aadf808c0c72",
+      "scope": "Replace legacy USB charging helper calls with owned supplier notifications and delayed detector rescan. Read checked DCIN, fresh USB type and SDP current twice before retained PMIC programming; round SDP requests down to whole50mA steps. CDP/DCP use retained900mA input budget without querying gadget current.",
+      "lifecycle": "Register pointer-filtered blocking power_supply notifier only from charging worker after observing SYSTEM_RUNNING. Stop flags, disable both works synchronously, then unregister notifier before supplier release. Classifier failures have at most3 retries500ms per event; boot-state waiting is separate.",
+      "model_qualified": true,
+      "model_scope": "71 cases in each of two ARM load/unload cycles through exact source worker/callback, real Linux power_supply notifier, workqueue and regmap with modeled owner/suppliers/registers. Includes supplier events, current boundaries, sample changes, bounded retries and in-flight notifier drain. Driver system_state alias tests boot gate; kernel global state remains unchanged.",
+      "full_source_object_compiled": true,
+      "legacy_usb_helper_import_removed": true,
+      "hardware_qualified": false,
+      "full_native_driver_probe_qualified": false,
+      "electrical_current_enforcement_qualified": false,
+      "electrical_limit": "Refusing new programming does not reduce a prior hardware setting or prove low-current USB suspend compliance. Physical code0 current and input-disable behavior remain unqualified. Repeated reads are not an atomic hardware snapshot.",
+      "build_scope": "Source-only patch; prepared physical RAM boot kernel unchanged."
     }
   },
   "verification_scope": [

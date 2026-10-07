@@ -1,0 +1,276 @@
+--- a/drivers/power/bd71827-power.c
++++ b/drivers/power/bd71827-power.c
+@@ -29,6 +29,8 @@
+ #include <linux/input.h>
+ #include <linux/reboot.h>
+ #include <linux/of.h>
++#include <linux/atomic.h>
++#include <linux/workqueue.h>
+ #if defined(CONFIG_LAB126)
+ extern void dump_lastk_to_mmc(void);
+ #endif
+@@ -1020,6 +1022,11 @@
+ 	bool charging_ready;
+ 	struct power_supply *usb_current_psy;
+ 	struct power_supply *charger_psy;
++	struct delayed_work charging_work;
++	struct delayed_work charger_rescan_work;
++	atomic_t charging_retries;
++	struct notifier_block charging_notifier;
++	bool charging_notifier_registered;
+ 	bool previous_wakeup_capable;
+ 	bool power_notifier_registered;
+ 	bool battery_notifier_registered;
+@@ -1245,6 +1252,155 @@
+ 	return ret;
+ }
+ EXPORT_SYMBOL(pmic_current_event_handler);
++
++static int bd71827_reconcile_charging(struct bd71827_power *pwr)
++{
++	union power_supply_propval type, usb_limit, check;
++	unsigned long event;
++	int ret, budget_ua, request_ma;
++
++	if (READ_ONCE(pwr->stopping) || !READ_ONCE(pwr->charging_ready))
++		return -ENODEV;
++	ret = bd71827_reg_read(pwr->mfd, BD71827_REG_DCIN_STAT);
++	if (ret < 0)
++		return ret;
++	if (!(ret & DCIN_DET))
++		return -ENODEV;
++	ret = power_supply_get_property(pwr->charger_psy,
++			POWER_SUPPLY_PROP_USB_TYPE, &type);
++	if (ret)
++		return ret;
++	switch (type.intval) {
++	case POWER_SUPPLY_USB_TYPE_SDP:
++		event = POWER_SUPPLY_TYPE_USB;
++		ret = power_supply_get_property(pwr->usb_current_psy,
++				POWER_SUPPLY_PROP_CURRENT_MAX, &usb_limit);
++		if (ret)
++			return ret;
++		budget_ua = usb_limit.intval;
++		if (budget_ua < CHG_DCIN_SET_STEP * 1000 || budget_ua > 500000)
++			return -EINVAL;
++		break;
++	case POWER_SUPPLY_USB_TYPE_CDP:
++		event = POWER_SUPPLY_TYPE_USB_CDP;
++		budget_ua = MAX_CURRENT_DCP_DEFAULT;
++		break;
++	case POWER_SUPPLY_USB_TYPE_DCP:
++		event = POWER_SUPPLY_TYPE_USB_DCP;
++		budget_ua = MAX_CURRENT_DCP_DEFAULT;
++		break;
++	default:
++		return -ENODATA;
++	}
++	ret = power_supply_get_property(pwr->charger_psy,
++			POWER_SUPPLY_PROP_USB_TYPE, &check);
++	if (ret)
++		return ret;
++	if (type.intval != check.intval)
++		return -EAGAIN;
++	if (event == POWER_SUPPLY_TYPE_USB) {
++		ret = power_supply_get_property(pwr->usb_current_psy,
++				POWER_SUPPLY_PROP_CURRENT_MAX, &check);
++		if (ret)
++			return ret;
++		if (budget_ua != check.intval)
++			return -EAGAIN;
++	}
++	ret = bd71827_reg_read(pwr->mfd, BD71827_REG_DCIN_STAT);
++	if (ret < 0)
++		return ret;
++	if (!(ret & DCIN_DET))
++		return -EAGAIN;
++	/* Round down before the retained PMIC register encoding. */
++	request_ma = budget_ua / (CHG_DCIN_SET_STEP * 1000) * CHG_DCIN_SET_STEP;
++	return pmic_current_event_handler(event, (void *)(long)request_ma);
++}
++
++static void bd71827_queue_charging(struct bd71827_power *pwr)
++{
++	if (READ_ONCE(pwr->stopping) || !READ_ONCE(pwr->charging_ready))
++		return;
++	atomic_set(&pwr->charging_retries, 3);
++	mod_delayed_work(system_wq, &pwr->charging_work, 0);
++}
++
++static int bd71827_charging_notifier(struct notifier_block *nb,
++				    unsigned long event, void *data)
++{
++	struct bd71827_power *pwr = container_of(nb, struct bd71827_power,
++					       charging_notifier);
++
++	if (event != PSY_EVENT_PROP_CHANGED ||
++	    (data != pwr->usb_current_psy && data != pwr->charger_psy))
++		return NOTIFY_DONE;
++	bd71827_queue_charging(pwr);
++	return NOTIFY_OK;
++}
++
++static void bd71827_charging_work(struct work_struct *work)
++{
++	struct bd71827_power *pwr = container_of(to_delayed_work(work),
++					struct bd71827_power, charging_work);
++	enum system_states state;
++	int ret;
++
++	if (READ_ONCE(pwr->stopping) || !READ_ONCE(pwr->charging_ready))
++		return;
++	/* The blocking notifier lacks its lifetime barrier during early boot. */
++	state = READ_ONCE(system_state);
++	if (state < SYSTEM_RUNNING) {
++		queue_delayed_work(system_wq, &pwr->charging_work, msecs_to_jiffies(500));
++		return;
++	}
++	if (state != SYSTEM_RUNNING)
++		return;
++	if (!pwr->charging_notifier_registered) {
++		ret = power_supply_reg_notifier(&pwr->charging_notifier);
++		if (ret)
++			goto retry;
++		pwr->charging_notifier_registered = true;
++	}
++	ret = bd71827_reconcile_charging(pwr);
++retry:
++	if (ret && ret != -EINVAL && ret != -ENODEV &&
++	    atomic_dec_if_positive(&pwr->charging_retries) >= 0)
++		/* Preserve an immediate new event already queued during this run. */
++		queue_delayed_work(system_wq, &pwr->charging_work, msecs_to_jiffies(500));
++}
++
++static void bd71827_charger_rescan_work(struct work_struct *work)
++{
++	struct bd71827_power *pwr = container_of(to_delayed_work(work),
++					struct bd71827_power, charger_rescan_work);
++
++	if (READ_ONCE(pwr->stopping) || !READ_ONCE(pwr->charging_ready))
++		return;
++	power_supply_external_power_changed(pwr->charger_psy);
++	bd71827_queue_charging(pwr);
++}
++
++static void bd71827_request_rescan(struct bd71827_power *pwr, unsigned int delay_ms)
++{
++	if (READ_ONCE(pwr->stopping) || !READ_ONCE(pwr->charging_ready))
++		return;
++	mod_delayed_work(system_wq, &pwr->charger_rescan_work, msecs_to_jiffies(delay_ms));
++	bd71827_queue_charging(pwr);
++}
++
++static void bd71827_stop_charging_work(struct bd71827_power *pwr)
++{
++	mutex_lock(&pwrkey_lock);
++	WRITE_ONCE(pwr->stopping, true);
++	WRITE_ONCE(pwr->charging_ready, false);
++	mutex_unlock(&pwrkey_lock);
++	/* Join the sole registration worker before reading its registration flag. */
++	disable_delayed_work_sync(&pwr->charging_work);
++	disable_delayed_work_sync(&pwr->charger_rescan_work);
++	if (pwr->charging_notifier_registered) {
++		power_supply_unreg_notifier(&pwr->charging_notifier);
++		pwr->charging_notifier_registered = false;
++	}
++}
+ 
+ static struct notifier_block pmic_power_button_notifier =
+ {
+@@ -3484,7 +3640,6 @@
+ 	bd71827_safe_charging_control(pwr, true);
+ }
+ 
+-extern void usb_gadget_chg_det_sync(int delay_ms);
+ /**@brief bd71827 power interrupt
+  * @param irq system irq
+  * @param pwrsys bd71827 power device of system
+@@ -3543,14 +3698,14 @@
+ 			// DC removed
+             cancel_delayed_work(&pwr->bd_safe_charging_work);
+ 			bd71827_safe_charging_control(pwr, false);
+-			usb_gadget_chg_det_sync(2000);
++			bd71827_request_rescan(pwr, 2000);
+ 		} else if (reg & DCIN_MON_RES) {
+ 			//DC inserted
+ 			if(!schedule_delayed_work(&pwr->bd_safe_charging_work, msecs_to_jiffies(DCIN_SAFE_CHARGING_DELAY))) {
+ 				cancel_delayed_work(&pwr->bd_safe_charging_work);
+ 				schedule_delayed_work(&pwr->bd_safe_charging_work, msecs_to_jiffies(DCIN_SAFE_CHARGING_DELAY));
+ 			}
+-			usb_gadget_chg_det_sync(0);
++			bd71827_request_rescan(pwr, 0);
+ 		}
+         }
+ 
+@@ -4947,6 +5102,7 @@
+  */
+ static void bd71827_disable_works(struct bd71827_power *pwr)
+ {
++	bd71827_stop_charging_work(pwr);
+ 	disable_delayed_work_sync(&pwr->bd_work);
+ 	disable_delayed_work_sync(&pwr->bd_soc_update_work);
+ 	disable_delayed_work_sync(&pwr->bd_lobat_check_work);
+@@ -4962,7 +5118,7 @@
+ 	struct bd71827_power *pwr = data;
+ 
+ 	mutex_lock(&pwrkey_lock);
+-	pwr->stopping = true;
++	WRITE_ONCE(pwr->stopping, true);
+ 	_heisenberg_pwrkey_initialized = 0;
+ 	mutex_unlock(&pwrkey_lock);
+ 	pwr->gauge_delay = -1;
+@@ -4975,7 +5131,7 @@
+ 	struct bd71827_power *pwr = data;
+ 
+ 	mutex_lock(&pwrkey_lock);
+-	pwr->stopping = true;
++	WRITE_ONCE(pwr->stopping, true);
+ 	_heisenberg_pwrkey_initialized = 0;
+ 	if (pwr->temp_notifier_registered)
+ 		unregister_pmic_temp_notifier(&pmic_temp_notifier);
+@@ -5089,6 +5245,10 @@
+ 	INIT_DELAYED_WORK(&pwr->bd_lobat_check_work, pmic_lobat_check_work);
+ 	INIT_DELAYED_WORK(&pwr->bd_ums_work, ums_work_callback);
+ 	INIT_DELAYED_WORK(&pwr->bd_safe_charging_work, bd_safe_charging_work_callback);
++	INIT_DELAYED_WORK(&pwr->charging_work, bd71827_charging_work);
++	INIT_DELAYED_WORK(&pwr->charger_rescan_work, bd71827_charger_rescan_work);
++	atomic_set(&pwr->charging_retries, 3);
++	pwr->charging_notifier.notifier_call = bd71827_charging_notifier;
+ 	INIT_DELAYED_WORK(&pwrkey_skip_work, heisenberg_pwrkey_skip_work);
+ 	for (i = 0; i < BD71827_IRQ_ALARM_12; i++)
+ 		mutex_init(&pwr->irq_status[i].lock);
+@@ -5251,9 +5411,6 @@
+ #ifdef CONFIG_AMAZON_SIGN_OF_LIFE_BD71827
+ 	life_cycle_metrics_proc_init();
+ #endif
+-#ifdef CONFIG_LAB126
+-	usb_gadget_chg_det_sync(2000);
+-#endif
+ 	/* Preserve the known board ONEVENT bits, without interpreting an I/O error. */
+ 	ret = bd71827_reg_read(bd71827, BD71827_REG_ONEVNT_MODE_2);
+ 	if (ret < 0)
+@@ -5266,12 +5423,14 @@
+ 	heisenberg_pwrkey_enabled = 1;
+ 	_heisenberg_pwrkey_initialized = 1;
+ 	mutex_lock(&pwrkey_lock);
+-	pwr->charging_ready = true;
++	WRITE_ONCE(pwr->charging_ready, true);
+ 	mutex_unlock(&pwrkey_lock);
++	bd71827_request_rescan(pwr, 2000);
+ 	schedule_delayed_work(&pwr->bd_work, 0);
+ 	return 0;
+ 
+ put_suppliers:
++	bd71827_stop_charging_work(pwr);
+ 	bd71827_release_suppliers(pwr);
+ 	return ret;
+ }
+@@ -5281,7 +5440,7 @@
+ 	struct bd71827_power *pwr = platform_get_drvdata(pdev);
+ 
+ 	mutex_lock(&pwrkey_lock);
+-	pwr->stopping = true;
++	WRITE_ONCE(pwr->stopping, true);
+ 	_heisenberg_pwrkey_initialized = 0;
+ 	mutex_unlock(&pwrkey_lock);
+ 	/* The managed IRQs synchronize before bd71827_release_works runs. */
