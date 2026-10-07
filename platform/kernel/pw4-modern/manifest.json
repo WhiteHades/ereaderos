@@ -84,7 +84,7 @@
       ],
       "native_target_module_compiled": true,
       "model_consumer_qualified": true,
-      "MFD_OF_binding_qualified": false,
+      "MFD_OF_binding_qualified": true,
       "hardware_qualified": false,
       "model_coverage": [
         "enable-preserving probe",
@@ -94,14 +94,19 @@
         "checked register errors and first-error propagation",
         "failed GP restoration without success claim",
         "enabled unbind and reference disposal",
-        "inherited off power preserved across suspend and blanking until explicit enable"
+        "inherited off power preserved across suspend and blanking until explicit enable",
+        "native TI LMU parent and OF compatible child identity",
+        "parent unbind, inherited off rebind and explicit enable",
+        "invalid nested OF configuration without register I/O",
+        "transport read failure with parent bound and child unbound"
       ],
       "model_exclusions": [
         "allocation exhaustion",
         "class registration failure",
-        "native MFD and OF association",
-        "physical I2C and electrical behavior"
-      ]
+        "physical I2C and electrical behavior",
+        "physical GPIO enable and I2C controller behavior"
+      ],
+      "MFD_OF_binding_scope": "Unmodified TI LMU parent and native child through actual Linux OF, I2C, regmap and MFD in four isolated model runs; synthetic transport, no physical qualification"
     }
   },
   "power": {
