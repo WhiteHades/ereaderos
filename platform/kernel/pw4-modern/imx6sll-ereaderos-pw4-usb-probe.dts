@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* USB/PMIC RAM probe from the published PW4 Moonshine WFO board wiring.
+ * Storage, display and touch remain disabled. Physical boot is not qualified.
+ */
+/dts-v1/;
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/gpio/gpio.h>
+#include "imx6sll.dtsi"
+
+/ {
+	model = "ereaderOS Kindle Paperwhite 4 bringup";
+	compatible = "amzn,imx6sll-rex", "fsl,imx6sll";
+	chosen { stdout-path = "serial0:115200n8"; };
+	memory@80000000 {
+		device_type = "memory";
+		reg = <0x80000000 0x20000000>;
+	};
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+		firmware@9ffc0000 { reg = <0x9ffc0000 0x40000>; no-map; };
+		epdc@9b000000 { reg = <0x9b000000 0x300000>; no-map; };
+	};
+};
+
+&uart1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_uart1>;
+	/delete-property/ dmas;
+	/delete-property/ dma-names;
+	status = "okay";
+};
+
+&usdhc2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_usdhc2>;
+	bus-width = <8>;
+	non-removable;
+	/* Supply bindings require a separate verified PMIC/board port. */
+	/* Bound the initial controller probe; tune only after hardware checks. */
+	max-frequency = <26000000>;
+	status = "okay";
+};
+
+&iomuxc {
+	pinctrl_uart1: uart1grp {
+		fsl,pins = <
+			MX6SLL_PAD_UART1_RXD__UART1_DCE_RX 0x41b0b1
+			MX6SLL_PAD_UART1_TXD__UART1_DCE_TX 0x41b0b1
+		>;
+	};
+	pinctrl_usdhc2: usdhc2grp {
+		fsl,pins = <
+			MX6SLL_PAD_SD2_CMD__SD2_CMD 0x407059
+			MX6SLL_PAD_SD2_CLK__SD2_CLK 0x400059
+			MX6SLL_PAD_SD2_DATA0__SD2_DATA0 0x407059
+			MX6SLL_PAD_SD2_DATA1__SD2_DATA1 0x407059
+			MX6SLL_PAD_SD2_DATA2__SD2_DATA2 0x407059
+			MX6SLL_PAD_SD2_DATA3__SD2_DATA3 0x407059
+			MX6SLL_PAD_SD2_DATA4__SD2_DATA4 0x407059
+			MX6SLL_PAD_SD2_DATA5__SD2_DATA5 0x407059
+			MX6SLL_PAD_SD2_DATA6__SD2_DATA6 0x407059
+			MX6SLL_PAD_SD2_DATA7__SD2_DATA7 0x407059
+			MX6SLL_PAD_SD2_RESET__SD2_RESET 0x407059
+		>;
+	};
+};
+
+/* Published Moonshine WFO controller wiring. Device drivers bind separately. */
+&i2c1 {
+ clock-frequency = <375000>;
+ pinctrl-names = "default";
+ pinctrl-0 = <&pinctrl_i2c1>;
+ status = "okay";
+ pmic: pmic@4b {
+  compatible = "rohm,bd71827";
+  reg = <0x4b>;
+  pinctrl-names = "default";
+  pinctrl-0 = <&pinctrl_pmic_intb>;
+  gpio_intr-gpios = <&gpio4 24 GPIO_ACTIVE_LOW>;
+  bd71827,pmic-buck1-uses-i2c-dvs;
+  bd71827,pmic-buck1-dvs-voltage = <1100000 900000 900000>;
+  bd71827,pmic-buck2-uses-i2c-dvs;
+  bd71827,pmic-buck2-dvs-voltage = <1100000 900000 900000>;
+          regulators {
+            #address-cells = <1>;
+            #size-cells = <0>;
+
+            buck1_reg: regulator@0 {
+                reg = <0>;
+                regulator-compatible = "buck1";
+                regulator-min-microvolt = <800000>;
+                regulator-max-microvolt = <2000000>;
+                regulator-boot-on;
+                regulator-always-on;
+                regulator-ramp-delay = <6250>;
+            };
+
+            buck2_reg: regulator@1 {
+                reg = <1>;
+                regulator-compatible = "buck2";
+                regulator-min-microvolt = <800000>;
+                regulator-max-microvolt = <2000000>;
+                regulator-boot-on;
+                regulator-always-on;
+                regulator-ramp-delay = <6250>;
+            };
+
+            buck3_reg: regulator@2 {
+                reg = <2>;
+                regulator-compatible = "buck3";
+                regulator-min-microvolt = <1800000>;
+                regulator-max-microvolt = <1800000>;
+                regulator-boot-on;
+                regulator-always-on;
+            };
+
+            buck4_reg: regulator@3 {
+                reg = <3>;
+                regulator-compatible = "buck4";
+                regulator-min-microvolt = <1100000>;
+                regulator-max-microvolt = <1800000>;
+                regulator-boot-on;
+                regulator-always-on;
+            };
+
+            buck5_reg: regulator@4 {
+                reg = <4>;
+                regulator-compatible = "buck5";
+                regulator-min-microvolt = <2500000>;
+                regulator-max-microvolt = <3300000>;
+                regulator-boot-on;
+                regulator-always-on;
+            };
+
+            ldo1_reg: regulator@5 {
+                reg = <5>;
+                regulator-compatible = "ldo1";
+                regulator-min-microvolt = <800000>;
+                regulator-max-microvolt = <3300000>;
+                regulator-boot-on;
+                regulator-always-on;
+            };
+
+            ldo2_reg: regulator@6 {
+                reg = <6>;
+                regulator-compatible = "ldo2";
+                regulator-min-microvolt = <800000>;
+                regulator-max-microvolt = <3300000>;
+                regulator-boot-on;
+                regulator-always-on;
+            };
+
+            ldo3_reg: regulator@7 {
+                reg = <7>;
+                regulator-compatible = "ldo3";
+                regulator-name = "ldo3";
+                regulator-min-microvolt = <800000>;
+                regulator-max-microvolt = <3300000>;
+            };
+
+            ldo4_reg: regulator@8 {
+                reg = <8>;
+                regulator-compatible = "ldo4";
+                regulator-name = "ldo4";
+                regulator-min-microvolt = <800000>;
+                regulator-max-microvolt = <3300000>;
+                regulator-boot-on;
+            };
+
+            ldo5_reg: regulator@9 {
+                reg = <9>;
+                regulator-compatible = "ldo5";
+                regulator-name = "ldo5";
+                regulator-min-microvolt = <800000>;
+                regulator-max-microvolt = <3300000>;
+                regulator-boot-on;
+            };
+
+            ldo6_reg: regulator@10 {
+                reg = <10>;
+                regulator-compatible = "ldo6";
+                regulator-boot-on;
+                regulator-always-on;
+            };
+
+            ldosnvs_reg: regulator@11 {
+                reg = <11>;
+                regulator-compatible = "ldosnvs";
+                regulator-boot-on;
+                regulator-always-on;
+            };
+        };
+ };
+};
+&i2c2 {
+	clock-frequency = <375000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_i2c2>;
+	status = "okay";
+};
+&i2c3 {
+	clock-frequency = <375000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_i2c3>;
+	status = "okay";
+};
+&iomuxc {
+	pinctrl_i2c1: i2c1grp {
+		fsl,pins = <
+			MX6SLL_PAD_I2C1_SCL__I2C1_SCL 0x4041b8b1
+			MX6SLL_PAD_I2C1_SDA__I2C1_SDA 0x4041b8b1
+		>;
+	};
+	pinctrl_i2c2: i2c2grp {
+		fsl,pins = <
+			MX6SLL_PAD_I2C2_SCL__I2C2_SCL 0x404198b1
+			MX6SLL_PAD_I2C2_SDA__I2C2_SDA 0x404198b1
+		>;
+	};
+	pinctrl_i2c3: i2c3grp {
+		fsl,pins = <
+			MX6SLL_PAD_AUD_RXFS__I2C3_SCL 0x4041b8b1
+			MX6SLL_PAD_AUD_RXC__I2C3_SDA 0x4041b8b1
+		>;
+	};
+};
+
+&iomuxc {
+ pinctrl_pmic_intb: pmic-intb-grp {
+  fsl,pins = <MX6SLL_PAD_GPIO4_IO24__GPIO4_IO24 0x4100b0>;
+ };
+};
+
+/* Source-derived USB1 peripheral only. No native storage in this observation. */
+&usdhc2 { status = "disabled"; };
+&i2c2 { status = "disabled"; };
+&i2c3 { status = "disabled"; };
+&usbotg1 {
+ status = "okay";
+ dr_mode = "peripheral";
+ disable-over-current;
+ srp-disable;
+ hnp-disable;
+ adp-disable;
+};
+&usbphy1 {
+ status = "okay";
+ phy-3p0-supply = <&ldo3_reg>;
+ fsl,tx-cal-45-dp-ohms = <45>;
+ fsl,tx-cal-45-dn-ohms = <45>;
+ fsl,tx-d-cal = <119>;
+};
+&usbotg2 { status = "disabled"; };
+&usbphy2 { status = "disabled"; };
+
+/* Qualified PW4 external watchdog reset selection. */
+
+&wdog1 {
+	fsl,ext-reset-output;
+};

@@ -109,5 +109,25 @@
     "model_qualified": true,
     "model_scope": "Native PMIC and regulator bind; PHY supply3000000; ChipIdea UDC registration; voltage error refusal. USB host enumeration and physical signaling are separate.",
     "hardware_qualified": false
+  },
+  "probe_boards": {
+    "usb": {
+      "source": "imx6sll-ereaderos-pw4-usb-probe.dts",
+      "sha256": "ace0523299baff1cd04d8e518afa87944ec1484a2b35c789ce127422520a2a44",
+      "compiled_dtb_sha256": "8cc969c31bdb3b18f24fd84a3f26d2a56617970fbe4710ef4c41ecc3dbc75b5d",
+      "scope": "RAM-only USB1 peripheral with BD71827/LDO3 supply and external watchdog selection; USDHC2, I2C2, I2C3 disabled",
+      "qualification": "Compiled properties and bounded model consumer; physical entry and USB enumeration unqualified",
+      "hardware_qualified": false
+    },
+    "touch": {
+      "source": "imx6sll-ereaderos-pw4-touch-probe.dts",
+      "sha256": "13a256dbe9d76dad5aae15dbfddb46086f7e9e4248da36a05de0d8ea62ce4ccd",
+      "compiled_dtb_sha256": "1dc6e48a8885287490ca9c5b9a83437204d78fb7590b8746506e51dacff56e33",
+      "base": "imx6sll-ereaderos-pw4-usb-probe.dts",
+      "scope": "Separate upstream GT967 probe on I2C2 address0x14; GPIO4_IO03 falling IRQ and GPIO4_IO05 reset; AVDD28=LDO4,VDDIO=LDO5; embedded controller configuration",
+      "qualification": "Compiled wiring and upstream driver/source contract only; physical rails, reset, touch, suspend and wake unqualified",
+      "hardware_qualified": false
+    },
+    "build_scope": "Board source inputs only. Full kernel/module/image build and installer are separate; these variants do not replace the early bringup board automatically."
   }
 }
