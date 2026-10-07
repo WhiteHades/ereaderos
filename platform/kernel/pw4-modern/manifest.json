@@ -114,6 +114,21 @@
       "allocation_failure_note": "OF add_links returns success even if its internal firmware-link allocation fails. Checked operation return and model tests do not certify this failure path.",
       "patch_base_note": "Power patch follows0011 on its qualified native lifecycle base. MFD patch applies to the exact pinned native MFD base; neither is a patch against an unmodified upstream power driver.",
       "build_scope": "Source inputs only; does not alter the current physical RAM boot candidate."
+    },
+    "charging_input_validation": {
+      "patch": "patches/0016-bd71827-reject-invalid-current-inputs.patch",
+      "patch_sha256": "26ce0490fe1d412302ddc83f92b978d3f3fa4fca5dccd8e78be0b958ea98f09e",
+      "base_sha256": "58331bbaebea1780d31b239e9acfca03b70e8c88056ec46545b8774a53a97e49",
+      "patched_sha256": "4b98e32a733d1182488dcc4dc0f3e88f3bee80407f646efb2d5571178b33169b",
+      "scope": "Reject requested mA below the declared50mA software step or above INT_MAX, configured microamp caps below50000, and events other than USB/CDP/DCP before any register access. Validate before narrowing the signed pointer payload. Preserve accepted board caps, encoding, checked writes and reset clear attempts.",
+      "model_qualified": true,
+      "model_scope": "Exact source callback and shared status reader with source-shaped owner through real Linux regmap and power_supply.44 cases in each of two final ARM load/unload cycles:16 invalid-input/event refusals,8 valid boundaries and20 existing checked-I/O/lifetime cases. Full source object compiled with32 pre-existing warning messages unchanged. Patch replays with zero fuzz and offset.",
+      "hardware_qualified": false,
+      "full_native_driver_probe_qualified": false,
+      "coherent_charging_policy_integrated": false,
+      "electrical_current_enforcement_qualified": false,
+      "current_encoding_note": "The50mA guard is a software arithmetic boundary. Register code0 physical current and low-current USB suspend compliance remain unqualified; existing hardware encoding is unchanged.",
+      "build_scope": "Source patch and selected callback software qualification only. Current physical RAM boot candidate unchanged."
     }
   },
   "verification_scope": [

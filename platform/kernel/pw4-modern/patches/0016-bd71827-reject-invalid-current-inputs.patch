@@ -1,0 +1,40 @@
+--- a/drivers/power/bd71827-power.c
++++ b/drivers/power/bd71827-power.c
+@@ -1163,7 +1163,8 @@
+ 	struct bd71827 *mfd;
+ 	struct bd71827_power *pwr;
+ 	enum power_supply_type type_new = event;
+-	int dc_input_cur = (int) ptr; // mA units
++	long requested_cur = (long)ptr; /* mA units */
++	int dc_input_cur;
+ 	int chg_output_cur = 0;
+ 	int ret = 0, clear_ret;
+ 
+@@ -1175,6 +1176,13 @@
+ 		ret = -ENODEV;
+ 		goto out;
+ 	}
++	/* Reject invalid budgets before conversion or register access. */
++	if (requested_cur < CHG_DCIN_SET_STEP || requested_cur > INT_MAX ||
++	    max_current < CHG_DCIN_SET_STEP * 1000) {
++		ret = -EINVAL;
++		goto out;
++	}
++	dc_input_cur = requested_cur;
+ //Per latest discussion between Rohm/Lab, we set the current limit as:
+ //SDP: DCIN 450mA, IFST 550mA
+ //DCP: DCIN 900mA, IFST 1000mA
+@@ -1190,11 +1198,9 @@
+ 		dc_input_cur = min(dc_input_cur, MAX_CURRENT_DCP_DEFAULT / 1000);
+ 		chg_output_cur = MAX_CURRENT_CHG_OUTPUT_DCP_DEFAULT / 1000;
+ 		break;
+-	case POWER_SUPPLY_TYPE_UNKNOWN:
+ 	default:
+-		type_new = POWER_SUPPLY_TYPE_MAINS;
+-		dc_input_cur = min(dc_input_cur, MAX_CURRENT_SDP_DEFAULT / 1000);
+-		chg_output_cur = MAX_CURRENT_CHG_OUTPUT_SDP_DEFAULT / 1000;
++		ret = -EINVAL;
++		goto out;
+ 	}
+ 
+ 	dc_input_cur = min(dc_input_cur, CHG_DCIN_UPPER_LIMIT);
