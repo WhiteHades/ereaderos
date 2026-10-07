@@ -227,7 +227,8 @@
       "patch_order": [
         "patches/0008-max14656-check-status-read.patch",
         "patches/0010-max14656-report-native-usb-type.patch"
-      ]
+      ],
+      "superseded_by": "fresh_usb_classification"
     },
     "native_rescan": {
       "patch": "patches/0012-max14656-native-rescan-and-supplier-identity.patch",
@@ -265,6 +266,29 @@
         "patches/0010-max14656-report-native-usb-type.patch",
         "patches/0012-max14656-native-rescan-and-supplier-identity.patch",
         "patches/0013-max14656-pw4-event-driven-noirq.patch"
+      ]
+    },
+    "fresh_usb_classification": {
+      "patch": "patches/0015-max14656-fresh-usb-classification.patch",
+      "patch_sha256": "4300feb9aaa88e0f8376bda584b99b892575c5ebda929447aeacc33e4e97c557",
+      "base_sha256": "4418b32a1139b9b0da74011d853553b7e68019d2002a27acd3a4d3ed75a383af",
+      "patched_sha256": "5546fb4796472f89b14186fd1b5fff141fd70bb544486c8a721967f440c38976",
+      "scope": "USB_TYPE performs one checked STATUS1 byte read. VBUS invalid, detection running, overvoltage and nonstandard codes return UNKNOWN. I/O errors propagate before changing the output. The getter performs no register writes or interrupt acknowledgments. Worker ONLINE and descriptor type behavior remain unchanged.",
+      "model_qualified": true,
+      "model_scope": "Actual ARM module with real Linux I2C and power_supply subsystems and synthetic transport. Six normal bind/unbind cycles cover768 classification combinations,18 byte-read errors and144 retained worker cases across noIRQ graph, positiveIRQ graph and positiveIRQ interrupt routes. Eight further cycles cover four initialization write failures. Mode options asserted. Exact source patch replayed with zero fuzz and offset.",
+      "document_provenance": "Manufacturer-authored MAX14656 document19-6569 Rev0 Dec2012, indexed text from two third-party PDF mirrors. Relevant register and interrupt descriptions agree. Direct vendor-host retrieval and original PDF byte comparison were unavailable.",
+      "hardware_qualified": false,
+      "electrical_current_enforcement_qualified": false,
+      "native_PMIC_rescan_consumer_integrated": false,
+      "multi_property_atomic_snapshot": false,
+      "caller_context": "Sleepable. ONLINE remains cached; separate ONLINE, USB_TYPE and CURRENT_MAX reads are not an atomic snapshot.",
+      "build_scope": "Source patch and ARM module qualification only. Current physical RAM boot candidate unchanged.",
+      "patch_order": [
+        "patches/0008-max14656-check-status-read.patch",
+        "patches/0010-max14656-report-native-usb-type.patch",
+        "patches/0012-max14656-native-rescan-and-supplier-identity.patch",
+        "patches/0013-max14656-pw4-event-driven-noirq.patch",
+        "patches/0015-max14656-fresh-usb-classification.patch"
       ]
     }
   }

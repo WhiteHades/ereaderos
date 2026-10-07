@@ -1,0 +1,92 @@
+--- a/drivers/power/supply/max14656_charger_detector.c
++++ b/drivers/power/supply/max14656_charger_detector.c
+@@ -38,6 +38,8 @@
+ #define INT_EN_REG_MASK		BIT(4)
+ #define CHG_TYPE_INT_MASK	BIT(0)
+ #define STATUS1_VB_VALID_MASK	BIT(4)
++#define STATUS1_OVP_MASK		BIT(5)
++#define STATUS1_CHG_DET_RUN_MASK	BIT(6)
+ #define STATUS1_CHG_TYPE_MASK	0xf
+ #define INT1_DCD_TIMEOUT_MASK	BIT(7)
+ #define CONTROL1_DEFAULT	0x0d
+@@ -83,7 +85,6 @@
+ 
+ 	int irq;
+ 	int online;
+-	enum power_supply_usb_type usb_type;
+ 	bool ready;
+ };
+ 
+@@ -145,7 +146,6 @@
+ 
+ 	u8 buf[REG_TOTAL_NUM];
+ 	u8 chg_type;
+-	enum power_supply_usb_type usb_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+ 
+ 	if (max14656_read_block_reg(chip->client, MAX14656_DEVICE_ID,
+ 				   REG_TOTAL_NUM, buf))
+@@ -158,27 +158,12 @@
+ 			chip->psy_desc.type = chg_type_props[chg_type].type;
+ 		else
+ 			chip->psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
+-		switch (chg_type) {
+-		case MAX14656_SDP_CHARGER:
+-			usb_type = POWER_SUPPLY_USB_TYPE_SDP;
+-			break;
+-		case MAX14656_CDP_CHARGER:
+-			usb_type = POWER_SUPPLY_USB_TYPE_CDP;
+-			break;
+-		case MAX14656_DCP_CHARGER:
+-			usb_type = POWER_SUPPLY_USB_TYPE_DCP;
+-			break;
+-		default:
+-			/* Proprietary classifications are not standard USB types. */
+-			break;
+-		}
+ 		chip->online = 1;
+ 	} else {
+ 		chip->online = 0;
+ 		chip->psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
+ 	}
+ 
+-	WRITE_ONCE(chip->usb_type, usb_type);
+ 	power_supply_changed(chip->detect_psy);
+ }
+ 
+@@ -248,13 +233,35 @@
+ 			    union power_supply_propval *val)
+ {
+ 	struct max14656_chip *chip = power_supply_get_drvdata(psy);
++	u8 status;
++	int ret;
+ 
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_ONLINE:
+ 		val->intval = chip->online;
+ 		break;
+ 	case POWER_SUPPLY_PROP_USB_TYPE:
+-		val->intval = READ_ONCE(chip->usb_type);
++		/* STATUS1 does not acknowledge the interrupt registers. */
++		ret = max14656_read_reg(chip->client, MAX14656_STATUS_1, &status);
++		if (ret)
++			return ret;
++		val->intval = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++		if (!(status & STATUS1_VB_VALID_MASK) ||
++		    (status & (STATUS1_OVP_MASK | STATUS1_CHG_DET_RUN_MASK)))
++			break;
++		switch (status & STATUS1_CHG_TYPE_MASK) {
++		case MAX14656_SDP_CHARGER:
++			val->intval = POWER_SUPPLY_USB_TYPE_SDP;
++			break;
++		case MAX14656_CDP_CHARGER:
++			val->intval = POWER_SUPPLY_USB_TYPE_CDP;
++			break;
++		case MAX14656_DCP_CHARGER:
++			val->intval = POWER_SUPPLY_USB_TYPE_DCP;
++			break;
++		default:
++			break;
++		}
+ 		break;
+ 	case POWER_SUPPLY_PROP_MODEL_NAME:
+ 		val->strval = MAX14656_NAME;
