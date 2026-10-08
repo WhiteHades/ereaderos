@@ -23,7 +23,10 @@ static const unsigned char native_model[] =
     "ereaderOS Paperwhite 4 native display development\0";
 static const unsigned char native_hwid[] = "12\0";
 static const unsigned char of_compatible[] = "ti,lm3695-backlight\0";
-static const char driver_suffix[] = "/bus/platform/drivers/lm3695-backlight";
+static const char legacy_driver_suffix[] =
+    "/bus/platform/drivers/lm3695-backlight";
+static const char native_driver_suffix[] =
+    "/bus/platform/drivers/lm3695-backlight-native";
 static const char framebuffer_id[] = "mxc_epdc_fb";
 /* MXCFB's public enum value from the captured target UAPI is 1. */
 enum { EREAD_MXCFB_GRAYSCALE_8BIT = 1 };
@@ -207,7 +210,7 @@ static int resolve_idme_target(const char *root, const char *proc_name,
     return 0;
 }
 
-static int driver_matches(const char *root)
+static int driver_matches(const char *root, const char *expected_suffix)
 {
     char candidate[PATH_MAX], resolved[PATH_MAX];
     if (make_path(root, "sys/class/backlight/bl/device/driver", candidate) < 0)
@@ -220,9 +223,9 @@ static int driver_matches(const char *root)
         return -1;
     }
     size_t resolved_size = strlen(resolved);
-    size_t suffix_size = sizeof(driver_suffix) - 1;
+    size_t suffix_size = strlen(expected_suffix);
     if (resolved_size < suffix_size ||
-        strcmp(resolved + resolved_size - suffix_size, driver_suffix) != 0) {
+        strcmp(resolved + resolved_size - suffix_size, expected_suffix) != 0) {
         errno = EPROTO;
         return -1;
     }
@@ -238,12 +241,13 @@ static int fail_profile(struct ereaderos_device_profile *out, int stage,
 }
 
 static int qualify_backlight(const char *root,
-                            struct ereaderos_device_profile *out)
+                            struct ereaderos_device_profile *out,
+                            const char *expected_driver_suffix)
 {
     char path[PATH_MAX], sys_root[PATH_MAX];
     struct ereaderos_frontlight_result light;
     int length;
-    if (driver_matches(root) < 0)
+    if (driver_matches(root, expected_driver_suffix) < 0)
         return fail_profile(out, EREAD_PROFILE_DRIVER, errno);
     if (make_path(root,
             "sys/class/backlight/bl/device/of_node/compatible", path) < 0)
@@ -288,7 +292,8 @@ int ereaderos_device_profile_qualify(
     if (read_exact_file(path, fdt_compatible, sizeof(fdt_compatible) - 1) < 0)
         return fail_profile(out, EREAD_PROFILE_DEVICE_TREE, errno);
 
-    if (qualify_backlight(canonical_root, out) < 0) return -1;
+    if (qualify_backlight(canonical_root, out, legacy_driver_suffix) < 0)
+        return -1;
 
     out->stage = EREAD_PROFILE_OK;
     out->system_errno = 0;
@@ -324,7 +329,8 @@ int ereaderos_device_profile_qualify_native(
         return fail_profile(out, EREAD_PROFILE_BOARD, errno);
     if (read_exact_file(path, native_hwid, sizeof(native_hwid) - 1) < 0)
         return fail_profile(out, EREAD_PROFILE_BOARD, errno);
-    if (qualify_backlight(canonical_root, out) < 0) return -1;
+    if (qualify_backlight(canonical_root, out, native_driver_suffix) < 0)
+        return -1;
     out->stage = EREAD_PROFILE_OK;
     out->system_errno = 0;
     out->model_code = EREAD_MODEL_PW4_0PP;
