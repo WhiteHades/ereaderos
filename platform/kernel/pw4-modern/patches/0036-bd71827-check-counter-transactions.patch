@@ -1,0 +1,680 @@
+--- a/drivers/power/supply/bd71827-power.c
++++ b/drivers/power/supply/bd71827-power.c
+@@ -1580,7 +1580,7 @@
+  * @param reg register address of lower register
+  * @param val value to write
+  * @retval 0 success
+- * @retval -1 fail
++ * @retval negative transport error
+  */
+ static int bd71827_reg_write16(struct bd71827 *mfd, int reg, u16 val)
+ {
+@@ -1597,18 +1597,16 @@
+ #else
+ 	r = regmap_bulk_write(mfd->regmap, reg, u.chars, sizeof u.chars);
+ #endif
+-	if (r) {
+-		return -1;
+-	}
+-	return 0;
++	return r;
+ }
+ 
+ /** @brief read quad register once
+  *  @param mfd bd71827 device
+  *  @param reg	 register address of lower register
+- *  @return register value
++ *  @param value register value, unchanged on failure
++ *  @return 0 or negative transport error
+  */
+-static int bd71827_reg_read32(struct bd71827 *mfd, int reg)
++static int bd71827_reg_read32(struct bd71827 *mfd, int reg, u32 *value)
+ {
+ 	union {
+ 		u32 long_type;
+@@ -1621,10 +1619,10 @@
+ #else
+ 	r = regmap_bulk_read(mfd->regmap, reg, u.chars, sizeof u.chars);
+ #endif
+-	if (r) {
+-		return -1;
+-	}
+-	return be32_to_cpu(u.long_type);
++	if (r)
++		return r;
++	*value = be32_to_cpu(u.long_type);
++	return 0;
+ }
+ 
+ #if 0
+@@ -1908,12 +1906,15 @@
+  */
+ static int bd71827_charge_status(struct bd71827_power *pwr)
+ {
+-	int state;
++	int state, r;
+ 	int ret = 1;
+ 
+ 	state = bd71827_reg_read(pwr->mfd, BD71827_REG_CHG_STATE);
+ 	if (state < 0)
+ 		return state;
++	r = bd71827_reset_coulomb_count(pwr);
++	if (r)
++		return r;
+ 	pwr->prev_rpt_status = pwr->rpt_status;
+ 	dev_dbg(pwr->dev, "%s(): CHG_STATE %d\n", __func__, state);
+ 
+@@ -1967,8 +1968,6 @@
+ 		break;
+ 	}
+ 
+-	bd71827_reset_coulomb_count(pwr);
+-
+ 	return ret;
+ }
+ 
+@@ -1993,13 +1992,24 @@
+ }
+ #endif
+ 
++static int bd71827_restart_counter(struct bd71827_power *pwr, int first_error)
++{
++	int restart_error;
++
++	restart_error = bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
++	if (restart_error)
++		dev_err(pwr->dev, "Failed to restart coulomb counter: %d\n",
++			restart_error);
++	return first_error ? first_error : restart_error;
++}
++
+ /** @brief set initial coulomb counter value from battery voltage
+  * @param pwr power device
+  * @return 0
+  */
+ static int calibration_coulomb_counter(struct bd71827_power* pwr)
+ {
+-	u32 bcap;
++	u32 bcap, coulomb_cnt;
+ 	int soc, ocv, r;
+ 
+ #if INIT_COULOMB == BY_VBATLOAD_REG
+@@ -2028,15 +2038,24 @@
+ 		soc = 0;
+ 	bcap = pwr->designed_cap * soc / 1000;
+ 
+-	bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_1, 0);
+-	bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_3, ((bcap + pwr->designed_cap / 200) & 0x0FFFUL));
+-
+-	pwr->coulomb_cnt = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3) & 0x0FFFFFFFUL;
++	r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_1, 0);
++	if (r)
++		return r;
++	r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_3, ((bcap + pwr->designed_cap / 200) & 0x0FFFUL));
++	if (r)
++		return r;
++
++	r = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3, &coulomb_cnt);
++	if (r)
++		return r;
++
++	/* Start canceling offset of the DS ADC. This needs 1 second at least */
++	r = bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCCALIB);
++	if (r)
++		return r;
++
++	pwr->coulomb_cnt = coulomb_cnt & 0x0FFFFFFFUL;
+ 	dev_dbg(pwr->dev, "%s() CC_CCNTD = %d\n", __func__, pwr->coulomb_cnt);
+-
+-	/* Start canceling offset of the DS ADC. This needs 1 second at least */
+-	bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCCALIB);
+-
+ 	return 0;
+ }
+ 
+@@ -2046,7 +2065,7 @@
+  */
+ static int bd71827_adjust_coulomb_count(struct bd71827_power* pwr)
+ {
+-	int relax_ocv=0;
++	int relax_ocv=0, r;
+ 
+ 	relax_ocv = bd71827_reg_read16(pwr->mfd, BD71827_REG_REX_SA_VBAT_U);
+ 	if (relax_ocv < 0)
+@@ -2054,11 +2073,13 @@
+ 	relax_ocv *= 1000;
+ 	dev_dbg(pwr->dev,  "%s(): relax_ocv = 0x%x\n", __func__, relax_ocv);
+ 	if (relax_ocv != 0) {
+-		u32 bcap;
++		u32 bcap, coulomb_cnt;
+ 		int soc;
+ 
+ 		/* Clear Relaxed Coulomb Counter */
+-		bd71827_set_bits(pwr->mfd, BD71827_REG_REX_CTRL_1, REX_CLR);
++		r = bd71827_set_bits(pwr->mfd, BD71827_REG_REX_CTRL_1, REX_CLR);
++		if (r)
++			return r;
+ 
+ 		/* Get soc at relaxed state from ocv/soc table */
+ 		soc = bd71827_voltage_to_capacity(relax_ocv);
+@@ -2070,19 +2091,29 @@
+ 		bcap = (bcap + pwr->designed_cap / 200) & 0x0FFFUL;
+ 
+ 		/* Stop Coulomb Counter */
+-		bd71827_clear_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+-
+-		bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_1, 0);
+-		bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_3, bcap);
+-
+-		pwr->coulomb_cnt = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3) & 0x0FFFFFFFUL;
++		r = bd71827_clear_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
++		if (r)
++			goto restart_counter;
++
++		r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_1, 0);
++		if (r)
++			goto restart_counter;
++		r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_3, bcap);
++		if (r)
++			goto restart_counter;
++
++		r = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3, &coulomb_cnt);
++		if (r)
++			goto restart_counter;
++		r = bd71827_restart_counter(pwr, 0);
++		if (r)
++			return r;
++		pwr->coulomb_cnt = coulomb_cnt & 0x0FFFFFFFUL;
+ 		dev_dbg(pwr->dev,  "Adjust Coulomb Counter at Relaxed State\n");
+ 		dev_dbg(pwr->dev,  "CC_CCNTD = %d\n", pwr->coulomb_cnt);
+ 		dev_dbg(pwr->dev, "relaxed_ocv:%d, bcap:%d, soc:%d, coulomb_cnt:0x%d\n", relax_ocv, bcap, soc, pwr->coulomb_cnt);
+ 		printk(KERN_INFO "relaxed_ocv:%d, bcap:%d, soc:%d, coulomb_cnt:0x%d\n", relax_ocv, bcap, soc, pwr->coulomb_cnt);
+ 		bd71827_reset_soc_buf_counter();
+-		/* Start Coulomb Counter */
+-		bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+ 
+ 		/* If the following commented out code is enabled, the SOC is not clamped at the relax time. */
+ 		/* Reset SOCs */
+@@ -2093,6 +2124,9 @@
+ 	}
+ 
+ 	return 0;
++
++restart_counter:
++	return bd71827_restart_counter(pwr, r);
+ }
+ 
+ /** @brief reset coulomb counter values at full charged state
+@@ -2101,17 +2135,26 @@
+  */
+ static int bd71827_reset_coulomb_count(struct bd71827_power* pwr)
+ {
+-	u32 full_charged_coulomb_cnt;
+-
+-	full_charged_coulomb_cnt = bd71827_reg_read32(pwr->mfd, BD71827_REG_FULL_CCNTD_3) & 0x0FFFFFFFUL;
++	u32 full_charged_coulomb_cnt, coulomb_cnt;
++	int r;
++
++	r = bd71827_reg_read32(pwr->mfd, BD71827_REG_FULL_CCNTD_3, &full_charged_coulomb_cnt);
++	if (r)
++		return r;
++	full_charged_coulomb_cnt &= 0x0FFFFFFFUL;
+ 	dev_dbg(pwr->dev, "%s(): full_charged_coulomb_cnt=0x%x\n", __func__, full_charged_coulomb_cnt);
+ 	if (full_charged_coulomb_cnt != 0) {
+ 		int diff_coulomb_cnt;
+ 
+ 		/* Clear Full Charged Coulomb Counter */
+-		bd71827_set_bits(pwr->mfd, BD71827_REG_FULL_CTRL, FULL_CLR);
+-
+-		diff_coulomb_cnt = full_charged_coulomb_cnt - (bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3) & 0x0FFFFFFFUL);
++		r = bd71827_set_bits(pwr->mfd, BD71827_REG_FULL_CTRL, FULL_CLR);
++		if (r)
++			return r;
++
++		r = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3, &coulomb_cnt);
++		if (r)
++			return r;
++		diff_coulomb_cnt = full_charged_coulomb_cnt - (coulomb_cnt & 0x0FFFFFFFUL);
+ 		diff_coulomb_cnt = diff_coulomb_cnt >> 16;
+ 		if (diff_coulomb_cnt > 0) {
+ 			diff_coulomb_cnt = 0;
+@@ -2119,20 +2162,33 @@
+ 		dev_dbg(pwr->dev,  "diff_coulomb_cnt = %d\n", diff_coulomb_cnt);
+ 
+ 		/* Stop Coulomb Counter */
+-		bd71827_clear_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+-
+-		bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_1, 0);
+-		bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_3, ((pwr->designed_cap + pwr->designed_cap / 200) & 0x0FFFUL) + diff_coulomb_cnt);
+-
+-		pwr->coulomb_cnt = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3) & 0x0FFFFFFFUL;
++		r = bd71827_clear_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
++		if (r)
++			goto restart_counter;
++
++		r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_1, 0);
++		if (r)
++			goto restart_counter;
++		r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_3, ((pwr->designed_cap + pwr->designed_cap / 200) & 0x0FFFUL) + diff_coulomb_cnt);
++		if (r)
++			goto restart_counter;
++
++		r = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3, &coulomb_cnt);
++		if (r)
++			goto restart_counter;
++		r = bd71827_restart_counter(pwr, 0);
++		if (r)
++			return r;
++		pwr->coulomb_cnt = coulomb_cnt & 0x0FFFFFFFUL;
+ 		dev_dbg(pwr->dev,  "Reset Coulomb Counter at POWER_SUPPLY_STATUS_FULL\n");
+ 		dev_dbg(pwr->dev,  "CC_CCNTD = %d\n", pwr->coulomb_cnt);
+ 
+-		/* Start Coulomb Counter */
+-		bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+ 	}
+ 
+ 	return 0;
++
++restart_counter:
++	return bd71827_restart_counter(pwr, r);
+ }
+ 
+ /** @brief get battery parameters, such as voltages, currents, temperatures.
+@@ -2189,21 +2245,21 @@
+  */
+ static int bd71827_adjust_coulomb_count_sw(struct bd71827_power* pwr)
+ {
+-	int tmp_curr_mA;
++	int tmp_curr_mA, r, relax_time = pwr->relax_time;
+ 
+ 	tmp_curr_mA = pwr->curr / 1000;
+ 	if ((tmp_curr_mA * tmp_curr_mA) <= (thr_relax_current * thr_relax_current)) { /* No load */
+-		pwr->relax_time += (JITTER_DEFAULT / 1000);
++		relax_time += (JITTER_DEFAULT / 1000);
+ 	}
+ 	else {
+-		pwr->relax_time = 0;
+-	}
+-	dev_dbg(pwr->dev,  "%s(): pwr->relax_time = 0x%x\n", __func__, pwr->relax_time);
+-	if (pwr->relax_time >= thr_relax_time) { /* Battery is relaxed. */
+-		u32 bcap;
++		relax_time = 0;
++	}
++	dev_dbg(pwr->dev,  "%s(): relax_time = 0x%x\n", __func__, relax_time);
++	if (relax_time >= thr_relax_time) { /* Battery is relaxed. */
++		u32 bcap, coulomb_cnt;
+ 		int soc, ocv;
+ 
+-		pwr->relax_time = 0;
++		relax_time = 0;
+ 
+ 		/* Get OCV */
+ 		ocv = pwr->vcell;
+@@ -2217,17 +2273,27 @@
+ 		bcap = pwr->designed_cap * soc / 1000;
+ 
+ 		/* Stop Coulomb Counter */
+-		bd71827_clear_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+-
+-		bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_1, 0);
+-		bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_3, ((bcap + pwr->designed_cap / 200) & 0x0FFFUL));
+-
+-		pwr->coulomb_cnt = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3) & 0x0FFFFFFFUL;
++		r = bd71827_clear_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
++		if (r)
++			goto restart_counter;
++
++		r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_1, 0);
++		if (r)
++			goto restart_counter;
++		r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_3, ((bcap + pwr->designed_cap / 200) & 0x0FFFUL));
++		if (r)
++			goto restart_counter;
++
++		r = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3, &coulomb_cnt);
++		if (r)
++			goto restart_counter;
++		r = bd71827_restart_counter(pwr, 0);
++		if (r)
++			return r;
++		pwr->coulomb_cnt = coulomb_cnt & 0x0FFFFFFFUL;
+ 		dev_dbg(pwr->dev,  "Adjust Coulomb Counter by SW at Relaxed State\n");
+ 		dev_dbg(pwr->dev,  "CC_CCNTD = %d\n", pwr->coulomb_cnt);
+ 
+-		/* Start Coulomb Counter */
+-		bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+ 
+ 		/* If the following commented out code is enabled, the SOC is not clamped at the relax time. */
+ 		/* Reset SOCs */
+@@ -2237,7 +2303,11 @@
+ 		/* pwr->clamp_soc = pwr->soc; */
+ 	}
+ 
++	pwr->relax_time = relax_time;
+ 	return 0;
++
++restart_counter:
++	return bd71827_restart_counter(pwr, r);
+ }
+ 
+ /** @brief get coulomb counter values
+@@ -2246,13 +2316,21 @@
+  */
+ static int bd71827_coulomb_count(struct bd71827_power* pwr)
+ {
++	u32 coulomb_cnt;
++	int r;
++
+ 	dev_dbg(pwr->dev, "%s(): pwr->state_machine = 0x%x\n", __func__, pwr->state_machine);
+ 	if (pwr->state_machine == STAT_POWER_ON) {
++		/* Start Coulomb Counter */
++		r = bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
++		if (r)
++			return r;
+ 		pwr->state_machine = STAT_INITIALIZED;
+-		/* Start Coulomb Counter */
+-		bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+ 	} else if (pwr->state_machine == STAT_INITIALIZED) {
+-		pwr->coulomb_cnt = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3) & 0x0FFFFFFFUL;
++		r = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3, &coulomb_cnt);
++		if (r)
++			return r;
++		pwr->coulomb_cnt = coulomb_cnt & 0x0FFFFFFFUL;
+ 		// dev_dbg(pwr->dev,  "CC_CCNTD = %d\n", pwr->coulomb_cnt);
+ 	}
+ 	return 0;
+@@ -2264,26 +2342,35 @@
+  */
+ static int bd71827_update_cycle(struct bd71827_power* pwr)
+ {
+-	int charged_coulomb_cnt;
++	int charged_coulomb_cnt, r;
+ 
+ 	charged_coulomb_cnt = bd71827_reg_read16(pwr->mfd, BD71827_REG_CCNTD_CHG_3);
+ 	if (charged_coulomb_cnt < 0)
+ 		return charged_coulomb_cnt;
+ 	dev_dbg(pwr->dev, "%s(): charged_coulomb_cnt = 0x%x\n", __func__, charged_coulomb_cnt);
+ 	if (charged_coulomb_cnt >= pwr->designed_cap) {
++		charged_coulomb_cnt -= pwr->designed_cap;
++		/* Stop Coulomb Counter */
++		r = bd71827_clear_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
++		if (r)
++			goto restart_counter;
++
++		r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CCNTD_CHG_3, charged_coulomb_cnt);
++		if (r)
++			goto restart_counter;
++
++		/* Start Coulomb Counter */
++		r = bd71827_restart_counter(pwr, 0);
++		if (r)
++			return r;
+ 		pwr->cycle++;
+ 		dev_dbg(pwr->dev,  "Update cycle = %d\n", pwr->cycle);
+ 		battery_cycle = pwr->cycle;
+-		charged_coulomb_cnt -= pwr->designed_cap;
+-		/* Stop Coulomb Counter */
+-		bd71827_clear_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+-
+-		bd71827_reg_write16(pwr->mfd, BD71827_REG_CCNTD_CHG_3, charged_coulomb_cnt);
+-
+-		/* Start Coulomb Counter */
+-		bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+ 	}
+ 	return 0;
++
++restart_counter:
++	return bd71827_restart_counter(pwr, r);
+ }
+ 
+ /** @brief calc full capacity value by Cycle and Temperature
+@@ -2333,24 +2420,40 @@
+  */
+ static int bd71827_calc_soc_org(struct bd71827_power* pwr)
+ {
+-	pwr->soc_org = (pwr->coulomb_cnt >> 16) * 100 /  pwr->designed_cap;
+-	if (pwr->soc_org > 100) {
+-		pwr->soc_org = 100;
++	u32 coulomb_cnt, soc_org = (pwr->coulomb_cnt >> 16) * 100 / pwr->designed_cap;
++	int r;
++
++	if (soc_org > 100) {
++		soc_org = 100;
+ 		/* Stop Coulomb Counter */
+-		bd71827_clear_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+-
+-		bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_1, 0);
+-		bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_3, ((pwr->designed_cap + pwr->designed_cap / 200) & 0x0FFFUL));
+-
+-		pwr->coulomb_cnt = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3) & 0x0FFFFFFFUL;
++		r = bd71827_clear_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
++		if (r)
++			goto restart_counter;
++
++		r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_1, 0);
++		if (r)
++			goto restart_counter;
++		r = bd71827_reg_write16(pwr->mfd, BD71827_REG_CC_CCNTD_3, ((pwr->designed_cap + pwr->designed_cap / 200) & 0x0FFFUL));
++		if (r)
++			goto restart_counter;
++
++		r = bd71827_reg_read32(pwr->mfd, BD71827_REG_CC_CCNTD_3, &coulomb_cnt);
++		if (r)
++			goto restart_counter;
++		r = bd71827_restart_counter(pwr, 0);
++		if (r)
++			return r;
++		pwr->coulomb_cnt = coulomb_cnt & 0x0FFFFFFFUL;
+ 		dev_dbg(pwr->dev,  "Limit Coulomb Counter\n");
+ 		dev_dbg(pwr->dev,  "CC_CCNTD = %d\n", pwr->coulomb_cnt);
+ 
+-		/* Start Coulomb Counter */
+-		bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
+-	}
++	}
++	pwr->soc_org = soc_org;
+ 	dev_dbg(pwr->dev, "%s(): pwr->soc_org = %d\n", __func__, pwr->soc_org);
+ 	return 0;
++
++restart_counter:
++	return bd71827_restart_counter(pwr, r);
+ }
+ 
+ /** @brief calculate SOC values by full capacity
+@@ -2823,7 +2926,8 @@
+ static int bd71827_init_hardware(struct bd71827_power *pwr)
+ {
+ 	struct bd71827 *mfd = pwr->mfd;
+-	int r = 0, rtc_year = 0, restart_error;
++	int r = 0, rtc_year = 0, state_machine, counter_stopped = 0;
++	u32 coulomb_cnt;
+ 	u8 val = 0;
+ 
+ 	r = bd71827_reg_write(mfd, BD71827_REG_DCIN_CLPS, 0x36);
+@@ -2850,19 +2954,30 @@
+ 	//if (r & BAT_DET) {
+ 		/* Init HW, when the battery is inserted. */
+ 
+-		bd71827_reg_write(mfd, BD71827_REG_CONF, r | XSTB);
+-
++		r = bd71827_reg_write(mfd, BD71827_REG_CONF, r | XSTB);
++		if (r)
++			return r;
++
++		counter_stopped = 1;
+ 		/* Stop Coulomb Counter */
+-		bd71827_clear_bits(mfd, BD71827_REG_CC_CTRL, CCNTENB);
++		r = bd71827_clear_bits(mfd, BD71827_REG_CC_CTRL, CCNTENB);
++		if (r)
++			goto restart_counter;
+ 
+ 		/* Set Coulomb Counter Reset bit*/
+-		bd71827_set_bits(mfd, BD71827_REG_CC_CTRL, CCNTRST);
++		r = bd71827_set_bits(mfd, BD71827_REG_CC_CTRL, CCNTRST);
++		if (r)
++			goto restart_counter;
+ 
+ 		/* Clear Coulomb Counter Reset bit*/
+-		bd71827_clear_bits(mfd, BD71827_REG_CC_CTRL, CCNTRST);
++		r = bd71827_clear_bits(mfd, BD71827_REG_CC_CTRL, CCNTRST);
++		if (r)
++			goto restart_counter;
+ 
+ 		/* Clear Relaxed Coulomb Counter */
+-		bd71827_set_bits(mfd, BD71827_REG_REX_CTRL_1, REX_CLR);
++		r = bd71827_set_bits(mfd, BD71827_REG_REX_CTRL_1, REX_CLR);
++		if (r)
++			goto restart_counter;
+ 
+ 		/* Set default Battery Capacity */
+ 		pwr->designed_cap = battery_cap;
+@@ -2874,7 +2989,9 @@
+ 			goto restart_counter;
+ 
+ 		/* WDT_FST auto set */
+-		bd71827_set_bits(mfd, BD71827_REG_CHG_SET1, WDT_AUTO);
++		r = bd71827_set_bits(mfd, BD71827_REG_CHG_SET1, WDT_AUTO);
++		if (r)
++			goto restart_counter;
+ 
+ #ifdef CONFIG_AMAZON_METRICS_LOG
+ 
+@@ -2886,22 +3003,27 @@
+                 log_to_metrics(ANDROID_LOG_INFO, "battery", bd71827_metric_buf);
+ #endif
+ 		/* VBAT Low voltage detection Setting, added by John Zhang*/
+-		bd71827_reg_write16(mfd, BD71827_REG_ALM_VBAT_TH_U, VBAT_LOW_TH);
++		r = bd71827_reg_write16(mfd, BD71827_REG_ALM_VBAT_TH_U, VBAT_LOW_TH);
++		if (r)
++			goto restart_counter;
+ 
+ 		/* Set Battery Capacity Monitor threshold1 as 95% */
+-		bd71827_reg_write16(mfd, BD71827_REG_CC_BATCAP1_TH_U, (battery_cap * 95 / 100));
++		r = bd71827_reg_write16(mfd, BD71827_REG_CC_BATCAP1_TH_U, (battery_cap * 95 / 100));
++		if (r)
++			goto restart_counter;
+ 		dev_dbg(pwr->dev, "BD71827_REG_CC_BATCAP1_TH = %d\n", (battery_cap * 95 / 100));
+ 
+ 		/* Enable LED ON when charging */
+-		bd71827_set_bits(pwr->mfd, BD71827_REG_LED_CTRL, CHGDONE_LED_EN);
+-
+-		pwr->state_machine = STAT_POWER_ON;
++		r = bd71827_set_bits(pwr->mfd, BD71827_REG_LED_CTRL, CHGDONE_LED_EN);
++		if (r)
++			goto restart_counter;
++
++		state_machine = STAT_POWER_ON;
+ 	} else {
+ 		pwr->designed_cap = battery_cap;
+ 		pwr->full_cap = battery_cap;	// bd71827_reg_read16(pwr->mfd, BD71827_REG_CC_BATCAP_U);
+-		pwr->state_machine = STAT_INITIALIZED;	// STAT_INITIALIZED
+-	}
+-
++		state_machine = STAT_INITIALIZED;	// STAT_INITIALIZED
++	}
+ #ifdef CONFIG_LAB126
+ 	/* VSYS_MIN register OTP value should be 0x2F, but it is actually 0x35,
+ 	 * so that device stop responding to power key when battery drop below 3.4v
+@@ -2924,12 +3046,16 @@
+ 	bd71827_safe_charging_control(pwr, false);
+ 
+ 	/* VBAT Low voltage detection Setting, added by John Zhang*/
+-	bd71827_reg_write16(mfd, BD71827_REG_ALM_VBAT_TH_U, VBAT_LOW_TH);
++	r = bd71827_reg_write16(mfd, BD71827_REG_ALM_VBAT_TH_U, VBAT_LOW_TH);
++	if (r)
++		goto restart_counter;
+ 
+ 	r = bd71827_reg_read(pwr->mfd, BD71827_REG_BAT_TEMP);
+ 	if (r != BAT_OPEN) {
+ 		/* Set Battery Capacity Monitor threshold1 as 95% */
+-		bd71827_reg_write16(mfd, BD71827_REG_CC_BATCAP1_TH_U, (battery_cap * 95 / 100));
++		r = bd71827_reg_write16(mfd, BD71827_REG_CC_BATCAP1_TH_U, (battery_cap * 95 / 100));
++		if (r)
++			goto restart_counter;
+ 		dev_info(pwr->dev, "BD71827_REG_CC_BATCAP1_TH = %d\n", (battery_cap * 95 / 100));
+ 		//set CHG_DONE to 4.35-0.016
+ 		bd71827_reg_write(pwr->mfd, BD71827_REG_BAT_SET_2, 0x46);
+@@ -2970,7 +3096,10 @@
+ 	   * 3. in 71827, did not see which register indicates out of ship mode */
+ 
+                 /* Start Coulomb Counter */
+-                bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
++		r = bd71827_set_bits(pwr->mfd, BD71827_REG_CC_CTRL, CCNTENB);
++		if (r)
++			return r;
++		pwr->state_machine = state_machine;
+                 dev_dbg(pwr->dev, "%s: Start Coulomb Counter\n", __func__);
+ 
+                 /* moved from regulator driver.. */
+@@ -2988,9 +3117,16 @@
+ 	r = bd71827_adjust_coulomb_count(pwr);
+ 	if (r)
+ 		return r;
+-	bd71827_reset_coulomb_count(pwr);
+-	pwr->coulomb_cnt = bd71827_reg_read32(mfd, BD71827_REG_CC_CCNTD_3) & 0x0FFFFFFFUL;
+-	bd71827_calc_soc_org(pwr);
++	r = bd71827_reset_coulomb_count(pwr);
++	if (r)
++		return r;
++	r = bd71827_reg_read32(mfd, BD71827_REG_CC_CCNTD_3, &coulomb_cnt);
++	if (r)
++		return r;
++	pwr->coulomb_cnt = coulomb_cnt & 0x0FFFFFFFUL;
++	r = bd71827_calc_soc_org(pwr);
++	if (r)
++		return r;
+ 	pwr->soc_norm = pwr->soc_org;
+ 	pwr->soc = pwr->soc_norm;
+ 	pwr->clamp_soc = pwr->soc;
+@@ -3005,10 +3141,8 @@
+ 	return 0;
+ 
+ restart_counter:
+-	restart_error = bd71827_set_bits(mfd, BD71827_REG_CC_CTRL, CCNTENB);
+-	if (restart_error)
+-		dev_err(pwr->dev, "Failed to restart coulomb counter: %d\n",
+-			restart_error);
++	if (counter_stopped)
++		return bd71827_restart_counter(pwr, r);
+ 	return r;
+ }
+ 
+@@ -3241,13 +3375,16 @@
+ 		goto retry;
+ 	if (bd71827_adjust_coulomb_count(pwr))
+ 		goto retry;
+-	bd71827_reset_coulomb_count(pwr);
++	if (bd71827_reset_coulomb_count(pwr))
++		goto retry;
+ //	bd71827_adjust_coulomb_count_sw(pwr);
+-	bd71827_coulomb_count(pwr);
++	if (bd71827_coulomb_count(pwr))
++		goto retry;
+ 	if (bd71827_update_cycle(pwr))
+ 		goto retry;
+ 	bd71827_calc_full_cap(pwr);
+-	bd71827_calc_soc_org(pwr);
++	if (bd71827_calc_soc_org(pwr))
++		goto retry;
+ 	bd71827_calc_soc_norm(pwr);
+ 	bd71827_calc_soc(pwr);
+ 	bd71827_calc_soc_clamp(pwr);
+@@ -3396,12 +3533,15 @@
+ 		goto out;
+ 	if (bd71827_adjust_coulomb_count(pwr))
+ 		goto out;
+-	bd71827_reset_coulomb_count(pwr);
+-	bd71827_coulomb_count(pwr);
++	if (bd71827_reset_coulomb_count(pwr))
++		goto out;
++	if (bd71827_coulomb_count(pwr))
++		goto out;
+ 	if (bd71827_update_cycle(pwr))
+ 		goto out;
+ 	bd71827_calc_full_cap(pwr);
+-	bd71827_calc_soc_org(pwr);
++	if (bd71827_calc_soc_org(pwr))
++		goto out;
+ 	bd71827_calc_soc_norm(pwr);
+ 	bd71827_calc_soc(pwr);
+ 	bd71827_calc_soc_clamp(pwr);

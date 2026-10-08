@@ -574,6 +574,26 @@
       "write16_read32_faults_covered": false,
       "rollback_claimed": false,
       "inactive_voltage_calibration_runtime_qualified": false
+    },
+    "counter_io": {
+      "patch": "patches/0036-bd71827-check-counter-transactions.patch",
+      "patch_sha256": "f21bd7bf5e7a6a219fdb18332c86fad91c2dcb30aa0592face7c8497c56e7e65",
+      "base_sha256": "e23ab9596e1139b69503b47c4d2fd53ee241b29e78a8f0802d284df52a02e47c",
+      "patched_sha256": "e561a3f77bb202811e11fe425905cf624faa564d8dd84ff4058502a2f832059c",
+      "scope": "Static read32 separates status from full u32 value. Preserve exact word write errors, stage counter/cycle/SOC/state/status output and check all retained counter callers. Attempt one restart after stop attempts, preserve first error. Prior independent hardware effects may remain.",
+      "host_functions_qualified": true,
+      "host_scope": "Source extracted counter functions and both real transport helper branches: 87 checks per mode with ASan and UBSan. Complete startup/work/status bodies with modeled IO and gauge helpers; retained ADC checks 196664 per mode.",
+      "native_driver_object_compiled": true,
+      "native_imports_unchanged": true,
+      "source_replay_qualified": true,
+      "full_probe_qualified": false,
+      "hardware_qualified": false,
+      "new_kernel_image_integrated": false,
+      "whole_worker_atomic": false,
+      "rollback_claimed": false,
+      "inactive_SW_adjust_runtime_qualified": false,
+      "conditional_lab126_runtime_qualified": false,
+      "persistent_calibration_reentry_qualified": false
     }
   },
   "verification_scope": [
