@@ -98,6 +98,10 @@ define EREADEROS_RUNTIME_BUILD_CMDS
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) \
 		$(@D)/ereaderos-wifi-cli.c $(@D)/ereaderos-wifi.c \
 		-o $(@D)/ereaderos-wifi; \
+	$(EREADEROS_RUNTIME_CC) -fPIC -shared -I$(@D)/wifi-owner \
+		-Wl,-soname,libereaderos-wifi-owner.so \
+		$(@D)/wifi-owner/owner.c $(@D)/wifi-owner/link-readback.c \
+		-o $(@D)/libereaderos-wifi-owner.so; \
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) \
 		$(@D)/ereaderos-storage-cli.c $(@D)/ereaderos-storage.c \
 		-o $(@D)/ereaderos-storage; \
@@ -117,6 +121,8 @@ define EREADEROS_RUNTIME_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/bin/ereaderos-device-profile; \
 	$(INSTALL) -D -m 0755 $(@D)/ereaderos-wifi \
 		$(TARGET_DIR)/usr/bin/ereaderos-wifi; \
+	$(INSTALL) -D -m 0755 $(@D)/libereaderos-wifi-owner.so \
+		$(TARGET_DIR)/usr/lib/ereaderos/libereaderos-wifi-owner.so; \
 	$(INSTALL) -D -m 0755 $(@D)/ereaderos-storage \
 		$(TARGET_DIR)/usr/bin/ereaderos-storage; \
 	$(EREADEROS_RUNTIME_INSTALL_NATIVE_UI_CMDS)
