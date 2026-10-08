@@ -315,6 +315,27 @@
       "hardware_qualified": false,
       "scope": "One startup snapshot reports acquire-read readiness, latched initialization error and panel helper return before successful probe binding. No new sysfs ABI, display activation, reset or memory ownership change.",
       "report_limit": "Historical point in time log only. Absent log is unknown. Later suspend or resume can change readiness; fields are not an atomic live-state interface."
+    },
+    "checked_reboot_clock_ownership": {
+      "patch": "patches/0038-epdc-check-reboot-clock-ownership.patch",
+      "patch_sha256": "0a697e4d1bb23a05d667b8f58d0f93d466c3308e7e180bf8a273be6a9ea7ca4a",
+      "apply_after": "patches/0030-epdc-report-startup-state.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "68ac3048f0466216f60f050d81d95259090b24d82dbaf9aecc18db393899cdae",
+          "patched_sha256": "3e55e4d7952a93fde4cad46cbc6a8d8718b1ace086cca690a60045af0710d2c7"
+        }
+      },
+      "host_clock_failure_model_qualified": true,
+      "host_clock_case_count": 3,
+      "native_target_module_compiled": true,
+      "matched_import_crcs": 198,
+      "patch_replay_exact": true,
+      "hardware_qualified": false,
+      "producer_shutdown_qualified": false,
+      "full_driver_probe_and_dma_shutdown_qualified": false,
+      "scope": "Check both shutdown clock acquisitions, prevent register writes on failure, release only acquired references and report the error.",
+      "model_scope": "Exact extracted callback with host clock, MMIO and error-reporting stubs. Active-producer case deliberately remains failing; no partial-startup, hardware drain or panel proof."
     }
   },
   "power": {

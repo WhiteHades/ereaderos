@@ -1,0 +1,32 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -8801,14 +8801,24 @@
+ static void mxc_epdc_fb_shutdown(struct platform_device *pdev)
+ {
+ 	struct mxc_epdc_fb_data *fb_data = platform_get_drvdata(pdev);
+-
+-	/* Disable clocks to EPDC */
+-	clk_prepare_enable(fb_data->epdc_clk_axi);
+-	clk_prepare_enable(fb_data->epdc_clk_pix);
++	int ret;
++
++	/* Register access requires both references owned by this callback. */
++	ret = clk_prepare_enable(fb_data->epdc_clk_axi);
++	if (ret)
++		goto failed;
++	ret = clk_prepare_enable(fb_data->epdc_clk_pix);
++	if (ret)
++		goto disable_axi;
+ 	__raw_writel(EPDC_CTRL_CLKGATE, EPDC_CTRL_SET);
+ 	clk_disable_unprepare(fb_data->epdc_clk_pix);
+ 	clk_disable_unprepare(fb_data->epdc_clk_axi);
+-
++	return;
++
++disable_axi:
++	clk_disable_unprepare(fb_data->epdc_clk_axi);
++failed:
++	dev_err(&pdev->dev, "EPDC shutdown clock acquisition failed: %d\n", ret);
+ }
+ 
+ static struct platform_driver mxc_epdc_fb_driver = {
