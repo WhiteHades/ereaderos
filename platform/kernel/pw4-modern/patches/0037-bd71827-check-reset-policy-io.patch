@@ -1,0 +1,25 @@
+--- a/drivers/power/supply/bd71827-power.c
++++ b/drivers/power/supply/bd71827-power.c
+@@ -3103,13 +3103,18 @@
+                 dev_dbg(pwr->dev, "%s: Start Coulomb Counter\n", __func__);
+ 
+                 /* moved from regulator driver.. */
+-                bd71827_clear_bits(pwr->mfd, BD71827_REG_PWRCTRL, RESTARTEN);
++		r = bd71827_clear_bits(pwr->mfd, BD71827_REG_PWRCTRL, RESTARTEN);
++		if (r)
++			return r;
+         }
+ 	if (default_warm_reset) {
+-		bd71827_reg_write(mfd, BD71827_REG_PWRCTRL, PWRCTRL_NORMAL_BATCUT_COLDRST_WDG_WARMRST);
++		r = bd71827_reg_write(mfd, BD71827_REG_PWRCTRL,
++				      PWRCTRL_NORMAL_BATCUT_COLDRST_WDG_WARMRST);
+ 	} else {
+-		bd71827_reg_write(mfd, BD71827_REG_PWRCTRL, PWRCTRL_NORMAL);
+-	}
++		r = bd71827_reg_write(mfd, BD71827_REG_PWRCTRL, PWRCTRL_NORMAL);
++	}
++	if (r)
++		return r;
+ 	r = bd71827_get_temp(pwr, &pwr->temp);
+ 	if (r)
+ 		return r;

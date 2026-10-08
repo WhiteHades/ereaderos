@@ -595,6 +595,23 @@
       "inactive_SW_adjust_runtime_qualified": false,
       "conditional_lab126_runtime_qualified": false,
       "persistent_calibration_reentry_qualified": false
+    },
+    "reset_policy_io": {
+      "patch": "patches/0037-bd71827-check-reset-policy-io.patch",
+      "patch_sha256": "ba599921f9e82a0e931a0bb41545478e32928e48926860fe703a28d94f0b6601",
+      "base_sha256": "e561a3f77bb202811e11fe425905cf624faa564d8dd84ff4058502a2f832059c",
+      "patched_sha256": "5a93c30be836aeea59769738e1c603bab0afb637853b1037d4a8f3363519a89b",
+      "scope": "Check RESTARTEN clear and both PWRCTRL policy write branches. Preserve exact errno and stop before dependent temperature, counter and SOC operations. Preserve successful values/order and already-enabled counter; preceding independent hardware effects remain.",
+      "host_functions_qualified": true,
+      "host_scope": "Complete source-extracted startup with modeled IO. 1536 successful configuration/year/reset comparisons and prior cases retained. 48 injected reset-policy failures across cold/warm paths, reset branches, three errnos and applied-write variants. Baseline fails all48, fixed source passes. ASan and UBSan.",
+      "native_driver_object_compiled": true,
+      "native_imports_unchanged": true,
+      "source_replay_qualified": true,
+      "full_probe_qualified": false,
+      "hardware_qualified": false,
+      "new_kernel_image_integrated": false,
+      "whole_startup_atomic": false,
+      "rollback_claimed": false
     }
   },
   "verification_scope": [
