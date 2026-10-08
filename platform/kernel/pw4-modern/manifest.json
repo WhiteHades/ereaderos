@@ -286,6 +286,23 @@
       "scope": "Fresh WB and LUT startup completion; bounded error return; normal update admission after first refresh; latched post-submission error blocks waveform replacement; serialized mode initialization; panel error propagation with failed startup resources bound.",
       "model_scope": "Exact extracted kernel functions; modeled controller, interrupt and framebuffer effects; real pthread mode mutex with one bounded concurrent schedule; sanitizer-tested waveform consumers. Native ARM compile and exact symbol CRC checks. No silicon memory drain, physical panel, removal or independent boot qualification.",
       "failure_recovery_limit": "Post-submission fault remains latched; no unsafe waveform retry. Full controller stop and recovery contract is separate."
+    },
+    "startup_state_diagnostic": {
+      "patch": "patches/0030-epdc-report-startup-state.patch",
+      "patch_sha256": "a7c9b50262b755f1582692570e3e69b6b33d4602b48953540dcd3b8bc7ea2b98",
+      "apply_after": "patches/0029-epdc-check-startup-completion-and-admission.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "d175f31ae696bcf62f731957ccf80a9285f3f75e3bfebb56dd417c16a0809336",
+          "patched_sha256": "68ac3048f0466216f60f050d81d95259090b24d82dbaf9aecc18db393899cdae"
+        }
+      },
+      "native_target_module_compiled": true,
+      "matched_import_crcs": 198,
+      "patch_replay_exact": true,
+      "hardware_qualified": false,
+      "scope": "One startup snapshot reports acquire-read readiness, latched initialization error and panel helper return before successful probe binding. No new sysfs ABI, display activation, reset or memory ownership change.",
+      "report_limit": "Historical point in time log only. Absent log is unknown. Later suspend or resume can change readiness; fields are not an atomic live-state interface."
     }
   },
   "power": {
