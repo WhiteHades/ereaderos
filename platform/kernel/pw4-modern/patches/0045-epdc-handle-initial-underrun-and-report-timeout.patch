@@ -1,0 +1,27 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -6067,6 +6067,10 @@
+ {
+ 	if (!READ_ONCE(fb_data->in_init))
+ 		return false;
++	if (__raw_readl(EPDC_IRQ) & EPDC_IRQ_TCE_UNDERRUN_IRQ) {
++		dev_err_ratelimited(fb_data->dev, "Mode0 TCE underrun\n");
++		__raw_writel(EPDC_IRQ_TCE_UNDERRUN_IRQ, EPDC_IRQ_CLEAR);
++	}
+ 	if (epdc_is_working_buffer_complete()) {
+ 		epdc_working_buf_intr(false);
+ 		epdc_clear_working_buf_irq();
+@@ -6854,6 +6858,13 @@
+ 
+ 	if (!wait_for_completion_timeout(&fb_data->mode0_done,
+ 					 msecs_to_jiffies(4000))) {
++		dev_err(fb_data->dev,
++			"ereaderos_epdc_mode0_timeout seen=%lx ctrl=%#x irq=%#x mask=%#x irq1=%#x mask1=%#x status=%#x luts=%#x\n",
++			READ_ONCE(fb_data->init_irqs), __raw_readl(EPDC_CTRL),
++			__raw_readl(EPDC_IRQ), __raw_readl(EPDC_IRQ_MASK),
++			fb_data->rev >= 20 ? __raw_readl(EPDC_IRQ1) : 0,
++			fb_data->rev >= 20 ? __raw_readl(EPDC_IRQ_MASK1) : 0,
++			__raw_readl(EPDC_STATUS), __raw_readl(EPDC_STATUS_LUTS));
+ 		WRITE_ONCE(fb_data->hw_init_error, -ETIMEDOUT);
+ 		return -ETIMEDOUT;
+ 	}

@@ -420,6 +420,29 @@
       "patch_replay_exact": true,
       "hardware_qualified": false,
       "full_probe_remove_and_power_teardown_qualified": false
+    },
+    "initial_update_irq": {
+      "patch": "patches/0045-epdc-handle-initial-underrun-and-report-timeout.patch",
+      "patch_sha256": "7b357d03b35f1cb119f79ccf1c5b9b7c3efb46b825fe2d347e56454d2632c2e7",
+      "apply_after": "patches/0044-epdc-enable-managed-pm-before-publication.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "ef22f6e9acbc44ed1110c218b64901634125bcc16dda6fff03c707b554b46c14",
+          "patched_sha256": "034adce0cd6843e07ee0bb8b70702673ca3f09829d4a9f46dcf29b269149880f"
+        }
+      },
+      "acknowledge_initial_tce_underrun": true,
+      "both_wb_and_lut_completion_required": true,
+      "normal_irq_handler_unchanged": true,
+      "bounded_timeout_sample": true,
+      "timeout_sample_atomic": false,
+      "exact_candidate_helper_host_case_count": 8,
+      "native_target_module_compiled": true,
+      "matched_import_crcs": 200,
+      "new_compiler_warnings": 0,
+      "patch_replay_exact": true,
+      "hardware_qualified": false,
+      "actual_timeout_cause_proven": false
     }
   },
   "power": {
