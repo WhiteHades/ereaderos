@@ -402,6 +402,24 @@
       "irq_dma_and_power_shutdown_qualified": false,
       "scope": "Reboot guard observes startup readiness and queued update ownership under trylocked queue mutex after caller/submission barriers. One original 2000ms deadline bounds retries. Busy state retains closing and existing workers; all barriers release before return.",
       "model_scope": "Exact helper and free-list predicate executed under ARM Linux with real locks, lists and controlled worker state. Processing and electrical behavior modeled. Callback ordering checked statically only; no clock or MMIO runtime execution."
+    },
+    "registration_runtime_pm": {
+      "patch": "patches/0044-epdc-enable-managed-pm-before-publication.patch",
+      "patch_sha256": "3b4c96833f14fb018290bb51c25bbc2c022c8e1e9c833b89ef301713c8e99a55",
+      "apply_after": "patches/0042-epdc-match-nominal-ddr-clock.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "69a00e151362756229008799b5def8aa3e9488d8df418ff6be4dc144a745ef88",
+          "patched_sha256": "ef22f6e9acbc44ed1110c218b64901634125bcc16dda6fff03c707b554b46c14"
+        }
+      },
+      "managed_enable_before_publication": true,
+      "checked_managed_action_error": true,
+      "host_registration_model_case_count": 7,
+      "combined_native_target_module_compiled": true,
+      "patch_replay_exact": true,
+      "hardware_qualified": false,
+      "full_probe_remove_and_power_teardown_qualified": false
     }
   },
   "power": {
