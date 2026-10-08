@@ -8,7 +8,19 @@
     "git_commit": "5fce161649b4d779d1b76d9fcd52dc77779774b8",
     "archive": "linux-7.2.9.tar.xz",
     "archive_sha256": "b4c5dfbe51a364a6c7f03869200f88c8e1f77403539005f14b7fc6bc91b8d8ba",
-    "language_policy": "Use the upstream kernel supported build mode"
+    "language_policy": "Use the upstream kernel supported build mode",
+    "watchdog_diagnostics": {
+      "config_fragment": "watchdog.fragment",
+      "config_fragment_sha256": "bf6fb5d2f3144c16f452588b2e8bf66d4af07eb535f1aadbb5576db8d1b1efb9",
+      "standard_status_attributes": [
+        "identity",
+        "state",
+        "timeout",
+        "bootstatus"
+      ],
+      "verification_scope": "Configured kernel state readback and modeled ARM reset paths; physical timer and reset wiring require device evidence.",
+      "hardware_qualified": false
+    }
   },
   "board": {
     "source": "imx6sll-ereaderos-pw4.dts",
