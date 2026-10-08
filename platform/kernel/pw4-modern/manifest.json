@@ -507,6 +507,26 @@
       "other_voltage_gauge_errors_covered": false,
       "whole_sample_atomic": false,
       "rollback_claimed": false
+    },
+    "status_notification_io": {
+      "patch": "patches/0034-bd71827-preserve-status-notifications.patch",
+      "patch_sha256": "e3813823f7698c42bcba6d0fadbe157621c43209f7249e2e756f8b2b23ad33c6",
+      "base_sha256": "ab2f6f9b62b010b0c991ad95e12c70d61c2b9b21a20cb6d4095cc5a545139124",
+      "patched_sha256": "80f0ff5a80a0b0c429a63a52e52ce591af9632c1f1e535adcac688f44836be40",
+      "scope": "Check status reads before interpretation; preserve unpublished status transitions across sample, online or charge read errors. Native STATUS property preserves output on error and normalizes successful charge helper return. Retain existing successful policy and operation order.",
+      "host_functions_qualified": true,
+      "host_scope": "Complete worker, online helper, charge helper and battery property with modeled transport, gauge and scheduler. 1554 assertions include connected, disconnected and battery-only retries, exact read errors, calibration and lock balance, all256 charge states and successful operation order. ASan and UBSan.",
+      "native_driver_object_compiled": true,
+      "native_imports_unchanged": true,
+      "source_replay_qualified": true,
+      "full_probe_qualified": false,
+      "hardware_qualified": false,
+      "new_kernel_image_integrated": false,
+      "whole_sample_atomic": false,
+      "every_transient_edge_reported": false,
+      "legacy_wake_source_timing_qualified": false,
+      "counter_errors_covered": false,
+      "rollback_claimed": false
     }
   },
   "verification_scope": [

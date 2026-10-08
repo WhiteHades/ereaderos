@@ -1,0 +1,161 @@
+--- a/drivers/power/supply/bd71827-power.c
++++ b/drivers/power/supply/bd71827-power.c
+@@ -1883,12 +1883,13 @@
+  */
+ static int bd71827_charge_status(struct bd71827_power *pwr)
+ {
+-	u8 state;
++	int state;
+ 	int ret = 1;
+ 
++	state = bd71827_reg_read(pwr->mfd, BD71827_REG_CHG_STATE);
++	if (state < 0)
++		return state;
+ 	pwr->prev_rpt_status = pwr->rpt_status;
+-
+-	state = bd71827_reg_read(pwr->mfd, BD71827_REG_CHG_STATE);
+ 	dev_dbg(pwr->dev, "%s(): CHG_STATE %d\n", __func__, state);
+ 
+ 	switch (state) {
+@@ -3152,7 +3153,8 @@
+ {
+ 	struct bd71827_power *pwr;
+ 	struct delayed_work *delayed_work;
+-	int status, changed = 0, vbus_changed = 0;
++	int vbus_status, bat_status, charge_status;
++	int changed = 0, vbus_changed = 0;
+ 	static int cap_counter = 0;
+ 	static int chk_udc_counter = 0;
+ #ifdef CONFIG_AMAZON_METRICS_LOG
+@@ -3163,48 +3165,19 @@
+ 	pwr = container_of(delayed_work, struct bd71827_power, bd_work);
+ 
+ 	mutex_lock(&bd_work_lock);
+-	status = bd71827_reg_read(pwr->mfd, BD71827_REG_DCIN_STAT);
+-	if (status != pwr->vbus_status) {
+-    	dev_dbg(pwr->dev,"DCIN_STAT CHANGED from 0x%X to 0x%X\n", pwr->vbus_status, status);
+-		pwr->vbus_status = status;
+-#ifdef CONFIG_LAB126
+-                if ((status & 0x1) != 0) //DCIN connected
+-                {
+-#ifdef CONFIG_PM_AUTOSLEEP
+-                        __pm_stay_awake(pwr->vbus_wakeup_source);
+-#endif
+-                } else {
+-#ifdef CONFIG_PM_AUTOSLEEP
+-                        __pm_relax(pwr->vbus_wakeup_source);
+-#endif
+-                }
+-#endif
+-
+-		changed = 1;
+-	}
+-
+-	status = bd71827_reg_read(pwr->mfd, BD71827_REG_BAT_STAT);
+-	status &= ~BAT_DET_DONE;
+-	if (status != pwr->bat_status) {
+-		dev_dbg(pwr->dev, "BAT_STAT CHANGED from 0x%X to 0x%X\n", pwr->bat_status, status);
+-		pwr->bat_status = status;
+-		changed = 1;
+-	}
+-
+-	status = bd71827_reg_read(pwr->mfd, BD71827_REG_CHG_STATE);
+-	if (status != pwr->charge_status) {
+-		dev_dbg(pwr->dev, "CHG_STATE CHANGED from 0x%X to 0x%X\n", pwr->charge_status, status);
+-		pwr->charge_status = status;
+-		//changed = 1;
+-	}
+-
+-	if (bd71827_get_voltage_current(pwr)) {
+-		pwr->gauge_delay = JITTER_DEFAULT;
+-		schedule_delayed_work(&pwr->bd_work,
+-				      msecs_to_jiffies(JITTER_DEFAULT));
+-		mutex_unlock(&bd_work_lock);
+-		return;
+-	}
++	vbus_status = bd71827_reg_read(pwr->mfd, BD71827_REG_DCIN_STAT);
++	if (vbus_status < 0)
++		goto retry;
++	bat_status = bd71827_reg_read(pwr->mfd, BD71827_REG_BAT_STAT);
++	if (bat_status < 0)
++		goto retry;
++	bat_status &= ~BAT_DET_DONE;
++	charge_status = bd71827_reg_read(pwr->mfd, BD71827_REG_CHG_STATE);
++	if (charge_status < 0)
++		goto retry;
++
++	if (bd71827_get_voltage_current(pwr))
++		goto retry;
+ 	bd71827_adjust_coulomb_count(pwr);
+ 	bd71827_reset_coulomb_count(pwr);
+ //	bd71827_adjust_coulomb_count_sw(pwr);
+@@ -3215,8 +3188,41 @@
+ 	bd71827_calc_soc_norm(pwr);
+ 	bd71827_calc_soc(pwr);
+ 	bd71827_calc_soc_clamp(pwr);
+-	bd71827_get_online(pwr);
+-	bd71827_charge_status(pwr);
++	if (bd71827_get_online(pwr))
++		goto retry;
++	if (bd71827_charge_status(pwr) < 0)
++		goto retry;
++
++	if (vbus_status != pwr->vbus_status) {
++		dev_dbg(pwr->dev,"DCIN_STAT CHANGED from 0x%X to 0x%X\n", pwr->vbus_status, vbus_status);
++		pwr->vbus_status = vbus_status;
++#ifdef CONFIG_LAB126
++                if ((vbus_status & 0x1) != 0) //DCIN connected
++                {
++#ifdef CONFIG_PM_AUTOSLEEP
++                        __pm_stay_awake(pwr->vbus_wakeup_source);
++#endif
++                } else {
++#ifdef CONFIG_PM_AUTOSLEEP
++                        __pm_relax(pwr->vbus_wakeup_source);
++#endif
++                }
++#endif
++
++		changed = 1;
++	}
++
++	if (bat_status != pwr->bat_status) {
++		dev_dbg(pwr->dev, "BAT_STAT CHANGED from 0x%X to 0x%X\n", pwr->bat_status, bat_status);
++		pwr->bat_status = bat_status;
++		changed = 1;
++	}
++
++	if (charge_status != pwr->charge_status) {
++		dev_dbg(pwr->dev, "CHG_STATE CHANGED from 0x%X to 0x%X\n", pwr->charge_status, charge_status);
++		pwr->charge_status = charge_status;
++		//changed = 1;
++	}
+ 
+         if ( pwr->vsys/1000 <= SYS_CRIT_VOLT_THRESH)  {
+                 heisenberg_battery_lobat_event(pwr->dev, CRIT_BATT_VOLT_LEVEL);
+@@ -3301,6 +3307,13 @@
+ #endif
+ 
+ #endif
++	mutex_unlock(&bd_work_lock);
++	return;
++
++retry:
++	pwr->gauge_delay = JITTER_DEFAULT;
++	schedule_delayed_work(&pwr->bd_work,
++			      msecs_to_jiffies(JITTER_DEFAULT));
+ 	mutex_unlock(&bd_work_lock);
+ }
+ 
+@@ -3683,7 +3696,10 @@
+ 
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_STATUS:
+-		bd71827_charge_status(pwr);
++		ret = bd71827_charge_status(pwr);
++		if (ret < 0)
++			break;
++		ret = 0;
+ 		val->intval = pwr->rpt_status;
+ 		break;
+ 	case POWER_SUPPLY_PROP_HEALTH:
