@@ -252,6 +252,40 @@
       "full_image_recipe_ready": false,
       "scope": "Check sleep pins; roll back failed suspend inside its callback; preserve the original error and prior blank and delay; serialize blank/suspend/resume; validate default pins before common controller reset; keep updates closed on failed recovery",
       "model_scope": "Exact flush, blank, suspend and resume callbacks on host with real pthread synchronization. Settings entry prefix and unwind tail executed; post-reset register programming omitted. Pin, clock, reset, GPIO and powerdown effects modeled. Separate strict ARM module build and exact import CRC checks. No physical pin or controller DMA-stop qualification."
+    },
+    "checked_startup_completion_and_admission": {
+      "patch": "patches/0029-epdc-check-startup-completion-and-admission.patch",
+      "patch_sha256": "3f52b0c718ab90beb03987c5b6c05c87634f7afc38d10191265d5412f98b7638",
+      "apply_after": "patches/0028-epdc-check-sleep-pins-and-rollback.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "d42beac519c9f6db463a9265678e51b3e56a56ec144387c033a64df442b90281",
+          "patched_sha256": "d175f31ae696bcf62f731957ccf80a9285f3f75e3bfebb56dd417c16a0809336"
+        },
+        "drivers/video/fbdev/mxc/mxc_epdc_fb_lab126.c": {
+          "base_sha256": "fda648d8c17db56ad80f4ffedc10682e17e1f8849ff678326e85ae51b3628624",
+          "patched_sha256": "770b25229c8738b9956c274bfee6b154079997e25c2465de704ce6f42881bd5b"
+        }
+      },
+      "host_policy_model_qualified": true,
+      "host_case_count": 40,
+      "case_groups": {
+        "completion_and_admission": 21,
+        "mode_and_panel_serialization": 6,
+        "firmware_ownership_and_fault_admission": 13
+      },
+      "firmware_consumer_address_and_undefined_sanitizers_passed": true,
+      "native_target_module_compiled": true,
+      "matched_import_crcs": 198,
+      "readiness_release_acquire_source_and_arm_assembly_checked": true,
+      "patch_replay_exact": true,
+      "hardware_qualified": false,
+      "full_driver_probe_and_dma_shutdown_qualified": false,
+      "requires_exact_native_consumer_base": true,
+      "full_image_recipe_ready": false,
+      "scope": "Fresh WB and LUT startup completion; bounded error return; normal update admission after first refresh; latched post-submission error blocks waveform replacement; serialized mode initialization; panel error propagation with failed startup resources bound.",
+      "model_scope": "Exact extracted kernel functions; modeled controller, interrupt and framebuffer effects; real pthread mode mutex with one bounded concurrent schedule; sanitizer-tested waveform consumers. Native ARM compile and exact symbol CRC checks. No silicon memory drain, physical panel, removal or independent boot qualification.",
+      "failure_recovery_limit": "Post-submission fault remains latched; no unsafe waveform retry. Full controller stop and recovery contract is separate."
     }
   },
   "power": {
