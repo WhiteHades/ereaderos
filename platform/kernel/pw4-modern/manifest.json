@@ -535,12 +535,13 @@
         "patches/0033-bd71827-check-temperature-io.patch",
         "patches/0034-bd71827-preserve-status-notifications.patch",
         "patches/0035-bd71827-check-word-measurements.patch",
-        "patches/0036-bd71827-check-counter-transactions.patch"
+        "patches/0036-bd71827-check-counter-transactions.patch",
+        "patches/0037-bd71827-check-reset-policy-io.patch"
       ],
-      "patched_power_source_sha256": "e561a3f77bb202811e11fe425905cf624faa564d8dd84ff4058502a2f832059c",
+      "patched_power_source_sha256": "5a93c30be836aeea59769738e1c603bab0afb637853b1037d4a8f3363519a89b",
       "kernel_release": "7.2.9-ereaderos-native-display1",
-      "kernel_sha256": "5e4916776627aa8bd96e98f7b8b87e25ef36039d2999e9ce80a01dac698fc30f",
-      "kernel_bytes": 6803288,
+      "kernel_sha256": "45866d1f128291e66dae55a335462f89119bfa83f501180156a1808bcff3765d",
+      "kernel_bytes": 6803160,
       "config_sha256": "e1a138ffdaf633c000a58c1f8cb141d23747fbc151d8374d2e62b57ac73efaf1",
       "module_symvers_sha256": "31acc11e64710fff4864a2173b00055eaa83010be6715f6373bc8c12564c2684",
       "full_kernel_linked": true,
@@ -550,7 +551,7 @@
       "archive_module_bytes_verified": true,
       "module_import_providers_retained": true,
       "diskless_diagnostic_boot_qualified": true,
-      "boot_scope": "Complete diagnostic kernel and RAM root under modeled ARM hardware. USB networking and watchdog-owned deadline reset. Does not qualify physical boot, charging, panel or suspend.",
+      "boot_scope": "Complete diagnostic kernel and RAM root under modeled ARM hardware. Normal native report startup and watchdog-owned deadline reset, plus stopped-owner refusal and recovery. Does not qualify physical boot, charging, panel or suspend.",
       "hardware_qualified": false,
       "physical_replacement_kernel_executed": false,
       "clean_reproducibility_qualified": false,
@@ -609,7 +610,7 @@
       "source_replay_qualified": true,
       "full_probe_qualified": false,
       "hardware_qualified": false,
-      "new_kernel_image_integrated": false,
+      "new_kernel_image_integrated": true,
       "whole_startup_atomic": false,
       "rollback_claimed": false
     }
