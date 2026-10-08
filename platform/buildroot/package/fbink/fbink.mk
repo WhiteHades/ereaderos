@@ -20,6 +20,7 @@ FBINK_INSTALL_TARGET = NO
 # Buildroot's target compiler and ABI flags remain authoritative.
 FBINK_BUILD_VERSION = 886f25f-ereaderos-pilot
 FBINK_POST_EXTRACT_HOOKS += FBINK_VERIFY_SOURCE
+FBINK_POST_PATCH_HOOKS += FBINK_VERIFY_PATCHED_SOURCE
 
 # Verify the pinned archive contains the expected upstream source and the
 # submodule payloads from the qualified revision before invoking its Makefile.
@@ -32,6 +33,7 @@ define FBINK_VERIFY_SOURCE
 	check_hash Makefile 7b8cfa44480fabb600e99900d6d4ff06653c59a4d83b64a3508f298cacc6ecca; \
 	check_hash fbink.c 8e498e07d78a9f744a9c429457ab46b2709a5685410e33d645527d9b6ddcf962; \
 	check_hash fbink.h 4fd272ca3ec721e1d392b0dae2e68cf853daea2ec3a432bf095a2c1c6348e7ce; \
+	check_hash fbink_device_id.c 5be5c07eabacdd77b65987b6e25c47eb7727c8ea787c77d1aaac391e1a43f1b0; \
 	check_hash LICENSE 3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986; \
 	check_hash CREDITS 3ed6f9c7c4bdbd3eefa667008d29e622aad97b47a6c2b0a85fc855e81d07f2f9; \
 	check_hash cutef8/utf8.c 8510fbb056669785ba64214dd400d1473dc6e90636ce4a64eb150368c0c51bcb; \
@@ -43,6 +45,17 @@ define FBINK_VERIFY_SOURCE
 	check_hash i2c-tools/Makefile 2b4590ecabf106f4b6b33089da2c1c6fe64babcdf5295ede774f9f8960d83c9b; \
 	check_hash libunibreak/src/linebreak.c 1203c7aee77011037427e56523c9372de6cfc1179ab63b379ff59ca8681ddf01; \
 	check_hash stb/stb_image.h 795009f8d3c82b119d0b183755667c57d8b8448e7b8b29f445fbca56f605b68e
+endef
+
+define FBINK_VERIFY_PATCHED_SOURCE
+	set -eu; \
+	check_hash() { \
+		actual="$$(sha256sum "$(FBINK_DIR)/$$1" | cut -d ' ' -f 1)"; \
+		test "$$actual" = "$$2" || { echo "fbink: patched source hash mismatch: $$1" >&2; exit 1; }; \
+	}; \
+	check_hash fbink.c e5d49f30ce7cbefee650181270337beb485b84063714a899eae91b8c35024f48; \
+	check_hash fbink.h 092a0cefd5d91894057753de72d14c1e671bcb724e01e2040c26be68e7b5ea34; \
+	check_hash fbink_device_id.c d1f2f9a38ea54003ebd6591ea5fb1d248179d77fe88eadcc64e4c4042633de8e
 endef
 
 FBINK_MAKE_OPTS = \

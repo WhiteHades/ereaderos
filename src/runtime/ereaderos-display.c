@@ -8,6 +8,7 @@
  */
 #define _POSIX_C_SOURCE 200809L
 #include "ereaderos-home.h"
+#include "ereaderos-device-profile.h"
 #include "ereaderos-launch-markers.h"
 #include "fbink.h"
 
@@ -17,6 +18,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *const action_labels[EREADEROS_ACTION_COUNT] = {
@@ -245,12 +247,21 @@ int ereaderos_display_open(struct ereaderos_geometry *geometry)
     int fd;
     int flags;
     int result;
+    const char *platform = getenv("EREADEROS_PLATFORM");
+    bool native = platform != NULL && strcmp(platform, "pw4-native-v1") == 0;
 
     if (geometry == NULL)
         return -EINVAL;
     if (display_active || framebuffer_fd >= 0)
         return -EBUSY;
     display_error = 0;
+    if (platform != NULL && platform[0] != '\0' && !native)
+        return -ENOTSUP;
+    if (native) {
+        struct ereaderos_device_profile profile;
+        if (ereaderos_device_profile_qualify_native("/", &profile) < 0)
+            return -(profile.system_errno != 0 ? profile.system_errno : ENOTSUP);
+    }
 
     fd = fbink_open();
     if (fd < 0)
@@ -265,6 +276,16 @@ int ereaderos_display_open(struct ereaderos_geometry *geometry)
         }
     }
 
+    if (native) {
+        struct ereaderos_device_mode mode;
+        if (ereaderos_device_profile_read_mode(fd, &mode) < 0 ||
+            !mode.active_y8 || mode.rotate != 3) {
+            result = -(mode.system_errno != 0 ? mode.system_errno : ENOTSUP);
+            int close_result = close_active();
+            return close_result < 0 ? close_result : result;
+        }
+    }
+
     memset(&base_config, 0, sizeof(base_config));
     /* On the measured 300 DPI PW4 this gives 48 pixel text cells. */
     base_config.fontmult = 6;
@@ -272,7 +293,8 @@ int ereaderos_display_open(struct ereaderos_geometry *geometry)
     base_config.is_quiet = true;
     base_config.no_viewport = true;
     base_config.no_refresh = true;
-    result = fbink_init(framebuffer_fd, &base_config);
+    result = native ? fbink_init_ereaderos_native_pw4(framebuffer_fd, &base_config)
+                    : fbink_init(framebuffer_fd, &base_config);
     if (result < 0) {
         int close_result = close_active();
         return close_result < 0 ? close_result : result;

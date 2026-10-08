@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ereaderOS maintainers <noreply@example.invalid>
+Date: Thu, 8 Oct 2026 00:00:00 +0000
+Subject: [PATCH] fbink: reuse PW4 backend after native board qualification
+
+The native kernel provides no Amazon serial interface. Add a fixed PW4
+integration entry for callers that have checked the native device profile
+and live framebuffer mode. Share the existing PW4 quirks with the serial
+path without inventing a serial or vendor device ID. Refuse conversion of
+an already identified legacy instance. Keep the fixed native DPI and
+restore selection if initialization fails before identity is cached.
+---
+diff --git a/fbink.c b/fbink.c
+--- a/fbink.c
++++ b/fbink.c
+@@ -37,6 +37,10 @@
+ #include "fbink.h"
+ 
+ #include "fbink_internal.h"
++
++#ifdef FBINK_FOR_KINDLE
++static bool ereaderosNativePW4;
++#endif
+ 
+ #ifdef FBINK_WITH_IMAGE
+ #	define STB_IMAGE_IMPLEMENTATION
+@@ -5608,6 +5612,30 @@
+ 	return initialize_fbink(fbfd, fbink_cfg, false);
+ }
+ 
++int
++    fbink_init_ereaderos_native_pw4(int fbfd, const FBInkConfig* restrict fbink_cfg)
++{
++#ifdef FBINK_FOR_KINDLE
++	if (deviceQuirks.skipId && !ereaderosNativePW4) {
++		return -EBUSY;
++	}
++	if (getenv("FBINK_FORCE_DPI") != NULL) {
++		return -ENOTSUP;
++	}
++	const bool previous_native = ereaderosNativePW4;
++	ereaderosNativePW4 = true;
++	const int rv = initialize_fbink(fbfd, fbink_cfg, false);
++	if (rv < 0 && !deviceQuirks.skipId) {
++		ereaderosNativePW4 = previous_native;
++	}
++	return rv;
++#else
++	(void) fbfd;
++	(void) fbink_cfg;
++	return -ENOTSUP;
++#endif
++}
++
+ #ifdef FBINK_WITH_OPENTYPE
+ static __attribute__((cold)) const char*
+     font_style_to_string(FONT_STYLE_E style)
+diff --git a/fbink.h b/fbink.h
+--- a/fbink.h
++++ b/fbink.h
+@@ -807,6 +807,10 @@
+ //       but if the only fields that differ don't fall into that category, you do *NOT* need an fbink_init() per FBInkConfig...
+ FBINK_API int fbink_init(int fbfd, const FBInkConfig* restrict fbink_cfg) __attribute__((nonnull));
+ 
++// ereaderOS integration: caller must qualify the native PW4 profile and framebuffer first.
++FBINK_API int fbink_init_ereaderos_native_pw4(int fbfd, const FBInkConfig* restrict fbink_cfg)
++    __attribute__((nonnull));
++
+ //
+ // Dump a few of our internal state variables to stdout, in a format easily consumable by a shell (i.e., eval).
+ FBINK_API void fbink_state_dump(const FBInkConfig* restrict fbink_cfg) __attribute__((nonnull));
+diff --git a/fbink_device_id.c b/fbink_device_id.c
+--- a/fbink_device_id.c
++++ b/fbink_device_id.c
+@@ -23,6 +23,16 @@
+ #	include "fbink_device_id.h"
+ 
+ #	if defined(FBINK_FOR_KINDLE)
++static void
++    set_kindle_pw4_quirks(void)
++{
++	deviceQuirks.isKindleRex = true;
++	deviceQuirks.screenDPI   = 300U;
++	strtcpy(deviceQuirks.deviceName, "PaperWhite 4", sizeof(deviceQuirks.deviceName));
++	strtcpy(deviceQuirks.deviceCodename, "Moonshine", sizeof(deviceQuirks.deviceCodename));
++	strtcpy(deviceQuirks.devicePlatform, "Rex", sizeof(deviceQuirks.devicePlatform));
++}
++
+ // NOTE: This is adapted from KindleTool,
+ //       c.f., https://github.com/NiLuJe/KindleTool/blob/master/KindleTool/kindle_tool.h#L189
+ static bool
+@@ -242,11 +252,7 @@
+ 		case 0x4DBu:
+ 		case 0x4DCu:
+ 		case 0x4DDu:
+-			deviceQuirks.isKindleRex = true;
+-			deviceQuirks.screenDPI   = 300U;
+-			strtcpy(deviceQuirks.deviceName, "PaperWhite 4", sizeof(deviceQuirks.deviceName));
+-			strtcpy(deviceQuirks.deviceCodename, "Moonshine", sizeof(deviceQuirks.deviceCodename));
+-			strtcpy(deviceQuirks.devicePlatform, "Rex", sizeof(deviceQuirks.devicePlatform));
++			set_kindle_pw4_quirks();
+ 			return true;
+ 		case 0x414u:    // KT4
+ 		case 0x3CFu:
+@@ -513,6 +519,12 @@
+ static void
+     identify_kindle(void)
+ {
++	if (ereaderosNativePW4) {
++		set_kindle_pw4_quirks();
++		deviceQuirks.canHWInvert = true;
++		return;
++	}
++
+ 	FILE* fp = fopen("/proc/usid", "r" STDIO_CLOEXEC);
+ 	if (!fp) {
+ 		PFWARN("Cannot open /proc/usid (%m). Not running on a Kindle?");
+-- 
+2.43.0

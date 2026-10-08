@@ -30,17 +30,22 @@ define EREADEROS_RUNTIME_BUILD_NATIVE_UI_CMDS
 		$(@D)/ereaderos-home.c $(@D)/ereaderos-runtime.c \
 		$(@D)/ereaderos-power-app-ipc.c \
 		$(@D)/ereaderos-touch.c $(@D)/ereaderos-display.c \
+		$(@D)/ereaderos-device-profile.c \
+		$(@D)/ereaderos-frontlight.c $(@D)/ereaderos-hardware.c \
 		$(STAGING_DIR)/usr/lib/libfbink.a -lm -o $(@D)/ereaderos-home
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) -I$(STAGING_DIR)/usr/include/fbink \
 		$(@D)/ereaderos-files.c $(@D)/ereaderos-runtime.c \
 		$(@D)/ereaderos-power-app-ipc.c \
 		$(@D)/ereaderos-touch.c $(@D)/ereaderos-display.c \
+		$(@D)/ereaderos-device-profile.c \
+		$(@D)/ereaderos-frontlight.c $(@D)/ereaderos-hardware.c \
 		$(STAGING_DIR)/usr/lib/libfbink.a -lm -o $(@D)/ereaderos-files
 	$(EREADEROS_RUNTIME_CC) -static -I$(@D) -I$(STAGING_DIR)/usr/include/fbink \
 		$(@D)/ereaderos-settings.c $(@D)/ereaderos-runtime.c \
 		$(@D)/ereaderos-power-app-ipc.c \
 		$(@D)/ereaderos-touch.c $(@D)/ereaderos-display.c \
 		$(@D)/ereaderos-hardware.c $(@D)/ereaderos-frontlight.c \
+		$(@D)/ereaderos-device-profile.c \
 		$(STAGING_DIR)/usr/lib/libfbink.a -lm -o $(@D)/ereaderos-settings
 endef
 define EREADEROS_RUNTIME_INSTALL_NATIVE_UI_CMDS
