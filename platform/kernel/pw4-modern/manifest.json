@@ -382,6 +382,26 @@
       "scope": "A separate submissions semaphore spans the full shared sender call, including split updates and processing outside the queue lock. All existing shared entries keep their arguments. Closing rejects new calls; prior admitted senders may finish before the caller/submission writer barriers complete. Reboot uses one 2000ms deadline and releases partially acquired barriers. Normal removal still uses blocking lifetime barriers.",
       "model_scope": "Exact wrapper and close helpers under ARM Linux/QEMU with a held/error owned-body stub, plus four original caller regressions. Covers startup-form arguments, retained sender timeout and retry, closed-call rejection, error propagation, independent caller/submission locks, removal sender drain and staggered owner release against the original deadline. The actual image-processing body is source-verified unchanged but is not exercised by this stub.",
       "lifetime_limit": "Keep sysfs attribute removal and deferred-I/O cleanup. Submission ownership does not protect preparation before the sender call. Barrier success does not prove queued hardware work, IRQ or DMA inactivity."
+    },
+    "queued_shutdown_readiness": {
+      "patch": "patches/0041-epdc-check-queued-reboot-updates.patch",
+      "patch_sha256": "2d7a28af74d7511cf3035686945b0a4b274f3748171ee4653155e3cbe3987fe1",
+      "apply_after": "patches/0040-epdc-own-shared-update-submissions.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "d514f9d807579bdd85dd5e358a0a34cc7b1a78a98cb131652c8ffa346415b074",
+          "patched_sha256": "e9833fef408815eb0a37dd19cf724e578d992b426bd857ad44b8e87df407d89d"
+        }
+      },
+      "native_queue_model_case_count": 20,
+      "native_caller_regression_case_count": 4,
+      "native_target_module_compiled": true,
+      "matched_import_crcs": 200,
+      "patch_replay_exact": true,
+      "hardware_qualified": false,
+      "irq_dma_and_power_shutdown_qualified": false,
+      "scope": "Reboot guard observes startup readiness and queued update ownership under trylocked queue mutex after caller/submission barriers. One original 2000ms deadline bounds retries. Busy state retains closing and existing workers; all barriers release before return.",
+      "model_scope": "Exact helper and free-list predicate executed under ARM Linux with real locks, lists and controlled worker state. Processing and electrical behavior modeled. Callback ordering checked statically only; no clock or MMIO runtime execution."
     }
   },
   "power": {

@@ -1,0 +1,40 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -5878,12 +5878,26 @@
+ 	wake_up_interruptible(&wq);
+ 	do {
+ 		if (down_write_trylock(&fb_data->callers)) {
++			bool idle = false;
++
+ 			if (down_write_trylock(&fb_data->submissions)) {
++				if (mutex_trylock(&fb_data->queue_mutex)) {
++					idle = smp_load_acquire(&fb_data->hw_ready) &&
++						!READ_ONCE(fb_data->hw_initializing) &&
++						!READ_ONCE(fb_data->hw_init_error) &&
++						!READ_ONCE(fb_data->in_init) &&
++						!READ_ONCE(fb_data->stopping) &&
++						list_empty(&fb_data->upd_pending_list) &&
++						is_free_list_full(fb_data) &&
++						!READ_ONCE(fb_data->updates_active) &&
++						!fb_data->cur_update;
++					mutex_unlock(&fb_data->queue_mutex);
++				}
+ 				up_write(&fb_data->submissions);
+-				up_write(&fb_data->callers);
+-				return 0;
+ 			}
+ 			up_write(&fb_data->callers);
++			if (idle)
++				return 0;
+ 		}
+ 		msleep(1);
+ 	} while (time_before(jiffies, deadline));
+@@ -8848,7 +8862,7 @@
+ 
+ 	ret = epdc_shutdown_close_callers(fb_data);
+ 	if (ret) {
+-		dev_err(&pdev->dev, "EPDC shutdown callers did not drain: %d\n", ret);
++		dev_err(&pdev->dev, "EPDC shutdown updates did not drain: %d\n", ret);
+ 		return;
+ 	}
+ 
