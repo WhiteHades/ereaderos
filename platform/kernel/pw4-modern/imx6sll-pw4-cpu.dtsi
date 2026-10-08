@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Preserve the PW4 vendor CPU supplies and operating points. */
+&cpu0 {
+	arm-supply = <&buck2_reg>;
+	soc-supply = <&buck1_reg>;
+	operating-points = <996000 1275000>, <396000 1275000>;
+	fsl,soc-operating-points = <996000 1275000>, <396000 1175000>;
+};
