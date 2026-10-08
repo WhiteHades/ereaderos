@@ -6,6 +6,7 @@ local C = ffi.C
 
 local MODEL = "KindlePaperWhite4"
 local DEVICE_NAME = "goodix-ts"
+local MODERN_DEVICE_NAME = "Goodix Capacitive TouchScreen"
 local DEVICE_PATH = "/dev/input/event2"
 local SLOT_COUNT = 16
 local X_MIN, X_MAX, Y_MIN, Y_MAX = 0, 1072, 0, 1448
@@ -77,12 +78,15 @@ function Guard:snapshot()
         local name = self.backend:alloc("char[128]")
         assert(self.backend:ioctl(fd, evio_name(128), name), "EVIOCGNAME failed")
         local device_name = self.backend:string(name, 128):match("^[^%z]*")
-        assert(device_name == DEVICE_NAME, "unexpected touch device")
+        assert(device_name == DEVICE_NAME or device_name == MODERN_DEVICE_NAME, "unexpected touch device")
 
         local abs = self.backend:alloc("struct ereaderos_input_absinfo[1]")
         assert(self.backend:ioctl(fd, evio_abs(47), abs), "EVIOCGABS slot failed")
         local first, last, current = abs[0].minimum, abs[0].maximum, abs[0].value
-        assert(first == 0 and last == SLOT_COUNT - 1, "unexpected slot range")
+        local slot_count = last + 1
+        assert(first == 0 and ((device_name == DEVICE_NAME and slot_count == SLOT_COUNT) or
+            (device_name == MODERN_DEVICE_NAME and slot_count >= 1 and slot_count <= 10)),
+            "unexpected slot range")
         assert(current >= first and current <= last, "invalid current slot")
         assert(self.backend:ioctl(fd, evio_abs(53), abs), "EVIOCGABS x failed")
         assert(abs[0].minimum == X_MIN and abs[0].maximum == X_MAX, "unexpected x range")
@@ -90,15 +94,15 @@ function Guard:snapshot()
         assert(abs[0].minimum == Y_MIN and abs[0].maximum == Y_MAX, "unexpected y range")
 
         local function mt(code)
-            local values = self.backend:alloc("int[17]")
+            local values = self.backend:alloc("int[?]", slot_count + 1)
             values[0] = code
-            assert(self.backend:ioctl(fd, evio_slots(self.backend:sizeof("int[17]")), values), "EVIOCGMTSLOTS failed")
+            assert(self.backend:ioctl(fd, evio_slots(self.backend:sizeof(values)), values), "EVIOCGMTSLOTS failed")
             local result = {}
-            for slot = 0, SLOT_COUNT - 1 do result[slot] = tonumber(values[slot + 1]) end
+            for slot = 0, slot_count - 1 do result[slot] = tonumber(values[slot + 1]) end
             return result
         end
-        local snapshot = {slot=current, ids=mt(57), xs=mt(53), ys=mt(54)}
-        for slot = 0, SLOT_COUNT - 1 do
+        local snapshot = {slot=current, slot_count=slot_count, ids=mt(57), xs=mt(53), ys=mt(54)}
+        for slot = 0, slot_count - 1 do
             local x, y = snapshot.xs[slot], snapshot.ys[slot]
             if snapshot.ids[slot] >= 0 then
                 assert(x >= X_MIN and x <= X_MAX and y >= Y_MIN and y <= Y_MAX,
@@ -116,10 +120,11 @@ end
 function Guard:installCache(snapshot)
     local input = self.input
     input:newFrame()
+    self.slot_count = snapshot.slot_count
     input.cur_slot = snapshot.slot
     input.ev_slots = {}
     self.suppressed = {}
-    for slot = 0, SLOT_COUNT - 1 do
+    for slot = 0, self.slot_count - 1 do
         local id = snapshot.ids[slot]
         local x, y = snapshot.xs[slot], snapshot.ys[slot]
         local cache = {slot=slot, id=id, x=x, y=y}
@@ -157,7 +162,7 @@ function Guard:feedEvent(tevs)
     local detector = self.input.gesture_detector
     for _, tev in ipairs(tevs) do
         local slot, id = tonumber(tev.slot), tonumber(tev.id)
-        local slot_valid = slot and slot >= 0 and slot < SLOT_COUNT and slot % 1 == 0
+        local slot_valid = slot and slot >= 0 and slot < self.slot_count and slot % 1 == 0
         if slot_valid and id then
             local held_id = self.suppressed[slot]
             if held_id ~= nil then
@@ -192,7 +197,7 @@ end
 function Guard:handle(ev)
     local input = self.input
     if ev.type == self.EV_ABS and ev.code == self.ABS_MT_SLOT and
-       (ev.value < 0 or ev.value >= SLOT_COUNT) then
+       (ev.value < 0 or ev.value >= self.slot_count) then
         self.quarantined = true
         self.original_reset(input)
         return
@@ -223,7 +228,7 @@ local function install(device, input, backend)
 
     local ffi_input = require("ffi/linux_input_h")
     local guard = setmetatable({
-        input=input, backend=backend or nativeBackend(), inhibited=false, quarantined=false,
+        input=input, backend=backend or nativeBackend(), inhibited=false, quarantined=true, slot_count=0,
         suppressed={}, original_touch=input.handleTouchEv,
         original_reset=input.resetState, original_inhibit=input.inhibitInput,
         original_feed=input.gesture_detector.feedEvent,
