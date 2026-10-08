@@ -1,0 +1,19 @@
+--- a/drivers/input/touchscreen/goodix.c
++++ b/drivers/input/touchscreen/goodix.c
+@@ -794,7 +794,15 @@
+ 	if (error)
+ 		goto error;
+ 
+-	usleep_range(6000, 10000);		/* T4: > 5ms */
++	if (of_machine_is_compatible("amzn,imx6sll-rex")) {
++		/* Preserve the PW4 vendor reset settle and release sequence. */
++		msleep(100);
++		error = gpiod_direction_input(ts->gpiod_rst);
++		if (error)
++			goto error;
++	} else {
++		usleep_range(6000, 10000);	/* T4: > 5ms */
++	}
+ 
+ 	return 0;
+ 
