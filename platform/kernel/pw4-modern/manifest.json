@@ -459,6 +459,20 @@
       "required_board_revision_data": "Provide verified model hardware revision to the retained board parser before PMIC initialization. Do not assume bootloader insertion.",
       "build_scope": "Clean coherent ARM kernel, four matching native supplier modules and board DTB compiled and checked. No deployment or physical probe/shutdown acceptance.",
       "compiled_kernel_release": "7.2.9-ereaderos-native-power2"
+    },
+    "battery_parameter_io": {
+      "patch": "patches/0031-bd71827-check-battery-parameter-io.patch",
+      "patch_sha256": "5aa18e23d2cae8dceaead3ac79311b7e319bcf60acee772628f9930cad2cec01",
+      "base_sha256": "5e52f4c4774c98abf6bf778bbae3d823dc8b7bd3778c7b89cb0b12d25058cd24",
+      "patched_sha256": "30c1578e0523de8987579e6955c0c77beaa3ab14ac219286034aa8d52b901572",
+      "scope": "Propagate battery identification and charge enable or disable transport errors before profile and table publication. Preserve successful board policy and register values.",
+      "host_function_qualified": true,
+      "host_scope": "Complete source function and real calibration tables with modeled register transport; 3840 success comparisons and six failure cases under AddressSanitizer and UndefinedBehaviorSanitizer.",
+      "native_driver_object_compiled": true,
+      "new_kernel_image_integrated": false,
+      "full_probe_qualified": false,
+      "hardware_qualified": false,
+      "rollback_claimed": false
     }
   },
   "verification_scope": [
