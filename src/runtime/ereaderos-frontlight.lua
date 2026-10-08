@@ -4,6 +4,15 @@ local M = {}
 
 function M.prepare(options)
     options = options or {}
+    local platform = os.getenv("EREADEROS_PLATFORM")
+    assert(platform == nil or platform == "" or platform == "pw4-native-v1",
+        "unsupported ereaderOS platform")
+    local native_platform = platform == "pw4-native-v1"
+    if native_platform then
+        assert(not package.loaded["device"]
+            and not package.loaded["ereaderos/pw4-native-qualified"],
+            "native device must be qualified before selection")
+    end
     assert(require("version"):getCurrentRevision() == "v2026.07.1",
         "unsupported KOReader frontlight source version")
     local ffi = require("ffi")
@@ -28,6 +37,7 @@ function M.prepare(options)
         int ereaderos_frontlight_pw4_day_get(const char *, struct ereaderos_frontlight_result *);
         int ereaderos_frontlight_pw4_day_set(const char *, int, struct ereaderos_frontlight_result *);
         int ereaderos_device_profile_qualify(const char *, struct ereaderos_device_profile *);
+        int ereaderos_device_profile_qualify_native(const char *, struct ereaderos_device_profile *);
         int ereaderos_device_profile_read_mode(int, struct ereaderos_device_mode *);
     ]]
     local native = ffi.load(options.library or "/usr/lib/ereaderos/libereaderos-frontlight.so")
@@ -40,6 +50,9 @@ function M.prepare(options)
     local profile = ffi.new("struct ereaderos_device_profile")
     trace("terminal_profile_native_begin")
     local profile_call_ok, profile_status = pcall(function()
+        if native_platform then
+            return native.ereaderos_device_profile_qualify_native(profile_root, profile)
+        end
         return native.ereaderos_device_profile_qualify(profile_root, profile)
     end)
     trace("terminal_profile_native_end")
@@ -207,6 +220,9 @@ function M.prepare(options)
         return true
     end
     PowerD.ereaderos_frontlight_prepared = true
+    if native_platform then
+        package.loaded["ereaderos/pw4-native-qualified"] = true
+    end
     return true
 end
 

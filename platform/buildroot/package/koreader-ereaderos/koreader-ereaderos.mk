@@ -72,6 +72,22 @@ define KOREADER_EREADEROS_VERIFY_POWER_PATCH
 endef
 KOREADER_EREADEROS_POST_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_POWER_PATCH
 
+
+# Select the native board only after the owned runtime qualifies it.
+define KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_SOURCE
+	printf '%s  %s\n' \
+		6cd8d964fd71f3ce6b9c4646bf9c55bdde3d7998c24eb7c9f4b6750a76537050 $(@D)/koreader/frontend/device.lua \
+		eb814f0e4d6f7f73ded728379ecf3677bce9e5c10b0fc3512f8c7c4cd176d0d6 $(@D)/koreader/frontend/device/kindle/device.lua | sha256sum -c -
+endef
+KOREADER_EREADEROS_PRE_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_SOURCE
+
+define KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_PATCH
+	printf '%s  %s\n' \
+		5586270978581014cc91cfc3c9be7e9c079fb5d90f1ed48b984b83db0c17dc9b $(@D)/koreader/frontend/device.lua \
+		58d58667d28ea56f342a49cc66fca97ee8679867661e9a63ea2989fe76a2b6dd $(@D)/koreader/frontend/device/kindle/device.lua | sha256sum -c -
+endef
+KOREADER_EREADEROS_POST_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_PATCH
+
 # The upstream bundle includes separately licensed assets and libraries.
 # Keep every upstream notice in the installed tree and list their available
 # text notices above for Buildroot legal-info. This metadata identifies the

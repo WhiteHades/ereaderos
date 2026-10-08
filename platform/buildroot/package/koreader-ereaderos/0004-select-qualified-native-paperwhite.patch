@@ -1,0 +1,26 @@
+--- a/koreader/frontend/device.lua
++++ b/koreader/frontend/device.lua
+@@ -5,6 +5,10 @@
+ local function probeDevice()
+     if isAndroid then
+         return require("device/android/device")
++    end
++
++    if package.loaded["ereaderos/pw4-native-qualified"] == true then
++        return require("device/kindle/device")
+     end
+ 
+     local kindle_test_stat = lfs.attributes("/proc/usid")
+--- a/koreader/frontend/device/kindle/device.lua
++++ b/koreader/frontend/device/kindle/device.lua
+@@ -2105,6 +2105,10 @@
+ end
+ 
+ 
++if package.loaded["ereaderos/pw4-native-qualified"] == true then
++    return KindlePaperWhite4
++end
++
+ local kindle_sn_fd = io.open("/proc/usid", "r")
+ if not kindle_sn_fd then return end
+ local kindle_sn = kindle_sn_fd:read("*line")

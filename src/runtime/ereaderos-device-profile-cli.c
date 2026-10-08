@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -29,6 +30,12 @@ int main(int argc, char **argv)
 {
     const char *root = "/";
     const char *framebuffer = "/dev/fb0";
+    const char *platform = getenv("EREADEROS_PLATFORM");
+    bool native_platform = platform != NULL && strcmp(platform, "pw4-native-v1") == 0;
+    if (platform != NULL && platform[0] != '\0' && !native_platform) {
+        fputs("ereaderos-device-profile: unsupported platform\n", stderr);
+        return 2;
+    }
     int index = 1, fd, status;
     struct ereaderos_device_profile profile;
     struct ereaderos_device_mode mode = {0};
@@ -39,7 +46,8 @@ int main(int argc, char **argv)
         else return 2;
         index += 2;
     }
-    status = ereaderos_device_profile_qualify(root, &profile);
+    status = native_platform ? ereaderos_device_profile_qualify_native(root, &profile)
+                            : ereaderos_device_profile_qualify(root, &profile);
     if (status == 0) {
         fd = open(framebuffer, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (fd < 0) {

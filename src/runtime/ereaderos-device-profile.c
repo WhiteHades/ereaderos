@@ -19,6 +19,9 @@
 
 static const unsigned char fdt_compatible[] =
     "amzn,imx6sll-rex\0fsl,imx6sll\0";
+static const unsigned char native_model[] =
+    "ereaderOS Paperwhite 4 native display development\0";
+static const unsigned char native_hwid[] = "12\0";
 static const unsigned char of_compatible[] = "ti,lm3695-backlight\0";
 static const char driver_suffix[] = "/bus/platform/drivers/lm3695-backlight";
 static const char framebuffer_id[] = "mxc_epdc_fb";
@@ -234,12 +237,35 @@ static int fail_profile(struct ereaderos_device_profile *out, int stage,
     return -1;
 }
 
+static int qualify_backlight(const char *root,
+                            struct ereaderos_device_profile *out)
+{
+    char path[PATH_MAX], sys_root[PATH_MAX];
+    struct ereaderos_frontlight_result light;
+    int length;
+    if (driver_matches(root) < 0)
+        return fail_profile(out, EREAD_PROFILE_DRIVER, errno);
+    if (make_path(root,
+            "sys/class/backlight/bl/device/of_node/compatible", path) < 0)
+        return fail_profile(out, EREAD_PROFILE_DRIVER, errno);
+    if (read_exact_file(path, of_compatible, sizeof(of_compatible) - 1) < 0)
+        return fail_profile(out, EREAD_PROFILE_DRIVER, errno);
+    length = snprintf(sys_root, sizeof(sys_root), "%s/sys", root);
+    if (length < 0 || length >= (int)sizeof(sys_root))
+        return fail_profile(out, EREAD_PROFILE_BACKLIGHT, ENAMETOOLONG);
+    if (ereaderos_frontlight_pw4_day_get(sys_root, &light) < 0)
+        return fail_profile(out, EREAD_PROFILE_BACKLIGHT,
+            light.system_errno == 0 ? EIO : light.system_errno);
+    out->frontlight_level = light.level;
+    out->frontlight_raw = light.observed_raw;
+    out->frontlight_max = 2047;
+    return 0;
+}
+
 int ereaderos_device_profile_qualify(
     const char *root, struct ereaderos_device_profile *out)
 {
-    char canonical_root[PATH_MAX], path[PATH_MAX], sys_root[PATH_MAX];
-    struct ereaderos_frontlight_result light;
-    int error;
+    char canonical_root[PATH_MAX], path[PATH_MAX];
     if (out == NULL) return -1;
     init_profile(out);
     if (root == NULL) root = "/";
@@ -262,21 +288,7 @@ int ereaderos_device_profile_qualify(
     if (read_exact_file(path, fdt_compatible, sizeof(fdt_compatible) - 1) < 0)
         return fail_profile(out, EREAD_PROFILE_DEVICE_TREE, errno);
 
-    if (driver_matches(canonical_root) < 0)
-        return fail_profile(out, EREAD_PROFILE_DRIVER, errno);
-    if (make_path(canonical_root,
-            "sys/class/backlight/bl/device/of_node/compatible", path) < 0)
-        return fail_profile(out, EREAD_PROFILE_DRIVER, errno);
-    if (read_exact_file(path, of_compatible, sizeof(of_compatible) - 1) < 0)
-        return fail_profile(out, EREAD_PROFILE_DRIVER, errno);
-
-    int sys_root_length = snprintf(sys_root, sizeof(sys_root), "%s/sys", canonical_root);
-    if (sys_root_length < 0 || sys_root_length >= (int)sizeof(sys_root))
-        return fail_profile(out, EREAD_PROFILE_BACKLIGHT, ENAMETOOLONG);
-    if (ereaderos_frontlight_pw4_day_get(sys_root, &light) < 0) {
-        error = light.system_errno == 0 ? EIO : light.system_errno;
-        return fail_profile(out, EREAD_PROFILE_BACKLIGHT, error);
-    }
+    if (qualify_backlight(canonical_root, out) < 0) return -1;
 
     out->stage = EREAD_PROFILE_OK;
     out->system_errno = 0;
@@ -286,9 +298,39 @@ int ereaderos_device_profile_qualify(
     out->led_profile = EREAD_LED_PW4_ME9_DAY;
     out->als_available = 0;
     out->cafl_available = 0;
-    out->frontlight_level = light.level;
-    out->frontlight_raw = light.observed_raw;
-    out->frontlight_max = 2047;
+    return 0;
+}
+
+int ereaderos_device_profile_qualify_native(
+    const char *root, struct ereaderos_device_profile *out)
+{
+    char canonical_root[PATH_MAX], path[PATH_MAX];
+    if (out == NULL) return -1;
+    init_profile(out);
+    if (root == NULL) root = "/";
+    if (!realpath(root, canonical_root))
+        return fail_profile(out, EREAD_PROFILE_ARGUMENT, errno);
+    if (make_path(canonical_root, "sys/firmware/devicetree/base/model", path) < 0)
+        return fail_profile(out, EREAD_PROFILE_DEVICE_TREE, errno);
+    if (read_exact_file(path, native_model, sizeof(native_model) - 1) < 0)
+        return fail_profile(out, EREAD_PROFILE_DEVICE_TREE, errno);
+    if (make_path(canonical_root,
+            "sys/firmware/devicetree/base/compatible", path) < 0)
+        return fail_profile(out, EREAD_PROFILE_DEVICE_TREE, errno);
+    if (read_exact_file(path, fdt_compatible, sizeof(fdt_compatible) - 1) < 0)
+        return fail_profile(out, EREAD_PROFILE_DEVICE_TREE, errno);
+    if (make_path(canonical_root,
+            "sys/firmware/devicetree/base/idme/hwid/value", path) < 0)
+        return fail_profile(out, EREAD_PROFILE_BOARD, errno);
+    if (read_exact_file(path, native_hwid, sizeof(native_hwid) - 1) < 0)
+        return fail_profile(out, EREAD_PROFILE_BOARD, errno);
+    if (qualify_backlight(canonical_root, out) < 0) return -1;
+    out->stage = EREAD_PROFILE_OK;
+    out->system_errno = 0;
+    out->model_code = EREAD_MODEL_PW4_0PP;
+    out->led_profile = EREAD_LED_PW4_ME9_DAY;
+    out->als_available = 0;
+    out->cafl_available = 0;
     return 0;
 }
 

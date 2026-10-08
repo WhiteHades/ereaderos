@@ -60,6 +60,12 @@ struct ereaderos_device_mode {
 [[nodiscard]] int ereaderos_device_profile_qualify(
     const char *root, struct ereaderos_device_profile *out);
 
+/* Qualifies the configured native-PW4 device-tree profile and live
+ * backlight. The configured profile does not independently prove silicon
+ * identity; image calibration admission is a separate check. */
+[[nodiscard]] int ereaderos_device_profile_qualify_native(
+    const char *root, struct ereaderos_device_profile *out);
+
 /* Read-only ioctls on a caller-owned framebuffer descriptor. The descriptor
  * remains open and owned by the caller. */
 [[nodiscard]] int ereaderos_device_profile_read_mode(
