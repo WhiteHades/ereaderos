@@ -130,8 +130,8 @@ static int draw_settings(const struct options *options, int use_level_override,
     else
         charge = "Charge status unavailable";
     if (operation_status != NULL)
-        (void)snprintf(status, sizeof(status), "%s. %s", charge,
-                       operation_status);
+        (void)snprintf(status, sizeof(status), "%s. %s", operation_status,
+                       charge);
     else
         (void)snprintf(status, sizeof(status), "%s", charge);
     for (index = 0; index < EREADEROS_ACTION_COUNT; ++index)
@@ -271,7 +271,7 @@ int main(int argc, char **argv)
                     level_override = change.level;
                     message = "Brightness unchanged";
                 } else {
-                    message = "Brightness update failed; state unavailable";
+                    message = "Brightness failed";
                 }
             }
             if (draw_settings(&options, 1, level_override, message) < 0) {
