@@ -473,6 +473,21 @@
       "full_probe_qualified": false,
       "hardware_qualified": false,
       "rollback_claimed": false
+    },
+    "startup_preflight_io": {
+      "patch": "patches/0032-bd71827-check-startup-preflight-io.patch",
+      "patch_sha256": "8fc45cda5bf5a2bf395acf8bfd4f701270542da38c8b42d0b65c920fcc8b13ec",
+      "base_sha256": "30c1578e0523de8987579e6955c0c77beaa3ab14ac219286034aa8d52b901572",
+      "patched_sha256": "5252db88df1b7562de64827a0906b7adeac1f6edcef5ac49b2da582d4155826a",
+      "scope": "Return initial DCIN input write and RTC year or configuration read errors before state interpretation and coulomb setup. Preserve successful operation order and values.",
+      "host_function_qualified": true,
+      "host_scope": "Complete selected function with modeled PMIC and downstream helpers; 1536 success comparisons, three initial transport failures and an applied write error. ASan and UBSan.",
+      "native_driver_object_compiled": true,
+      "full_probe_qualified": false,
+      "hardware_qualified": false,
+      "new_kernel_image_integrated": false,
+      "remaining_gauge_errors_covered": false,
+      "rollback_claimed": false
     }
   },
   "verification_scope": [
