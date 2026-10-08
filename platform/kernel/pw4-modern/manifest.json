@@ -488,6 +488,25 @@
       "new_kernel_image_integrated": false,
       "remaining_gauge_errors_covered": false,
       "rollback_claimed": false
+    },
+    "temperature_read_io": {
+      "patch": "patches/0033-bd71827-check-temperature-io.patch",
+      "patch_sha256": "5fc13270d2bd729cac8bd43b261cb5636cf9dc8f15a8e4885d54641c17f11551",
+      "base_sha256": "5252db88df1b7562de64827a0906b7adeac1f6edcef5ac49b2da582d4155826a",
+      "patched_sha256": "ab2f6f9b62b010b0c991ad95e12c70d61c2b9b21a20cb6d4095cc5a545139124",
+      "scope": "Separate register status from signed temperature. Propagate native sample errors, preserve failed property output, retry dependent work and retain the legacy scalar ABI with the last valid cached sample.",
+      "host_functions_qualified": true,
+      "host_scope": "Complete temperature helper, sampler, battery property and legacy accessor with modeled transport; 1589 checks. Complete work callback bodies with modeled sampler; successful trace comparisons and failed sample retry, calibration and unlock checks. AddressSanitizer and UndefinedBehaviorSanitizer.",
+      "native_driver_object_compiled": true,
+      "native_imports_unchanged": true,
+      "source_replay_qualified": true,
+      "startup_temperature_failure_runtime_qualified": false,
+      "full_probe_qualified": false,
+      "hardware_qualified": false,
+      "new_kernel_image_integrated": false,
+      "other_voltage_gauge_errors_covered": false,
+      "whole_sample_atomic": false,
+      "rollback_claimed": false
     }
   },
   "verification_scope": [
