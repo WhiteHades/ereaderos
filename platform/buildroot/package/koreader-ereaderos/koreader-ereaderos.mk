@@ -84,7 +84,7 @@ KOREADER_EREADEROS_PRE_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_
 define KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_PATCH
 	printf '%s  %s\n' \
 		5586270978581014cc91cfc3c9be7e9c079fb5d90f1ed48b984b83db0c17dc9b $(@D)/koreader/frontend/device.lua \
-		58d58667d28ea56f342a49cc66fca97ee8679867661e9a63ea2989fe76a2b6dd $(@D)/koreader/frontend/device/kindle/device.lua | sha256sum -c -
+		3dd256216ffb899687a0d2e62027e90838df625ee0efc485eba91ad2ee594618 $(@D)/koreader/frontend/device/kindle/device.lua | sha256sum -c -
 endef
 KOREADER_EREADEROS_POST_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_PATCH
 
