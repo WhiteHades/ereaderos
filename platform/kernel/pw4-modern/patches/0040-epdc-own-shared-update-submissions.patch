@@ -1,0 +1,75 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -261,6 +261,7 @@
+ 	bool stopping;
+ 	bool closing;
+ 	struct rw_semaphore callers;
++	struct rw_semaphore submissions;
+ 	bool epdc_irq_requested;
+ 	bool probe_defio_ready;
+ 	bool probe_i2c_registered;
+@@ -5067,7 +5068,7 @@
+ 	return ret;
+ }
+ 
+-static int mxc_epdc_fb_send_update_internal(struct mxcfb_update_data *upd_data,
++static int mxc_epdc_fb_send_update_owned(struct mxcfb_update_data *upd_data,
+ 				   struct fb_info *info, bool initializing)
+ {
+ 	struct mxc_epdc_fb_data *fb_data = info ?
+@@ -5122,6 +5123,24 @@
+ 		upd_data->update_marker = marker;
+ 		return mxc_epdc_fb_send_single_update(upd_data, info, initializing);
+ 	}
++}
++
++static int mxc_epdc_fb_send_update_internal(struct mxcfb_update_data *upd_data,
++				   struct fb_info *info, bool initializing)
++{
++	struct mxc_epdc_fb_data *fb_data = info ?
++		(struct mxc_epdc_fb_data *)info : g_fb_data;
++	int ret;
++
++	if (!down_read_trylock(&fb_data->submissions))
++		return -ENXIO;
++	if (READ_ONCE(fb_data->closing)) {
++		up_read(&fb_data->submissions);
++		return -ENXIO;
++	}
++	ret = mxc_epdc_fb_send_update_owned(upd_data, info, initializing);
++	up_read(&fb_data->submissions);
++	return ret;
+ }
+ 
+ static int mxc_epdc_fb_send_update(struct mxcfb_update_data *upd_data,
+@@ -5845,6 +5864,8 @@
+ 	WRITE_ONCE(fb_data->closing, true);
+ 	wake_up_interruptible(&wq);
+ 	down_write(&fb_data->callers);
++	down_write(&fb_data->submissions);
++	up_write(&fb_data->submissions);
+ 	up_write(&fb_data->callers);
+ }
+ 
+@@ -5857,8 +5878,12 @@
+ 	wake_up_interruptible(&wq);
+ 	do {
+ 		if (down_write_trylock(&fb_data->callers)) {
++			if (down_write_trylock(&fb_data->submissions)) {
++				up_write(&fb_data->submissions);
++				up_write(&fb_data->callers);
++				return 0;
++			}
+ 			up_write(&fb_data->callers);
+-			return 0;
+ 		}
+ 		msleep(1);
+ 	} while (time_before(jiffies, deadline));
+@@ -7592,6 +7617,7 @@
+ static void mxc_epdc_probe_init_async(struct mxc_epdc_fb_data *fb_data)
+ {
+ 	init_rwsem(&fb_data->callers);
++	init_rwsem(&fb_data->submissions);
+ 	mutex_init(&fb_data->info.lock);
+ 	mutex_init(&fb_data->info.mm_lock);
+ 	mutex_init(&fb_data->cpu_boost_mutex);

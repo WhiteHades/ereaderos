@@ -359,6 +359,29 @@
       "scope": "Reboot-only framebuffer caller closure. Set closing and wake callers, try the caller writer barrier until the deadline, and return before clock or register operations on timeout. Preserve the blocking remove path.",
       "model_scope": "Exact extracted helper and existing admission function with real ARM Linux rwsem, waitqueue and kthread APIs under QEMU. Four cases cover no reader, released reader, retained reader timeout and retry, and repeated close. A corrected task-reference fixture joins each worker; baseline exceeds the deadline. Kernel warnings, failed unload and host timeout reject qualification.",
       "deadline_limit": "Soft scheduling deadline; not a hard real-time guarantee. Does not close sysfs or deferred-I/O producers or prove hardware inactivity."
+    },
+    "shared_submission_ownership": {
+      "patch": "patches/0040-epdc-own-shared-update-submissions.patch",
+      "patch_sha256": "c80db3b5c59a2b72aee5f416e0e8a48444900a05d022ce42824c47a5767e0873",
+      "apply_after": "patches/0039-epdc-bound-reboot-caller-drain.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "cfbe0424cb291d66e93a135c3ba48df3b98589e6bf7911b27801288ebf01cdf5",
+          "patched_sha256": "d514f9d807579bdd85dd5e358a0a34cc7b1a78a98cb131652c8ffa346415b074"
+        }
+      },
+      "native_submission_gate_model_qualified": true,
+      "native_submission_gate_case_count": 8,
+      "native_caller_regression_case_count": 4,
+      "native_target_module_compiled": true,
+      "matched_import_crcs": 199,
+      "owned_processing_body_unchanged": true,
+      "patch_replay_exact": true,
+      "hardware_qualified": false,
+      "asynchronous_queue_and_dma_inactivity_qualified": false,
+      "scope": "A separate submissions semaphore spans the full shared sender call, including split updates and processing outside the queue lock. All existing shared entries keep their arguments. Closing rejects new calls; prior admitted senders may finish before the caller/submission writer barriers complete. Reboot uses one 2000ms deadline and releases partially acquired barriers. Normal removal still uses blocking lifetime barriers.",
+      "model_scope": "Exact wrapper and close helpers under ARM Linux/QEMU with a held/error owned-body stub, plus four original caller regressions. Covers startup-form arguments, retained sender timeout and retry, closed-call rejection, error propagation, independent caller/submission locks, removal sender drain and staggered owner release against the original deadline. The actual image-processing body is source-verified unchanged but is not exercised by this stub.",
+      "lifetime_limit": "Keep sysfs attribute removal and deferred-I/O cleanup. Submission ownership does not protect preparation before the sender call. Barrier success does not prove queued hardware work, IRQ or DMA inactivity."
     }
   },
   "power": {
