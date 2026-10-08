@@ -469,7 +469,7 @@
       "host_function_qualified": true,
       "host_scope": "Complete source function and real calibration tables with modeled register transport; 3840 success comparisons and six failure cases under AddressSanitizer and UndefinedBehaviorSanitizer.",
       "native_driver_object_compiled": true,
-      "new_kernel_image_integrated": false,
+      "new_kernel_image_integrated": true,
       "full_probe_qualified": false,
       "hardware_qualified": false,
       "rollback_claimed": false
@@ -485,7 +485,7 @@
       "native_driver_object_compiled": true,
       "full_probe_qualified": false,
       "hardware_qualified": false,
-      "new_kernel_image_integrated": false,
+      "new_kernel_image_integrated": true,
       "remaining_gauge_errors_covered": false,
       "rollback_claimed": false
     },
@@ -503,7 +503,7 @@
       "startup_temperature_failure_runtime_qualified": false,
       "full_probe_qualified": false,
       "hardware_qualified": false,
-      "new_kernel_image_integrated": false,
+      "new_kernel_image_integrated": true,
       "other_voltage_gauge_errors_covered": false,
       "whole_sample_atomic": false,
       "rollback_claimed": false
@@ -521,12 +521,38 @@
       "source_replay_qualified": true,
       "full_probe_qualified": false,
       "hardware_qualified": false,
-      "new_kernel_image_integrated": false,
+      "new_kernel_image_integrated": true,
       "whole_sample_atomic": false,
       "every_transient_edge_reported": false,
       "legacy_wake_source_timing_qualified": false,
       "counter_errors_covered": false,
       "rollback_claimed": false
+    },
+    "error_fix_kernel_integration": {
+      "patches": [
+        "patches/0031-bd71827-check-battery-parameter-io.patch",
+        "patches/0032-bd71827-check-startup-preflight-io.patch",
+        "patches/0033-bd71827-check-temperature-io.patch",
+        "patches/0034-bd71827-preserve-status-notifications.patch"
+      ],
+      "patched_power_source_sha256": "80f0ff5a80a0b0c429a63a52e52ce591af9632c1f1e535adcac688f44836be40",
+      "kernel_release": "7.2.9-ereaderos-native-display1",
+      "kernel_sha256": "ddcd40c664eb277f9c03fd334b44ca39b5e155177a6a2bd564a93abbfb7fd880",
+      "kernel_bytes": 6802744,
+      "config_sha256": "e1a138ffdaf633c000a58c1f8cb141d23747fbc151d8374d2e62b57ac73efaf1",
+      "module_symvers_sha256": "31acc11e64710fff4864a2173b00055eaa83010be6715f6373bc8c12564c2684",
+      "full_kernel_linked": true,
+      "kernel_export_crcs_unchanged": true,
+      "retained_modules": 7,
+      "module_imports_checked": 441,
+      "archive_module_bytes_verified": true,
+      "module_import_providers_retained": true,
+      "diskless_diagnostic_boot_qualified": true,
+      "boot_scope": "Complete diagnostic kernel and RAM root under modeled ARM hardware. USB networking and watchdog-owned deadline reset. Does not qualify physical boot, charging, panel or suspend.",
+      "hardware_qualified": false,
+      "physical_replacement_kernel_executed": false,
+      "clean_reproducibility_qualified": false,
+      "original_image_preserved": true
     }
   },
   "verification_scope": [
