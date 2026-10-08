@@ -1,0 +1,409 @@
+--- a/drivers/power/supply/bd71827-power.c
++++ b/drivers/power/supply/bd71827-power.c
+@@ -1547,16 +1547,20 @@
+ }
+ 
+ #ifdef __BD71827_REGMAP_H__
+-static u16 bd71827_reg_read16(struct bd71827* mfd, int reg)
+-{
+-	u16 v;
+-
+-	v = (u16)bd71827_reg_read(mfd, reg) << 8;
+-	v |= (u16)bd71827_reg_read(mfd, reg + 1) << 0;
+-	return v;
++static int bd71827_reg_read16(struct bd71827* mfd, int reg)
++{
++	int high, low;
++
++	high = bd71827_reg_read(mfd, reg);
++	if (high < 0)
++		return high;
++	low = bd71827_reg_read(mfd, reg + 1);
++	if (low < 0)
++		return low;
++	return (high << 8) | low;
+ }
+ #else
+-static u16 bd71827_reg_read16(struct bd71827* mfd, int reg)
++static int bd71827_reg_read16(struct bd71827* mfd, int reg)
+ {
+ 	union {
+ 		u16 long_type;
+@@ -1565,9 +1569,8 @@
+ 	int r;
+ 
+ 	r = regmap_bulk_read(mfd->regmap, reg, u.chars, sizeof u.chars);
+-	if (r) {
+-		return -1;
+-	}
++	if (r)
++		return r;
+ 	return be16_to_cpu(u.long_type);
+ }
+ #endif
+@@ -1657,20 +1660,24 @@
+ static int bd71827_get_init_bat_stat(struct bd71827_power *pwr)
+ {
+ 	struct bd71827 *mfd = pwr->mfd;
+-	int vcell;
+-
+-	vcell = bd71827_reg_read16(mfd, BD71827_REG_VM_OCV_PRE_U) * 1000;
+-	dev_dbg(pwr->dev, "VM_OCV_PRE = %d\n", vcell);
+-	pwr->hw_ocv1 = vcell;
+-
+-	vcell = bd71827_reg_read16(mfd, BD71827_REG_VM_OCV_PST_U) * 1000;
+-	dev_dbg(pwr->dev, "VM_OCV_PST = %d\n", vcell);
+-	pwr->hw_ocv2 = vcell;
+-
+-	vcell = bd71827_reg_read16(mfd, BD71827_REG_VM_OCV_PWRON_U) * 1000;
+-        dev_dbg(pwr->dev, "VM_OCV_PWRON = %d\n", vcell);
+-        pwr->hw_ocv_pwron = vcell;
+-
++	int pre, post, pwron;
++
++	pre = bd71827_reg_read16(mfd, BD71827_REG_VM_OCV_PRE_U);
++	if (pre < 0)
++		return pre;
++	post = bd71827_reg_read16(mfd, BD71827_REG_VM_OCV_PST_U);
++	if (post < 0)
++		return post;
++	pwron = bd71827_reg_read16(mfd, BD71827_REG_VM_OCV_PWRON_U);
++	if (pwron < 0)
++		return pwron;
++
++	pwr->hw_ocv1 = pre * 1000;
++	pwr->hw_ocv2 = post * 1000;
++	pwr->hw_ocv_pwron = pwron * 1000;
++	dev_dbg(pwr->dev, "VM_OCV_PRE = %d\n", pwr->hw_ocv1);
++	dev_dbg(pwr->dev, "VM_OCV_PST = %d\n", pwr->hw_ocv2);
++	dev_dbg(pwr->dev, "VM_OCV_PWRON = %d\n", pwr->hw_ocv_pwron);
+ 	return 0;
+ }
+ #endif
+@@ -1690,6 +1697,8 @@
+ 	tmp_vcell = 0;
+ 
+ 	tmp_vcell = bd71827_reg_read16(mfd, BD71827_REG_VM_SA_VBAT_U);
++	if (tmp_vcell < 0)
++		return tmp_vcell;
+ 
+ 	*vcell = tmp_vcell * 1000;
+ 	*curr = 0;
+@@ -1710,6 +1719,8 @@
+ 
+ 	tmp_vcell = 0;
+ 	tmp_vcell = bd71827_reg_read16(mfd, BD71827_REG_VM_SA_VBAT_U);
++	if (tmp_vcell < 0)
++		return tmp_vcell;
+ 
+ 	*vcell = tmp_vcell * 1000;
+ 
+@@ -1729,6 +1740,11 @@
+ 	tmp_curr = 0;
+ 	tmp_curr_avg = 0;
+ 	tmp_curr = bd71827_reg_read16(pwr->mfd, BD71827_REG_CC_CURCD_U);
++	if (tmp_curr < 0)
++		return tmp_curr;
++	tmp_curr_avg = bd71827_reg_read16(pwr->mfd, BD71827_REG_CC_SA_CURCD_U);
++	if (tmp_curr_avg < 0)
++		return tmp_curr_avg;
+ 	if (tmp_curr & CURDIR_Discharging) {
+ 		tmp_curr = -(tmp_curr & ~CURDIR_Discharging);
+ 	}
+@@ -1738,7 +1754,6 @@
+ 	*curr = tmp_curr * 1000;
+ #endif
+ 
+-	tmp_curr_avg = bd71827_reg_read16(pwr->mfd, BD71827_REG_CC_SA_CURCD_U);
+ 	if (tmp_curr_avg & CURDIR_Discharging) {
+ 		tmp_curr_avg = -(tmp_curr_avg & ~CURDIR_Discharging);
+ 	}
+@@ -1764,6 +1779,8 @@
+ 	tmp_vsys = 0;
+ 
+ 	tmp_vsys = bd71827_reg_read16(mfd, BD71827_REG_VM_SA_VSYS_U);
++	if (tmp_vsys < 0)
++		return tmp_vsys;
+ 
+ 	*vsys = tmp_vsys * 1000;
+ 
+@@ -1778,12 +1795,16 @@
+ static int bd71827_get_vbat_min(struct bd71827_power *pwr, int *vcell)
+ {
+ 	struct bd71827* mfd = pwr->mfd;
+-	int tmp_vcell;
++	int tmp_vcell, r;
+ 
+ 	tmp_vcell = 0;
+ 
+ 	tmp_vcell = bd71827_reg_read16(mfd, BD71827_REG_VM_SA_VBAT_MIN_U);
+-	bd71827_set_bits(pwr->mfd, BD71827_REG_VM_SA_MINMAX_CLR, VBAT_SA_MIN_CLR);
++	if (tmp_vcell < 0)
++		return tmp_vcell;
++	r = bd71827_set_bits(pwr->mfd, BD71827_REG_VM_SA_MINMAX_CLR, VBAT_SA_MIN_CLR);
++	if (r)
++		return r;
+ 
+ 	*vcell = tmp_vcell * 1000;
+ 
+@@ -1798,12 +1819,16 @@
+ static int bd71827_get_vsys_min(struct bd71827_power *pwr, int *vcell)
+ {
+ 	struct bd71827* mfd = pwr->mfd;
+-	int tmp_vcell;
++	int tmp_vcell, r;
+ 
+ 	tmp_vcell = 0;
+ 
+ 	tmp_vcell = bd71827_reg_read16(mfd, BD71827_REG_VM_SA_VSYS_MIN_U);
+-	bd71827_set_bits(pwr->mfd, BD71827_REG_VM_SA_MINMAX_CLR, VSYS_SA_MIN_CLR);
++	if (tmp_vcell < 0)
++		return tmp_vcell;
++	r = bd71827_set_bits(pwr->mfd, BD71827_REG_VM_SA_MINMAX_CLR, VSYS_SA_MIN_CLR);
++	if (r)
++		return r;
+ 
+ 	*vcell = tmp_vcell * 1000;
+ 
+@@ -1952,7 +1977,9 @@
+ {
+ 	int r, curr, volt;
+ 
+-	bd71827_get_vbat_curr(pwr, &volt, &curr);
++	r = bd71827_get_vbat_curr(pwr, &volt, &curr);
++	if (r)
++		return r;
+ 
+ 	r = bd71827_reg_read(pwr->mfd, BD71827_REG_CHG_STATE);
+ 	if (r >= 0 && curr > 0) {
+@@ -1973,11 +2000,13 @@
+ static int calibration_coulomb_counter(struct bd71827_power* pwr)
+ {
+ 	u32 bcap;
+-	int soc, ocv;
++	int soc, ocv, r;
+ 
+ #if INIT_COULOMB == BY_VBATLOAD_REG
+ 	/* Get init OCV by HW */
+-	bd71827_get_init_bat_stat(pwr);
++	r = bd71827_get_init_bat_stat(pwr);
++	if (r)
++		return r;
+ 
+ #ifdef INIT_OCV_BY_PWRON
+ 	ocv = pwr->hw_ocv_pwron;
+@@ -1987,7 +2016,9 @@
+ 
+ 	dev_dbg(pwr->dev, "ocv %d\n", ocv);
+ #elif INIT_COULOMB == BY_BAT_VOLT
+-	bd71827_calib_voltage(pwr, &ocv);
++	r = bd71827_calib_voltage(pwr, &ocv);
++	if (r)
++		return r;
+ #endif
+ 
+ 	/* Get init soc from ocv/soc table */
+@@ -2017,7 +2048,10 @@
+ {
+ 	int relax_ocv=0;
+ 
+-	relax_ocv = bd71827_reg_read16(pwr->mfd, BD71827_REG_REX_SA_VBAT_U) * 1000;
++	relax_ocv = bd71827_reg_read16(pwr->mfd, BD71827_REG_REX_SA_VBAT_U);
++	if (relax_ocv < 0)
++		return relax_ocv;
++	relax_ocv *= 1000;
+ 	dev_dbg(pwr->dev,  "%s(): relax_ocv = 0x%x\n", __func__, relax_ocv);
+ 	if (relax_ocv != 0) {
+ 		u32 bcap;
+@@ -2107,32 +2141,46 @@
+  */
+ static int bd71827_get_voltage_current(struct bd71827_power* pwr)
+ {
+-	int p_id;
+-
+-	p_id = bd71827_reg_read(pwr->mfd, BD71827_REG_PRODUCT) & PRODUCT_VERSION;
+-
+-	if (p_id == 0) { /* BD71827 */
+-		/* Read detailed vcell and current */
+-	}
+-	else { /* BD7182x */
+-		/* Read detailed vcell and current */
+-		bd71827_get_vbat(pwr, &pwr->vcell);
+-
+-		bd71827_get_current_ds_adc(pwr, &pwr->curr_sar, &pwr->curr);
+-	}
+-	/* Read detailed vsys */
+-	bd71827_get_vsys(pwr, &pwr->vsys);
+-	dev_dbg(pwr->dev,  "VM_VSYS = %d\n", pwr->vsys);
+-
+-	/* Read detailed vbat_min */
+-	bd71827_get_vbat_min(pwr, &pwr->vcell_min);
+-	dev_dbg(pwr->dev,  "VM_VBAT_MIN = %d\n", pwr->vcell_min);
+-
+-	/* Read detailed vsys_min */
+-	bd71827_get_vsys_min(pwr, &pwr->vsys_min);
+-	dev_dbg(pwr->dev,  "VM_VSYS_MIN = %d\n", pwr->vsys_min);
+-
+-	return bd71827_get_temp(pwr, &pwr->temp);
++	int p_id, r;
++	int vcell = pwr->vcell, curr_sar = pwr->curr_sar, curr = pwr->curr;
++	int vsys, vcell_min, vsys_min, temp;
++
++	p_id = bd71827_reg_read(pwr->mfd, BD71827_REG_PRODUCT);
++	if (p_id < 0)
++		return p_id;
++	p_id &= PRODUCT_VERSION;
++	if (p_id != 0) { /* BD7182x */
++		r = bd71827_get_vbat(pwr, &vcell);
++		if (r)
++			return r;
++		r = bd71827_get_current_ds_adc(pwr, &curr_sar, &curr);
++		if (r)
++			return r;
++	}
++	r = bd71827_get_vsys(pwr, &vsys);
++	if (r)
++		return r;
++	r = bd71827_get_vbat_min(pwr, &vcell_min);
++	if (r)
++		return r;
++	r = bd71827_get_vsys_min(pwr, &vsys_min);
++	if (r)
++		return r;
++	r = bd71827_get_temp(pwr, &temp);
++	if (r)
++		return r;
++
++	pwr->vcell = vcell;
++	pwr->curr_sar = curr_sar;
++	pwr->curr = curr;
++	pwr->vsys = vsys;
++	pwr->vcell_min = vcell_min;
++	pwr->vsys_min = vsys_min;
++	pwr->temp = temp;
++	dev_dbg(pwr->dev, "VM_VSYS = %d\n", vsys);
++	dev_dbg(pwr->dev, "VM_VBAT_MIN = %d\n", vcell_min);
++	dev_dbg(pwr->dev, "VM_VSYS_MIN = %d\n", vsys_min);
++	return 0;
+ }
+ 
+ /** @brief adjust coulomb counter values at relaxed state by SW
+@@ -2219,6 +2267,8 @@
+ 	int charged_coulomb_cnt;
+ 
+ 	charged_coulomb_cnt = bd71827_reg_read16(pwr->mfd, BD71827_REG_CCNTD_CHG_3);
++	if (charged_coulomb_cnt < 0)
++		return charged_coulomb_cnt;
+ 	dev_dbg(pwr->dev, "%s(): charged_coulomb_cnt = 0x%x\n", __func__, charged_coulomb_cnt);
+ 	if (charged_coulomb_cnt >= pwr->designed_cap) {
+ 		pwr->cycle++;
+@@ -2773,7 +2823,7 @@
+ static int bd71827_init_hardware(struct bd71827_power *pwr)
+ {
+ 	struct bd71827 *mfd = pwr->mfd;
+-	int r = 0, rtc_year = 0;
++	int r = 0, rtc_year = 0, restart_error;
+ 	u8 val = 0;
+ 
+ 	r = bd71827_reg_write(mfd, BD71827_REG_DCIN_CLPS, 0x36);
+@@ -2819,7 +2869,9 @@
+ 		pwr->full_cap = battery_cap;
+ 
+ 		/* Set initial Coulomb Counter by HW OCV */
+-		calibration_coulomb_counter(pwr);
++		r = calibration_coulomb_counter(pwr);
++		if (r)
++			goto restart_counter;
+ 
+ 		/* WDT_FST auto set */
+ 		bd71827_set_bits(mfd, BD71827_REG_CHG_SET1, WDT_AUTO);
+@@ -2933,7 +2985,9 @@
+ 	if (r)
+ 		return r;
+ 	dev_dbg(pwr->dev,  "Temperature = %d\n", pwr->temp);
+-	bd71827_adjust_coulomb_count(pwr);
++	r = bd71827_adjust_coulomb_count(pwr);
++	if (r)
++		return r;
+ 	bd71827_reset_coulomb_count(pwr);
+ 	pwr->coulomb_cnt = bd71827_reg_read32(mfd, BD71827_REG_CC_CCNTD_3) & 0x0FFFFFFFUL;
+ 	bd71827_calc_soc_org(pwr);
+@@ -2949,6 +3003,13 @@
+ 	pwr->relax_time = 0;
+ 
+ 	return 0;
++
++restart_counter:
++	restart_error = bd71827_set_bits(mfd, BD71827_REG_CC_CTRL, CCNTENB);
++	if (restart_error)
++		dev_err(pwr->dev, "Failed to restart coulomb counter: %d\n",
++			restart_error);
++	return r;
+ }
+ 
+ /** @brief set bd71827 battery parameters
+@@ -3178,11 +3239,13 @@
+ 
+ 	if (bd71827_get_voltage_current(pwr))
+ 		goto retry;
+-	bd71827_adjust_coulomb_count(pwr);
++	if (bd71827_adjust_coulomb_count(pwr))
++		goto retry;
+ 	bd71827_reset_coulomb_count(pwr);
+ //	bd71827_adjust_coulomb_count_sw(pwr);
+ 	bd71827_coulomb_count(pwr);
+-	bd71827_update_cycle(pwr);
++	if (bd71827_update_cycle(pwr))
++		goto retry;
+ 	bd71827_calc_full_cap(pwr);
+ 	bd71827_calc_soc_org(pwr);
+ 	bd71827_calc_soc_norm(pwr);
+@@ -3329,14 +3392,14 @@
+ 	mutex_lock(&bd_work_lock);
+ 
+ 
+-	if (bd71827_get_voltage_current(pwr)) {
+-		mutex_unlock(&bd_work_lock);
+-		return;
+-	}
+-	bd71827_adjust_coulomb_count(pwr);
++	if (bd71827_get_voltage_current(pwr))
++		goto out;
++	if (bd71827_adjust_coulomb_count(pwr))
++		goto out;
+ 	bd71827_reset_coulomb_count(pwr);
+ 	bd71827_coulomb_count(pwr);
+-	bd71827_update_cycle(pwr);
++	if (bd71827_update_cycle(pwr))
++		goto out;
+ 	bd71827_calc_full_cap(pwr);
+ 	bd71827_calc_soc_org(pwr);
+ 	bd71827_calc_soc_norm(pwr);
+@@ -3344,6 +3407,7 @@
+ 	bd71827_calc_soc_clamp(pwr);
+ 
+ 	printk(KERN_INFO "%s: clamp_soc=%d\n",__FUNCTION__, pwr->clamp_soc);
++out:
+ 	mutex_unlock(&bd_work_lock);
+ }
+ 
+@@ -3648,7 +3712,7 @@
+ 					enum power_supply_property psp, union power_supply_propval *val)
+ {
+ 	struct bd71827_power *pwr = dev_get_drvdata(psy->dev.parent);
+-	u32 vot;
++	int vot;
+ 	int ret = 0;
+ 
+ 	mutex_lock(&pwrkey_lock);
+@@ -3663,6 +3727,10 @@
+ 		break;
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+ 		vot = bd71827_reg_read16(pwr->mfd, BD71827_REG_VM_DCIN_U);
++		if (vot < 0) {
++			ret = vot;
++			break;
++		}
+ 		val->intval = 5000 * vot;		// 5 milli volt steps
+ 		break;
+ 	default:

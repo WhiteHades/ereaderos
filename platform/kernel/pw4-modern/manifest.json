@@ -553,6 +553,26 @@
       "physical_replacement_kernel_executed": false,
       "clean_reproducibility_qualified": false,
       "original_image_preserved": true
+    },
+    "word_measurement_io": {
+      "patch": "patches/0035-bd71827-check-word-measurements.patch",
+      "patch_sha256": "24b0b5b6020a376c6324d98ce4b72d898efd65f697ec01204e4eb74e11d5c5d1",
+      "base_sha256": "80f0ff5a80a0b0c429a63a52e52ce591af9632c1f1e535adcac688f44836be40",
+      "patched_sha256": "e23ab9596e1139b69503b47c4d2fd53ee241b29e78a8f0802d284df52a02e47c",
+      "scope": "Static signed word reads preserve transport errno. Stage measured caches; reject failed ADC, OCV, cycle and DCIN reads before dependent conversion or output. Cold OCV failure attempts counter restart and preserves first error. Keep preceding independent gauge operations in original order.",
+      "host_functions_qualified": true,
+      "host_scope": "Both reader branches: 196664 checks each; exhaustive word and paired current values. Complete source-extracted ADC getters, sampler, properties, relaxed OCV and cycle with modeled IO. Complete startup and work bodies with modeled contracts; 1536 startup success traces and injected errors. ASan and UBSan.",
+      "native_driver_object_compiled": true,
+      "native_imports_unchanged": true,
+      "source_replay_qualified": true,
+      "full_probe_qualified": false,
+      "hardware_qualified": false,
+      "new_kernel_image_integrated": false,
+      "software_measurement_cache_atomic": true,
+      "whole_worker_atomic": false,
+      "write16_read32_faults_covered": false,
+      "rollback_claimed": false,
+      "inactive_voltage_calibration_runtime_qualified": false
     }
   },
   "verification_scope": [
