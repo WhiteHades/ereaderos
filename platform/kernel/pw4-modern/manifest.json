@@ -336,6 +336,29 @@
       "full_driver_probe_and_dma_shutdown_qualified": false,
       "scope": "Check both shutdown clock acquisitions, prevent register writes on failure, release only acquired references and report the error.",
       "model_scope": "Exact extracted callback with host clock, MMIO and error-reporting stubs. Active-producer case deliberately remains failing; no partial-startup, hardware drain or panel proof."
+    },
+    "bounded_reboot_caller_drain": {
+      "patch": "patches/0039-epdc-bound-reboot-caller-drain.patch",
+      "patch_sha256": "8aa4de81205a17b3ba7a20f57418439172f0c121751ba330bc192b02dfbbfe40",
+      "apply_after": "patches/0038-epdc-check-reboot-clock-ownership.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "3e55e4d7952a93fde4cad46cbc6a8d8718b1ace086cca690a60045af0710d2c7",
+          "patched_sha256": "cfbe0424cb291d66e93a135c3ba48df3b98589e6bf7911b27801288ebf01cdf5"
+        }
+      },
+      "deadline_ms": 2000,
+      "native_caller_gate_model_qualified": true,
+      "native_caller_gate_case_count": 4,
+      "native_target_module_compiled": true,
+      "matched_import_crcs": 199,
+      "patch_replay_exact": true,
+      "hardware_qualified": false,
+      "all_update_producers_drained": false,
+      "full_driver_probe_and_dma_shutdown_qualified": false,
+      "scope": "Reboot-only framebuffer caller closure. Set closing and wake callers, try the caller writer barrier until the deadline, and return before clock or register operations on timeout. Preserve the blocking remove path.",
+      "model_scope": "Exact extracted helper and existing admission function with real ARM Linux rwsem, waitqueue and kthread APIs under QEMU. Four cases cover no reader, released reader, retained reader timeout and retry, and repeated close. A corrected task-reference fixture joins each worker; baseline exceeds the deadline. Kernel warnings, failed unload and host timeout reject qualification.",
+      "deadline_limit": "Soft scheduling deadline; not a hard real-time guarantee. Does not close sysfs or deferred-I/O producers or prove hardware inactivity."
     }
   },
   "power": {

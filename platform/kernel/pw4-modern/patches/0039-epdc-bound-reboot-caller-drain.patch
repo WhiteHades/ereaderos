@@ -1,0 +1,39 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -5848,6 +5848,23 @@
+ 	up_write(&fb_data->callers);
+ }
+ 
++/* Reboot refusal retains existing callers and every hardware owner. */
++static int epdc_shutdown_close_callers(struct mxc_epdc_fb_data *fb_data)
++{
++	unsigned long deadline = jiffies + msecs_to_jiffies(2000);
++
++	WRITE_ONCE(fb_data->closing, true);
++	wake_up_interruptible(&wq);
++	do {
++		if (down_write_trylock(&fb_data->callers)) {
++			up_write(&fb_data->callers);
++			return 0;
++		}
++		msleep(1);
++	} while (time_before(jiffies, deadline));
++	return -ETIMEDOUT;
++}
++
+ static int epdc_call_check_var(struct fb_var_screeninfo *var, struct fb_info *info)
+ {
+ 	struct mxc_epdc_fb_data *fb_data = (struct mxc_epdc_fb_data *)info;
+@@ -8802,6 +8819,12 @@
+ {
+ 	struct mxc_epdc_fb_data *fb_data = platform_get_drvdata(pdev);
+ 	int ret;
++
++	ret = epdc_shutdown_close_callers(fb_data);
++	if (ret) {
++		dev_err(&pdev->dev, "EPDC shutdown callers did not drain: %d\n", ret);
++		return;
++	}
+ 
+ 	/* Register access requires both references owned by this callback. */
+ 	ret = clk_prepare_enable(fb_data->epdc_clk_axi);
