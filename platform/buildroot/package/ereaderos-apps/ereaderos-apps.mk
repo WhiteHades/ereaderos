@@ -9,7 +9,7 @@ EREADEROS_APPS_SITE_METHOD = local
 EREADEROS_APPS_LICENSE = AGPL-3.0-or-later
 EREADEROS_APPS_LICENSE_FILES = AGPL-COPYING
 # BusyBox must install the standard inittab before the optional startup hook.
-EREADEROS_APPS_DEPENDENCIES = busybox ereaderos-runtime koreader-ereaderos jetbrains-mono-ereaderos
+EREADEROS_APPS_DEPENDENCIES = busybox file ereaderos-runtime koreader-ereaderos jetbrains-mono-ereaderos
 
 define EREADEROS_APPS_COPY_LICENSE
 	$(INSTALL) -D -m 0644 $(BR2_EXTERNAL_EREADEROS_PATH)/package/ereaderos-apps/COPYING \

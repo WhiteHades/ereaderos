@@ -4,6 +4,7 @@ config BR2_PACKAGE_EREADEROS_APPS
 	depends on BR2_PACKAGE_EREADEROS_RUNTIME_NATIVE_UI
 	depends on BR2_PACKAGE_KOREADER_EREADEROS
 	depends on BR2_PACKAGE_JETBRAINS_MONO_EREADEROS
+	select BR2_PACKAGE_FILE
 	help
 	  Install the existing reader and Terminal launchers and their Lua
 	  adapters and the native Home startup entrypoint. Startup requires a

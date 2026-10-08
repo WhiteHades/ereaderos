@@ -88,6 +88,17 @@ define KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_PATCH
 endef
 KOREADER_EREADEROS_POST_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_PATCH
 
+# Preserve the installed Terminal editor and reject upstream profile drift.
+define KOREADER_EREADEROS_VERIFY_TERMINAL_SOURCE
+	printf '%s  %s\n' 16cf3e8e0033df29b2326f4867620da2a42a18a05d78d7bf355f584d23ae80cb $(@D)/koreader/plugins/terminal.koplugin/profile | sha256sum -c -
+endef
+KOREADER_EREADEROS_PRE_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_TERMINAL_SOURCE
+
+define KOREADER_EREADEROS_VERIFY_TERMINAL_PATCH
+	printf '%s  %s\n' 78c845bcb893f9e4866e00c8654b2cff5292a1194a7339b1aae406a6ad62bb37 $(@D)/koreader/plugins/terminal.koplugin/profile | sha256sum -c -
+endef
+KOREADER_EREADEROS_POST_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_TERMINAL_PATCH
+
 # The upstream bundle includes separately licensed assets and libraries.
 # Keep every upstream notice in the installed tree and list their available
 # text notices above for Buildroot legal-info. This metadata identifies the

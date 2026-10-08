@@ -1,0 +1,7 @@
+Subject: [PATCH] terminal: preserve the installed editor and user overrides
+
+--- a/koreader/plugins/terminal.koplugin/profile
++++ b/koreader/plugins/terminal.koplugin/profile
+@@ -24 +24 @@
+-EDITOR="nano"
++EDITOR="${EDITOR:-vi}"
