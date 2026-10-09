@@ -20,3 +20,12 @@ config BR2_PACKAGE_EREADEROS_APPS_STARTUP
 	  A storage backend must mount /mnt/us first. Failure exits with an
 	  error rather than repeatedly restarting. This is not a recovery
 	  service or the native power supervisor.
+
+config BR2_PACKAGE_EREADEROS_APPS_PERSISTENT_STARTUP
+	bool "Use persistent-storage startup for ereaderOS Home"
+	depends on BR2_PACKAGE_EREADEROS_APPS_STARTUP
+	depends on BR2_INIT_BUSYBOX
+	default n
+	help
+	  Install the persistent-storage startup policy and wrapper. The default
+	  startup selection retains the existing direct Home startup behavior.

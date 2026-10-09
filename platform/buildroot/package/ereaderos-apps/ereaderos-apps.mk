@@ -65,11 +65,39 @@ define EREADEROS_APPS_INSTALL_TARGET_CMDS
 	fi
 endef
 
-ifeq ($(BR2_PACKAGE_EREADEROS_APPS_STARTUP),y)
-define EREADEROS_APPS_INSTALL_INIT_SYSV
-	grep -Fqx '::once:/usr/bin/ereaderos-start' $(TARGET_DIR)/etc/inittab || \
-		printf '%s\n' '::once:/usr/bin/ereaderos-start' >> $(TARGET_DIR)/etc/inittab
-endef
+ifeq ($(BR2_PACKAGE_EREADEROS_APPS_PERSISTENT_STARTUP),y)
+ifneq ($(BR2_PACKAGE_EREADEROS_APPS_STARTUP),y)
+$(error BR2_PACKAGE_EREADEROS_APPS_PERSISTENT_STARTUP requires BR2_PACKAGE_EREADEROS_APPS_STARTUP)
 endif
+endif
+
+define EREADEROS_APPS_INSTALL_INIT_SYSV
+	@set -eu; \
+	target="$(TARGET_DIR)"; \
+	has_line() { grep -Fqx "$$1" "$$2"; status=$$?; test "$$status" -le 1 || exit "$$status"; return "$$status"; }; \
+	if test "$(BR2_PACKAGE_EREADEROS_APPS_STARTUP)" != y; then \
+	  if test -e "$$target/usr/bin/ereaderos-persistent-start" || test -L "$$target/usr/bin/ereaderos-persistent-start" || \
+	     { test -f "$$target/etc/inittab" && { has_line '::once:/usr/bin/ereaderos-persistent-start' "$$target/etc/inittab" || has_line '::once:/usr/bin/ereaderos-start' "$$target/etc/inittab"; }; } || \
+	     { test -f "$$target/etc/fstab" && has_line '/dev/root / ext4 ro,noload,noauto 0 1' "$$target/etc/fstab"; }; then \
+	    echo 'ereaderos-apps: stale startup profile; use a fresh target output' >&2; exit 1; \
+	  fi; \
+	elif test "$(BR2_PACKAGE_EREADEROS_APPS_PERSISTENT_STARTUP)" != y; then \
+	  if test -e "$$target/usr/bin/ereaderos-persistent-start" || test -L "$$target/usr/bin/ereaderos-persistent-start" || \
+	     { test -f "$$target/etc/inittab" && has_line '::once:/usr/bin/ereaderos-persistent-start' "$$target/etc/inittab"; } || \
+	     { test -f "$$target/etc/fstab" && has_line '/dev/root / ext4 ro,noload,noauto 0 1' "$$target/etc/fstab"; }; then \
+	    echo 'ereaderos-apps: stale persistent startup profile; use a fresh target output' >&2; exit 1; \
+	  fi; \
+	fi; \
+	if test "$(BR2_PACKAGE_EREADEROS_APPS_STARTUP)" = y; then \
+	  if test "$(BR2_PACKAGE_EREADEROS_APPS_PERSISTENT_STARTUP)" = y; then \
+	    $(INSTALL) -D -m 0644 $(BR2_EXTERNAL_EREADEROS_PATH)/package/ereaderos-apps/persistent/etc/inittab "$$target/etc/inittab" && \
+	    $(INSTALL) -D -m 0644 $(BR2_EXTERNAL_EREADEROS_PATH)/package/ereaderos-apps/persistent/etc/fstab "$$target/etc/fstab" && \
+	    $(INSTALL) -D -m 0755 $(BR2_EXTERNAL_EREADEROS_PATH)/package/ereaderos-apps/persistent/usr/bin/ereaderos-persistent-start "$$target/usr/bin/ereaderos-persistent-start"; \
+	  else \
+	    has_line '::once:/usr/bin/ereaderos-start' "$$target/etc/inittab" || \
+	      printf '%s\n' '::once:/usr/bin/ereaderos-start' >> "$$target/etc/inittab"; \
+	  fi; \
+	fi
+endef
 
 $(eval $(generic-package))
