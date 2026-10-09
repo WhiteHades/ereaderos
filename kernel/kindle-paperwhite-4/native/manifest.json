@@ -20,6 +20,19 @@
       ],
       "verification_scope": "Configured kernel state readback and modeled ARM reset paths; physical timer and reset wiring require device evidence.",
       "hardware_qualified": false
+    },
+    "busy_wait_timeout": {
+      "patch": "patches/0047-imx-bound-clock-busy-wait.patch",
+      "patch_sha256": "7778274fc70b7c8c2a04549b0e128ac10fa23235ca908e2597ead4866736a6a7",
+      "source": "drivers/clk/imx/clk-busy.c",
+      "base_sha256": "dc29b03d0c0a7ef54a107eacb990927b138faacf0919a16b276e0aa9a87734a4",
+      "patched_sha256": "5246da722b2fc7fb1121518f381af385ab32199409c432ae3bbaa1f792d94270",
+      "primitive": "readl_relaxed_poll_timeout_atomic",
+      "delay_us": 0,
+      "timeout_us": 10000,
+      "hard_wall_clock_deadline": false,
+      "verification_scope": "Frozen timer regression reproduced in host model; 13 behavior checks and ARM object compilation passed. Full kernel execution and device timing are not qualified.",
+      "hardware_qualified": false
     }
   },
   "board": {

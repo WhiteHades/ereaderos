@@ -1,0 +1,26 @@
+--- a/drivers/clk/imx/clk-busy.c
++++ b/drivers/clk/imx/clk-busy.c
+@@ -9,19 +9,16 @@
+ #include <linux/clk-provider.h>
+ #include <linux/io.h>
+ #include <linux/slab.h>
+-#include <linux/jiffies.h>
++#include <linux/iopoll.h>
+ #include <linux/err.h>
+ #include "clk.h"
+ 
+ static int clk_busy_wait(void __iomem *reg, u8 shift)
+ {
+-	unsigned long timeout = jiffies + msecs_to_jiffies(10);
++	u32 val;
+ 
+-	while (readl_relaxed(reg) & (1 << shift))
+-		if (time_after(jiffies, timeout))
+-			return -ETIMEDOUT;
+-
+-	return 0;
++	return readl_relaxed_poll_timeout_atomic(reg, val, !(val & BIT(shift)),
++					0, 10000);
+ }
+ 
+ struct clk_busy_divider {
