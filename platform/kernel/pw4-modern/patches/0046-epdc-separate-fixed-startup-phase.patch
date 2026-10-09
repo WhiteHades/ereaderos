@@ -1,0 +1,41 @@
+--- a/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
++++ b/drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c
+@@ -6062,7 +6062,7 @@
+ 		return false;
+ }
+ 
+-/* Both events belong to the same freshly armed mode0 submission. */
++/* Fresh LUT completion ends fixed mode0, not panel readiness or DMA ownership. */
+ static bool epdc_handle_init_irq(struct mxc_epdc_fb_data *fb_data)
+ {
+ 	if (!READ_ONCE(fb_data->in_init))
+@@ -6080,9 +6080,6 @@
+ 		epdc_lut_complete_intr(fb_data->rev, 0, false);
+ 		epdc_clear_lut_complete_irq(fb_data->rev, 0);
+ 		set_bit(1, &fb_data->init_irqs);
+-	}
+-	if (READ_ONCE(fb_data->init_irqs) == (BIT(0) | BIT(1))) {
+-		WRITE_ONCE(fb_data->in_init, false);
+ 		complete(&fb_data->mode0_done);
+ 	}
+ 	return true;
+@@ -6868,10 +6865,18 @@
+ 		WRITE_ONCE(fb_data->hw_init_error, -ETIMEDOUT);
+ 		return -ETIMEDOUT;
+ 	}
+-	if (epdc_is_lut_active(0) || epdc_is_working_buffer_busy()) {
++	/* Retain init IRQ ownership until pending causes have been drained. */
++	epdc_working_buf_intr(false);
++	epdc_lut_complete_intr(fb_data->rev, 0, false);
++	synchronize_irq(fb_data->epdc_irq);
++	epdc_clear_working_buf_irq();
++	epdc_clear_lut_complete_irq(fb_data->rev, 0);
++	/* Admission guards only; the caller still owns all controller memory. */
++	if (epdc_is_working_buffer_busy() || epdc_any_luts_active(fb_data->rev)) {
+ 		WRITE_ONCE(fb_data->hw_init_error, -EIO);
+ 		return -EIO;
+ 	}
++	WRITE_ONCE(fb_data->in_init, false);
+ 	return 0;
+ }
+ 

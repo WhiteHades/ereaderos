@@ -297,7 +297,8 @@
       "full_image_recipe_ready": false,
       "scope": "Fresh WB and LUT startup completion; bounded error return; normal update admission after first refresh; latched post-submission error blocks waveform replacement; serialized mode initialization; panel error propagation with failed startup resources bound.",
       "model_scope": "Exact extracted kernel functions; modeled controller, interrupt and framebuffer effects; real pthread mode mutex with one bounded concurrent schedule; sanitizer-tested waveform consumers. Native ARM compile and exact symbol CRC checks. No silicon memory drain, physical panel, removal or independent boot qualification.",
-      "failure_recovery_limit": "Post-submission fault remains latched; no unsafe waveform retry. Full controller stop and recovery contract is separate."
+      "failure_recovery_limit": "Post-submission fault remains latched; no unsafe waveform retry. Full controller stop and recovery contract is separate.",
+      "completion_rule_superseded_by": "fixed_mode_startup_phase"
     },
     "startup_state_diagnostic": {
       "patch": "patches/0030-epdc-report-startup-state.patch",
@@ -442,7 +443,31 @@
       "new_compiler_warnings": 0,
       "patch_replay_exact": true,
       "hardware_qualified": false,
-      "actual_timeout_cause_proven": false
+      "actual_timeout_cause_proven": false,
+      "completion_rule_superseded_by": "fixed_mode_startup_phase"
+    },
+    "fixed_mode_startup_phase": {
+      "patch": "patches/0046-epdc-separate-fixed-startup-phase.patch",
+      "patch_sha256": "fbce8741c81d2af5f42b71b2f33c476f236b188c0e71f53234818dd390efddc4",
+      "apply_after": "patches/0045-epdc-handle-initial-underrun-and-report-timeout.patch",
+      "files": {
+        "drivers/video/fbdev/mxc/mxc_epdc_v2_fb.c": {
+          "base_sha256": "034adce0cd6843e07ee0bb8b70702673ca3f09829d4a9f46dcf29b269149880f",
+          "patched_sha256": "f1375d167f3769ab504785cd854ec7f2b932fb0331d89a0e6d62447ca68948fc"
+        }
+      },
+      "scope": "Fresh LUT0 completes the fixed mode0 phase. The waiter retains initialization IRQ ownership through mask, synchronize, clear and working-buffer/all64 LUT admission checks. The separate normal initial full refresh still gates hardware readiness.",
+      "fresh_wb_required_for_fixed_mode0": false,
+      "mode0_completion_is_panel_success": false,
+      "normal_irq_and_marker_handlers_unchanged": true,
+      "dma_owner_and_teardown_changes": false,
+      "host_case_count": 33,
+      "native_target_module_compiled": true,
+      "matched_import_crcs": 200,
+      "new_compiler_warnings": 0,
+      "patch_replay_exact": true,
+      "hardware_qualified": false,
+      "model_scope": "Exact source functions with modeled MMIO, bounded interrupt ordering and normal marker outcomes. No silicon drain or visible pixel qualification."
     }
   },
   "power": {
