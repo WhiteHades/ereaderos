@@ -3,7 +3,7 @@ set -eu
 
 fail()
 {
-	echo "kindle_pw4 post-build: $*" >&2
+	echo "kindle-paperwhite-4 post-build: $*" >&2
 	exit 1
 }
 
