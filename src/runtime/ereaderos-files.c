@@ -88,7 +88,7 @@ static int parse_options(int argc, char **argv, struct options *options)
     memset(options, 0, sizeof(*options));
     options->reader = "/usr/bin/ereaderos-reader";
     options->session = "/usr/bin/ereaderos-session";
-    options->input = "/dev/input/event2";
+    options->input = NULL;
     options->root = "/mnt/us/documents";
     for (index = 1; index < argc; ++index) {
         const char *argument = argv[index];

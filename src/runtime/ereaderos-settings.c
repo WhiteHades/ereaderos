@@ -31,7 +31,7 @@ static int parse_options(int argc, char **argv, struct options *options)
 {
     int index;
     memset(options, 0, sizeof(*options));
-    options->input = "/dev/input/event2";
+    options->input = NULL;
     for (index = 1; index < argc; index += 2) {
         const char *key = argv[index];
         const char *value;

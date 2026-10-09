@@ -33,7 +33,7 @@ static int parse_options(int argc, char **argv, struct options *o)
     int i;
     memset(o, 0, sizeof(*o));
     o->session = "/usr/bin/ereaderos-session";
-    o->input = "/dev/input/event2";
+    o->input = NULL;
     o->library = "/mnt/us/documents";
     for (i = 1; i < argc; i += 2) {
         const char *key = argv[i], *value;

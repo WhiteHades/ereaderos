@@ -61,18 +61,70 @@ int ereaderos_input_sync(int replay, const struct ereaderos_input *input,
     return 0;
 }
 
+static int input_is_goodix(int fd)
+{
+    struct stat info;
+    char name[128] = {0};
+    int count;
+
+    if (fstat(fd, &info) < 0) return -1;
+    if (!S_ISCHR(info.st_mode)) { errno = ENODEV; return -1; }
+    count = ioctl(fd, EVIOCGNAME(sizeof(name)), name);
+    if (count < 0) return -1;
+    if (count <= 0 || count > (int)sizeof(name) ||
+        strnlen(name, sizeof(name)) + 1 != (size_t)count) {
+        errno = ENODEV;
+        return -1;
+    }
+    return !strcmp(name, "goodix-ts") ||
+           !strcmp(name, "Goodix Capacitive TouchScreen");
+}
+
+static int input_find_goodix(void)
+{
+    int selected = -1;
+
+    for (int event = 0; event < 8; ++event) {
+        char path[32];
+        int fd, match;
+        (void)snprintf(path, sizeof(path), "/dev/input/event%d", event);
+        fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) {
+            if (errno == ENOENT) continue;
+            goto fail;
+        }
+        match = input_is_goodix(fd);
+        if (match < 0 || (match && selected >= 0)) {
+            int saved = match < 0 ? errno : ENODEV;
+            (void)close(fd);
+            errno = saved;
+            goto fail;
+        }
+        if (match) selected = fd;
+        else if (close(fd) < 0) goto fail;
+    }
+    if (selected < 0) errno = ENODEV;
+    return selected;
+fail:
+    {
+        int saved = errno;
+        if (selected >= 0) (void)close(selected);
+        errno = saved;
+    }
+    return -1;
+}
+
 int ereaderos_input_open(const char *path, int replay,
                          struct ereaderos_input *input,
                          struct ereaderos_touch *touch)
 {
     struct input_absinfo x, y, slots;
-    char name[128] = {0};
-    input->fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (input->fd < 0) return -1;
 #ifdef EREADEROS_REPLAY
     if (replay) {
         struct stat info;
         char old[512];
+        input->fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (input->fd < 0) return -1;
         if (fstat(input->fd, &info) < 0 || !S_ISFIFO(info.st_mode)) {
             errno = EINVAL;
             goto fail;
@@ -87,16 +139,24 @@ int ereaderos_input_open(const char *path, int replay,
 #else
     (void)replay;
 #endif
-    if (ioctl(input->fd, EVIOCGNAME(sizeof(name)), name) < 0 ||
-        (strcmp(name, "goodix-ts") &&
-         strcmp(name, "Goodix Capacitive TouchScreen")) ||
-        ioctl(input->fd, EVIOCGABS(ABS_MT_SLOT), &slots) < 0 ||
+    input->fd = path ? open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
+                     : input_find_goodix();
+    if (input->fd < 0) return -1;
+    if (path) {
+        int match = input_is_goodix(input->fd);
+        if (match <= 0) {
+            if (match == 0) errno = ENODEV;
+            goto fail;
+        }
+    }
+    if (ioctl(input->fd, EVIOCGABS(ABS_MT_SLOT), &slots) < 0 ||
         ioctl(input->fd, EVIOCGABS(ABS_MT_POSITION_X), &x) < 0 ||
         ioctl(input->fd, EVIOCGABS(ABS_MT_POSITION_Y), &y) < 0 ||
         slots.minimum != 0 || slots.maximum < 0 ||
         slots.maximum >= EREADEROS_TOUCH_SLOTS ||
-        x.minimum != 0 || x.maximum != 1072 ||
-        y.minimum != 0 || y.maximum != 1448) {
+        x.minimum != 0 || y.minimum != 0 ||
+        ((x.maximum != 1072 || y.maximum != 1448) &&
+         (x.maximum != 1071 || y.maximum != 1447))) {
         errno = ENODEV;
         goto fail;
     }

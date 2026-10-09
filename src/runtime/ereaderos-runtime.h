@@ -11,6 +11,11 @@ struct ereaderos_input {
 };
 
 double ereaderos_now(void);
+/* NULL selects exactly one named Goodix among event0..7; keep its opened fd.
+ * A supplied path selects only that device. Production nodes must be character
+ * devices without a final symlink. Replay retains the explicit FIFO path.
+ * Slots and the exact legacy/modern axis pair must validate before state sync.
+ * The caller supplies a fresh input with fd=-1 and owns a successful fd. */
 int ereaderos_input_open(const char *path, int replay,
                          struct ereaderos_input *input,
                          struct ereaderos_touch *touch);
