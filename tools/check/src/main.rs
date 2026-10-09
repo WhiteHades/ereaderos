@@ -352,7 +352,7 @@ fn adapter_job(name: &str, root: &Path, output: &Path, expected_sha: &str) -> Re
             name.into(),
             "--root".into(),
             text(root)?,
-            "--plan-sha".into(),
+            if name == "structure" { "--expected-catalog-sha" } else { "--plan-sha" }.into(),
             expected_sha.into(),
             "--output".into(),
             text(&output.join("image-output"))?,
@@ -402,7 +402,7 @@ fn fixture_job(name: &str, output: &Path) -> Result<Job, String> {
     })
 }
 fn supported(name: &str) -> bool {
-    if matches!(name, "preflight" | "image-inspect") {
+    if matches!(name, "preflight" | "image-inspect" | "structure") {
         return true;
     }
     #[cfg(feature = "e2e-fixtures")]
@@ -430,6 +430,15 @@ struct Options {
     output: PathBuf,
     check: Option<String>,
     plan_sha: String,
+    catalog_sha: Option<String>,
+}
+impl Options {
+    fn identity_fields(&self) -> String {
+        match &self.catalog_sha {
+            Some(sha) => format!("\"expected_plan_sha256\":null,\"expected_catalog_sha256\":{}", quoted(sha)),
+            None => format!("\"expected_plan_sha256\":{}", quoted(&self.plan_sha)),
+        }
+    }
 }
 fn empty_owned_output(output: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(output).map_err(|e| e.to_string())?;
@@ -475,11 +484,14 @@ fn namespace_marker() -> Result<bool, String> {
     Ok(true)
 }
 fn failure_receipt(opt: &Options, phase: &str, error: &str) -> Result<(), String> {
-    let report = format!("{{\"schema\":\"ereaderos.local-ci-result.v1\",\"scope\":\"curated-active-host\",\"phase\":{},\"expected_plan_sha256\":{},\"passed\":false,\"status\":\"failed\",\"jobs\":[],\"errors\":[{}],\"physical_qualification\":false,\"publication_approved\":false}}\n", quoted(phase), quoted(&opt.plan_sha), quoted(error));
+    let report = format!("{{\"schema\":\"ereaderos.local-ci-result.v1\",\"scope\":{},\"phase\":{},{},\"passed\":false,\"status\":\"failed\",\"jobs\":[],\"errors\":[{}],\"physical_qualification\":false,\"publication_approved\":false}}\n", quoted(if opt.catalog_sha.is_some() { "catalog-structure-host" } else { "curated-active-host" }), quoted(phase), opt.identity_fields(), quoted(error));
     exclusive(&opt.output.join("report.json"), report.as_bytes())
 }
 fn outer_launch(args: &[String], opt: &Options) -> Result<i32, String> {
     let identity = local_identity().and_then(|_| {
+        if let Some(sha) = &opt.catalog_sha {
+            return check_file(&opt.root.join("build/catalog.json"), sha, None);
+        }
         check_file(&opt.root.join("scripts/assemble_native_image.py"), RECIPE_SHA, None)?;
         check_file(&opt.root.join("build/kindle-paperwhite-4/inputs/plan.json"), &opt.plan_sha, None)
     });
@@ -547,6 +559,7 @@ fn options(args: &[String], inner: bool) -> Result<Options, String> {
     let mut output = None;
     let mut check = None;
     let mut plan_sha = None;
+    let mut catalog_sha = None;
     for pair in args[1..].chunks(2) {
         if pair.len() != 2 || !seen.insert(&pair[0]) {
             return Err("missing or duplicate option".into());
@@ -562,6 +575,14 @@ fn options(args: &[String], inner: bool) -> Result<Options, String> {
                 }
                 plan_sha = Some(pair[1].clone());
             }
+            "--expected-catalog-sha" => {
+                if pair[1].len() != 64
+                    || !pair[1].bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+                {
+                    return Err("expected lowercase64hex catalog SHA".into());
+                }
+                catalog_sha = Some(pair[1].clone());
+            }
             "--profile" => {
                 if pair[1] != "active" {
                     return Err("unknown profile".into());
@@ -576,7 +597,10 @@ fn options(args: &[String], inner: bool) -> Result<Options, String> {
             _ => return Err("unknown option".into()),
         }
     }
-    if plan_sha.is_none() || (seen.contains(&String::from("--profile")) && check.is_some()) {
+    let structure = check.as_deref() == Some("structure");
+    if (structure && (catalog_sha.is_none() || plan_sha.is_some()))
+        || (!structure && (plan_sha.is_none() || catalog_sha.is_some()))
+        || (seen.contains(&String::from("--profile")) && check.is_some()) {
         return Err("expected plan SHA and one selection".into());
     }
     let output = output.ok_or("--output required")?;
@@ -598,13 +622,14 @@ fn options(args: &[String], inner: bool) -> Result<Options, String> {
         root,
         output,
         check,
-        plan_sha: plan_sha.ok_or("expected plan SHA")?,
+        plan_sha: plan_sha.unwrap_or_default(),
+        catalog_sha,
     })
 }
 fn execute(args: &[String]) -> Result<i32, String> {
     if args == ["list"] {
         println!(
-            "preflight: early registered source/input/tool identity; defers full stage/archive\nimage-inspect: current full image/ABI/module closure, host only\nnot-enrolled: compiler/client builds, bootstrap suites, device, installer, suspend, deployment, history"
+            "preflight: early registered source/input/tool identity; defers full stage/archive\nimage-inspect: current full image/ABI/module closure, host only\nstructure: catalog/profile/layout/input pins, host only; no build or boot execution\nnot-enrolled: compiler/client builds, bootstrap suites, device, installer, suspend, deployment, history"
         );
         return Ok(0);
     }
@@ -625,6 +650,8 @@ fn execute(args: &[String]) -> Result<i32, String> {
     let selected = opt.check.clone().unwrap_or_else(|| "active".into());
     let names = if fixture {
         vec![selected.as_str()]
+    } else if selected == "structure" {
+        vec!["structure"]
     } else if selected == "preflight" {
         vec!["preflight"]
     } else {
@@ -640,10 +667,10 @@ fn execute(args: &[String]) -> Result<i32, String> {
         let job = if fixture {
             fixture_job(name, &opt.output)
         } else {
-            adapter_job(name, &opt.root, &opt.output, &opt.plan_sha)
+            adapter_job(name, &opt.root, &opt.output, opt.catalog_sha.as_deref().unwrap_or(&opt.plan_sha))
         };
         #[cfg(not(feature = "e2e-fixtures"))]
-        let job = adapter_job(name, &opt.root, &opt.output, &opt.plan_sha);
+        let job = adapter_job(name, &opt.root, &opt.output, opt.catalog_sha.as_deref().unwrap_or(&opt.plan_sha));
         match job.and_then(|j| run_job(j, index, &opt.output)) {
             Ok(row) => {
                 passed = row.passed;
@@ -664,15 +691,17 @@ fn execute(args: &[String]) -> Result<i32, String> {
         errors.push(e);
     }
     let report = format!(
-        "{{\"schema\":\"ereaderos.local-ci-result.v1\",\"scope\":{},\"selection\":{},\"root\":{},\"expected_plan_sha256\":{},\"adapter_sha256\":{},\"status\":{},\"passed\":{},\"elapsed_ms\":{},\"execution\":\"sequential-fail-fast\",\"jobs\":[{}],\"errors\":{},\"not_enrolled\":[\"compiler/client builds\",\"bootstrap suites\",\"device\",\"installer\",\"suspend\",\"deployment\",\"unregistered history\"],\"physical_qualification\":false,\"publication_approved\":false}}\n",
-        quoted(if fixture {
+        "{{\"schema\":\"ereaderos.local-ci-result.v1\",\"scope\":{},\"selection\":{},\"root\":{},{},\"adapter_sha256\":{},\"status\":{},\"passed\":{},\"elapsed_ms\":{},\"execution\":\"sequential-fail-fast\",\"jobs\":[{}],\"errors\":{},\"not_enrolled\":[\"compiler/client builds\",\"bootstrap suites\",\"device\",\"installer\",\"suspend\",\"deployment\",\"unregistered history\"],\"physical_qualification\":false,\"publication_approved\":false}}\n",
+        quoted(if selected == "structure" {
+            "catalog-structure-host"
+        } else if fixture {
             "process-boundary-fixture"
         } else {
             "curated-active-host"
         }),
         quoted(&selected),
         quoted(&text(&opt.root)?),
-        quoted(&opt.plan_sha),
+        opt.identity_fields(),
         quoted(ADAPTER_SHA.trim()),
         quoted(if passed { "passed" } else { "failed" }),
         passed,
