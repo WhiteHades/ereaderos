@@ -1,0 +1,11 @@
+[package]
+name = "ereaderos-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+e2e-fixtures = []
+
+[profile.release]
+panic = "abort"
