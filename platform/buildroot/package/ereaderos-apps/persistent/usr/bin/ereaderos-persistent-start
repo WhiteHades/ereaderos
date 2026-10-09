@@ -40,9 +40,51 @@ case "$mode" in 600|640|644) ;; *) die device-record-mode ;; esac
 [ "$(bb wc -l < "$DEVICES")" -eq 1 ] || die device-record-lines
 read -r SYSTEM DATA PARENT LOOP EXTRA < "$DEVICES" || die device-record-read
 [ -z "$EXTRA" ] || die device-record-fields
-for path in "$SYSTEM" "$DATA" "$PARENT"; do
+for path in "$DATA" "$PARENT"; do
     case "$path" in /dev/mmcblk[0-9]|/dev/mmcblk[0-9]p[0-9]|/dev/mmcblk[0-9]p[0-9][0-9]) ;; *) die device-path ;; esac
 done
+PROFILE=/run/ereaderos-staged-system.profile
+case "$SYSTEM" in
+    /dev/loop1)
+        [ -f "$PROFILE" ] && [ ! -L "$PROFILE" ] || die staged-profile
+        [ "$(bb stat -c '%u:%g:%a:%h' "$PROFILE")" = 0:0:600:1 ] || die staged-profile-metadata
+        PROFILE_ID=$(bb stat -c '%d:%i:%s' "$PROFILE") || die staged-profile-identity
+        [ "$(bb stat -c '%s' "$PROFILE")" -le 256 ] || die staged-profile-size
+        [ "$(bb wc -l < "$PROFILE")" = 1 ] || die staged-profile-lines
+        record=$(bb cat "$PROFILE") || die staged-profile-read
+        [ "$(bb stat -c '%s' "$PROFILE")" = "$((${#record} + 1))" ] || die staged-profile-termination
+        read -r SCHEMA SYSTEM_LOOP BACKING HASH FILE_DEV FILE_INO FILE_SIZE EXTRA < "$PROFILE" || die staged-profile-read
+        [ "$(bb stat -c '%d:%i:%s' "$PROFILE")" = "$PROFILE_ID" ] || die staged-profile-identity
+        [ -z "$EXTRA" ] && [ "$SCHEMA" = ereaderos-staged-system.v1 ] && [ "$SYSTEM_LOOP" = "$SYSTEM" ] || die staged-profile-grammar
+        [ "$LOOP" = /dev/loop0 ] && [ "$BACKING" = /mnt/us/.ereaderos/system.ext4 ] || die staged-profile-path
+        [ "${#HASH}" = 64 ] && [ "$FILE_SIZE" = 536870912 ] || die staged-profile-pin
+        case "$HASH" in *[!0-9a-f]*) die staged-profile-pin ;; esac
+        for number in "$FILE_DEV" "$FILE_INO"; do
+            case "$number" in ''|*[!0-9]*|0*|?????????????????????*) die staged-profile-number ;; esac
+        done
+        [ "$record" = "ereaderos-staged-system.v1 $SYSTEM_LOOP $BACKING $HASH $FILE_DEV $FILE_INO $FILE_SIZE" ] || die staged-profile-grammar
+        for parent in /mnt /mnt/us /mnt/us/.ereaderos; do
+            [ -d "$parent" ] && [ ! -L "$parent" ] || die staged-image-parent
+            [ "$(bb readlink -f "$parent")" = "$parent" ] || die staged-image-parent
+        done
+        [ -f "$BACKING" ] && [ ! -L "$BACKING" ] || die staged-image
+        [ "$(bb readlink -f "$BACKING")" = "$BACKING" ] || die staged-image
+        [ "$(bb stat -c '%h' "$BACKING")" = 1 ] || die staged-image
+        IMAGE_ID=$FILE_DEV:$FILE_INO:$FILE_SIZE
+        [ "$(bb stat -c '%d:%i:%s' "$BACKING")" = "$IMAGE_ID" ] || die staged-image-identity
+        digest=$(bb sha256sum "$BACKING") || die staged-image-hash
+        [ "${digest%% *}" = "$HASH" ] || die staged-image-hash
+        [ "$(bb stat -c '%d:%i:%s' "$BACKING")" = "$IMAGE_ID" ] || die staged-image-identity
+        [ "$(bb losetup "$SYSTEM")" = "$SYSTEM: 0 $BACKING" ] || die staged-system-backing
+        [ "$(bb cat /sys/class/block/loop1/loop/offset)" = 0 ] || die staged-system-offset
+        [ "$(bb cat /sys/class/block/loop1/ro)" = 1 ] || die staged-system-ro
+        [ "$(bb cat /sys/class/block/loop1/size)" = 1048576 ] || die staged-system-size
+        ;;
+    *)
+        # Original direct-partition admission remains exact within this branch.
+        case "$SYSTEM" in /dev/mmcblk[0-9]|/dev/mmcblk[0-9]p[0-9]|/dev/mmcblk[0-9]p[0-9][0-9]) ;; *) die device-path ;; esac
+        ;;
+esac
 case "$LOOP" in /dev/loop[0-9]) ;; *) die loop-path ;; esac
 [ "$SYSTEM" != "$DATA" ] && [ "$SYSTEM" != "$PARENT" ] && [ "$DATA" != "$PARENT" ] || die device-alias
 for path in "$SYSTEM" "$DATA" "$PARENT" "$LOOP"; do
