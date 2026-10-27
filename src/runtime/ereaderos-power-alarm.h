@@ -46,13 +46,13 @@ enum {
 void ereaderos_power_alarm_init(struct ereaderos_power_alarm *alarm);
 
 /* Caller owns initialized storage and exclusive RTC alarm ownership. The
- * lease arms only PW4 rtc1 SNVS wakealarm; it does not issue suspend or prove
+ * lease arms only replacement-kernel PW4 rtc0 SNVS wakealarm; it does not issue suspend or prove
  * that the board wakes from suspend. Root defaults to /sys. Qualification
  * roots use the same openat-based native I/O. The caller supplies a unique,
- * nonzero transaction token and a delay in the documented range. rtc1 time is
- * near uptime, so only a relative delay is accepted.
+ * nonzero transaction token and a delay in the documented range. Only relative
+ * delays are accepted; deadlines use the verified RTC's own epoch.
  *
- * The module pins the root and rtc1 directories for each call, checks their
+ * The module pins the root and rtc0 directories for each call, checks their
  * identities across arm/cancel, and retains no descriptors or heap memory.
  * The caller must keep the trusted tree stable and serialize calls. Do not
  * reinitialize an occupied lease. A failed actuator write retains an

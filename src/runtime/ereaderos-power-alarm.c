@@ -11,9 +11,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static const char rtc_name[] = "20cc000.snvs:snvs-r";
+static const char rtc_name[] = "snvs_rtc 20cc000.snvs:snvs-rtc-lp";
 static const char rtc_path[] =
-    "/sys/devices/soc0/soc/2000000.aips-bus/20cc000.snvs/20cc000.snvs:snvs-rtc-lp/rtc/rtc1";
+    "/sys/devices/platform/soc/2000000.bus/20cc000.snvs/20cc000.snvs:snvs-rtc-lp/rtc/rtc0";
 
 struct rtc_paths {
     int root_fd;
@@ -82,7 +82,7 @@ static enum ereaderos_power_alarm_error open_rtc(const char *root,
     paths->root_fd = open(root_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (paths->root_fd < 0 || fstat(paths->root_fd, &paths->root_stat) != 0 ||
         !S_ISDIR(paths->root_stat.st_mode)) return EREAD_POWER_ALARM_ROOT;
-    paths->rtc_fd = openat(paths->root_fd, "class/rtc/rtc1",
+    paths->rtc_fd = openat(paths->root_fd, "class/rtc/rtc0",
                            O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (paths->rtc_fd < 0 || fstat(paths->rtc_fd, &paths->rtc_stat) != 0 ||
         !S_ISDIR(paths->rtc_stat.st_mode)) return EREAD_POWER_ALARM_HARDWARE;
