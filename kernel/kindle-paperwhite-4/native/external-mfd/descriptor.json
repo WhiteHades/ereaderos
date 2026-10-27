@@ -1,0 +1,20 @@
+{
+  "patch": {
+    "bytes": 6659,
+    "path": "kernel/kindle-paperwhite-4/native/patches/0048-bd71827-check-system-sleep.patch",
+    "sha256": "3a7853942e652a7ddd74d3fb7d00b99ffbeb6047ba52a20a44c87ecc5a79c650"
+  },
+  "patched_source": {
+    "bytes": 17214,
+    "path": "bd71827.c",
+    "sha256": "b58f66ff7cc7c23c50211583f5071f6085295c004b0b30e2a2ef37afde66d210"
+  },
+  "source": {
+    "manifest": {
+      "bytes": 386,
+      "path": "kernel/kindle-paperwhite-4/native/external-mfd/source-inventory.json",
+      "sha256": "dd64d03195d838595ea88a5a619ad13dcc2bf4633a555fe1e314076703852b52"
+    },
+    "path": "kernel/kindle-paperwhite-4/native/external-mfd/source"
+  }
+}
