@@ -779,6 +779,22 @@
       "new_kernel_image_integrated": true,
       "whole_startup_atomic": false,
       "rollback_claimed": false
+    },
+    "system_sleep_checked_external_mfd": {
+      "build_contract": "Six pinned external modules plus one MFD module compiled from the pinned baseline and exact zero-fuzz 0048 patch. Selection binds actual kernel, module hashes and measured import total through a verified build receipt. Only the MFD hash in the frozen persistent wrapper may change.",
+      "host_callback_qualification": "Record2239 actual extracted C callback/helper checks with modeled transport and IRQ interfaces; not physical sleep/wake qualification.",
+      "image_integrated": false,
+      "patch": "patches/0048-bd71827-check-system-sleep.patch",
+      "physical_qualified": false,
+      "producer_integration_record": 2256,
+      "source_correction_record": 2239,
+      "source_descriptor": {
+        "bytes": 670,
+        "path": "kernel/kindle-paperwhite-4/native/external-mfd/descriptor.json",
+        "sha256": "a229bb7cc21b2b655a36650284cf061ef536f9ce315d251dcb2dee6864bd7fc1"
+      },
+      "source_policy": "Preserve the shared private header ABI and all six retained external binaries. Never substitute the old prebuilt MFD if receipt verification fails.",
+      "target_module_built": false
     }
   },
   "verification_scope": [

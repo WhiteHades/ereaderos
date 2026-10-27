@@ -1,0 +1,218 @@
+--- a/drivers/mfd/bd71827.c
++++ b/drivers/mfd/bd71827.c
+@@ -405,8 +405,16 @@
+  *  @retval 0 probe success
+  *  @retval negative error number
+  */
++struct bd71827_private {
++	struct bd71827 chip;
++	bool irq_wake_owned;
++	bool off_sequence_restore_pending;
++	int pm_fault;
++};
++
+ static int bd71827_i2c_probe(struct i2c_client *i2c)
+ {
++	struct bd71827_private *priv;
+ 	struct bd71827 *bd71827;
+ 	struct bd71827_board *pmic_plat_data;
+ 	struct bd71827_board *of_pmic_plat_data = NULL;
+@@ -432,9 +440,10 @@
+ 	if (!pmic_plat_data)
+ 		return -EINVAL;
+ 
+-	bd71827 = devm_kzalloc(&i2c->dev, sizeof(*bd71827), GFP_KERNEL);
+-	if (!bd71827)
++	priv = devm_kzalloc(&i2c->dev, sizeof(*priv), GFP_KERNEL);
++	if (!priv)
+ 		return -ENOMEM;
++	bd71827 = &priv->chip;
+ 
+ 	bd71827->of_plat_data = of_pmic_plat_data;
+ 	i2c_set_clientdata(i2c, bd71827);
+@@ -493,101 +502,108 @@
+  */
+ static int bd71827_suspend_resume_testmode_workaround(struct bd71827 *bd71827, int suspend)
+ {
++	struct bd71827_private *priv = container_of(bd71827, struct bd71827_private, chip);
+ 	struct i2c_client *client = bd71827->i2c_client;
+-	int ret;
+-
+-#ifdef CONFIG_FALCON
+-	// skip for hibernation mode
+-	extern int in_falcon(void);
+-	if ( in_falcon() ) {
+-		return 0;
+-	}
+-#endif
++	int ret, exit_ret;
+ 
+ 	if (unlikely(!client))
+ 		return -EINVAL;
+-
+-	/*
+-	 * lock at the adapter level explicitly. If there are any other processes
+-	 * (including threaded IRQ handlers) who wish to access the i2c, it will
+-	 * need to wait.
+-	 * This is a poor man's way to ensure atomicity in executing a
+-	 * a sequence of i2c operations back to back.
+-	 */
++#ifdef CONFIG_FALCON
++	extern int in_falcon(void);
++	if (in_falcon())
++		return priv->off_sequence_restore_pending ? -EBUSY : 0;
++#endif
+ 	i2c_lock_bus(client->adapter, I2C_LOCK_ROOT_ADAPTER);
+-
+-	/* Enter PMIC test mode */
+ 	ret = bd71827_enter_test_mode(client);
++	if (!ret) {
++		/* A failed transfer can still have changed the target register. */
++		if (suspend)
++			priv->off_sequence_restore_pending = true;
++		ret = bd71827_write_i2c_reg(client, BD71827_TEST_REG_POWER_SEQ_REG,
++				suspend ? BD71827_TEST_REG_DISABLE_OFF_SEQUENCE :
++				BD71827_TEST_REG_ENABLE_OFF_SEQUENCE);
++	}
++	/* Entry failure can leave the PMIC in test mode. */
++	exit_ret = bd71827_exit_test_mode(client);
++	if (exit_ret)
++		priv->pm_fault = exit_ret;
++	i2c_unlock_bus(client->adapter, I2C_LOCK_ROOT_ADAPTER);
+ 	if (ret)
+-		goto out;
+-
+-	if (suspend)
+-		ret = bd71827_write_i2c_reg(client, BD71827_TEST_REG_POWER_SEQ_REG,
+-					    BD71827_TEST_REG_DISABLE_OFF_SEQUENCE);
+-	else
+-		ret = bd71827_write_i2c_reg(client, BD71827_TEST_REG_POWER_SEQ_REG,
+-					    BD71827_TEST_REG_ENABLE_OFF_SEQUENCE);
+-
+-	/* Exit PMIC test mode, back to normal */
+-	bd71827_exit_test_mode(client);
+-
+-out:
+-	i2c_unlock_bus(client->adapter, I2C_LOCK_ROOT_ADAPTER);
+-
+-	/* everything went ok, delay a bit for test setting to take effect */
++		dev_err(bd71827->dev, "PM %s sequence failed: %d\n",
++			suspend ? "suspend" : "resume", ret);
++	if (exit_ret)
++		dev_err(bd71827->dev, "PM test-mode exit failed: %d\n", exit_ret);
+ 	if (!ret)
++		ret = exit_ret;
++	if (!ret) {
++		if (!suspend)
++			priv->off_sequence_restore_pending = false;
+ 		udelay(2000);
+-
++	}
+ 	return ret;
+ }
+ 
+-/**@brief suspend bd71827 i2c device
+- * @param dev rtc device of system
+- * @retval 0
+- */
+ static int bd71827_i2c_suspend_late(struct device *dev)
+ {
+ 	struct bd71827 *bd71827 = dev_get_drvdata(dev);
+-#if 0
+-	ext_bd71827_reg_write8(BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_1);
+-	ext_bd71827_reg_write8(BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_2);
+-	ext_bd71827_reg_write8(BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_3);
+-	ext_bd71827_reg_write8(BD71827_TEST_REG_POWER_SEQ_REG,BD71827_TEST_REG_DISABLE_OFF_SEQUENCE);
+-	ext_bd71827_reg_write8(BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_USER_AREA);
+-	msleep(1);
+-#endif
+-	bd71827_suspend_resume_testmode_workaround(bd71827, 1);
+-	/* keep 3.3V */
+-#if 0
+-	ext_bd71827_reg_write8(BD71827_REG_LDO1_VOLT, 0x14); /* 1.8V */
+-#endif
+-	enable_irq_wake(bd71827->chip_irq);
+-	return 0;
+-}
+-
+-/**@brief resume bd71827 i2c device
+- * @param dev rtc device of system
+- * @retval 0
+- */
++	struct bd71827_private *priv;
++	int ret, rollback;
++
++	if (!bd71827)
++		return -EINVAL;
++	priv = container_of(bd71827, struct bd71827_private, chip);
++	if (priv->pm_fault || priv->irq_wake_owned || priv->off_sequence_restore_pending)
++		return -EBUSY;
++	ret = bd71827_suspend_resume_testmode_workaround(bd71827, 1);
++	if (!ret) {
++		ret = enable_irq_wake(bd71827->chip_irq);
++		if (!ret) {
++			priv->irq_wake_owned = true;
++			return 0;
++		}
++		dev_err(dev, "PM wake enable failed: %d\n", ret);
++	}
++	/* PM core does not resume a device whose late suspend failed. */
++	if (priv->off_sequence_restore_pending && !priv->pm_fault) {
++		rollback = bd71827_suspend_resume_testmode_workaround(bd71827, 0);
++		if (rollback) {
++			priv->pm_fault = rollback;
++			dev_err(dev, "PM suspend rollback failed: %d\n", rollback);
++		}
++	}
++	return ret;
++}
++
+ static int bd71827_i2c_resume_early(struct device *dev)
+ {
+ 	struct bd71827 *bd71827 = dev_get_drvdata(dev);
+-#if 0
+-	ext_bd71827_reg_write8(BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_1);
+-	ext_bd71827_reg_write8(BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_2);
+-	ext_bd71827_reg_write8(BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_AREA_3);
+-	ext_bd71827_reg_write8(BD71827_TEST_REG_POWER_SEQ_REG,BD71827_TEST_REG_ENABLE_OFF_SEQUENCE);
+-	ext_bd71827_reg_write8(BD71827_REG_I2C_MAGIC, BD71827_TEST_REG_ACCESS_USER_AREA);
+-	msleep(1);
+-#endif
+-	bd71827_suspend_resume_testmode_workaround(bd71827, 0);
+-	/* keep 3.3V */
+-#if 0
+-	ext_bd71827_reg_write8(BD71827_REG_LDO1_VOLT, 0x30); /* 3.2V */
+-#endif
+-	disable_irq_wake(bd71827->chip_irq);
+-
+-	return 0;
++	struct bd71827_private *priv;
++	int ret, disable_ret;
++
++	if (!bd71827)
++		return -EINVAL;
++	priv = container_of(bd71827, struct bd71827_private, chip);
++	ret = priv->pm_fault;
++	if (priv->off_sequence_restore_pending && !priv->pm_fault) {
++		ret = bd71827_suspend_resume_testmode_workaround(bd71827, 0);
++		if (ret) {
++			priv->pm_fault = ret;
++			dev_err(dev, "PM resume restoration failed: %d\n", ret);
++		}
++	}
++	if (priv->irq_wake_owned) {
++		disable_ret = disable_irq_wake(bd71827->chip_irq);
++		if (!disable_ret)
++			priv->irq_wake_owned = false;
++		else {
++			if (!priv->pm_fault)
++				priv->pm_fault = disable_ret;
++			dev_err(dev, "PM wake disable failed: %d\n", disable_ret);
++		}
++		if (!ret)
++			ret = disable_ret;
++	}
++	return ret;
+ }
+ #endif
+ //static SIMPLE_DEV_PM_OPS(bd71827_i2c_pm_ops, bd71827_i2c_suspend, bd71827_i2c_resume);
