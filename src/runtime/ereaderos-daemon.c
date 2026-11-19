@@ -4,6 +4,7 @@
  * one epoll loop with timerfd and signalfd. Nothing polls. */
 #include "ereaderos.h"
 #include "ereaderos-device-profile.h"
+#include "ereaderos-home.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -271,6 +272,7 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     static const char backlight[] = "/sys/class/backlight/bl/brightness";
     (void)ereaderos_read_file(backlight, light, sizeof light);
     (void)put(backlight, "0");
+    if (ereaderos_display_sleep_banner(true) < 0) log_line("ereaderosd: sleep banner failed");
     sync();
     if (wake_after_s) {
         char when[16];
@@ -286,10 +288,12 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
         if (result) { struct timespec pause = { 0, 300000000 }; nanosleep(&pause, NULL); }
     }
     ping();
+    /* Light first: the e-ink refresh that removes the banner takes ~0.4 s. */
+    (void)put(backlight, light);
     restore_display();
+    if (ereaderos_display_sleep_banner(false) < 0) log_line("ereaderosd: sleep banner restore failed");
     long after = rtc_seconds();
     (void)put("/sys/class/rtc/rtc0/wakealarm", "0");
-    (void)put(backlight, light);
     char irq[16] = "?";
     (void)ereaderos_read_file("/sys/power/pm_wakeup_irq", irq, sizeof irq);
     irq[strcspn(irq, "\n")] = 0;

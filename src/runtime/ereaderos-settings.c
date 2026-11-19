@@ -17,7 +17,6 @@
 struct options {
     const char *sysfs;
     const char *input;
-    int replay;
 };
 
 enum settings_page { ROOT, DISPLAY, BATTERY, POWER, DEVELOPER };
@@ -41,12 +40,6 @@ static int parse_options(int argc, char **argv, struct options *options)
         value = argv[index + 1];
         if (!strcmp(key, "--sysfs")) options->sysfs = value;
         else if (!strcmp(key, "--input")) options->input = value;
-#ifdef EREADEROS_REPLAY
-        else if (!strcmp(key, "--replay")) {
-            options->input = value;
-            options->replay = 1;
-        }
-#endif
         else return -1;
     }
     return 0;
@@ -244,7 +237,7 @@ int ereaderos_settings_main(int argc, char **argv)
     }
     display_open = 1;
     if (geometry.width <= 1 || geometry.height <= 1 ||
-        ereaderos_input_open(options.input, options.replay, &input, &touch) < 0) {
+        ereaderos_input_open(options.input, &input, &touch) < 0) {
         result = 125;
         goto done;
     }
@@ -284,7 +277,7 @@ int ereaderos_settings_main(int argc, char **argv)
             int dropped = touch.dropped;
             int tapped = ereaderos_touch_feed(&touch, &event, &x, &y);
             if (dropped && !touch.dropped) {
-                if (ereaderos_input_sync(options.replay, &input, &touch) < 0) {
+                if (ereaderos_input_sync(&input, &touch) < 0) {
                     result = 125;
                     break;
                 }
