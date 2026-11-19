@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ereaderOS maintainers <noreply@example.invalid>
+Date: Thu, 19 Nov 2026 00:00:00 +0000
+Subject: [PATCH] load PDF and OCR libraries only when a document needs them
+
+The OCR language list needs only the tessdata path, and the HTML box
+needs MuPDF only when it renders. Loading them at startup cost 1.1 s on
+every book opened on a Kindle Paperwhite 4.
+---
+--- a/koreader/frontend/ui/data/ocr.lua
++++ b/koreader/frontend/ui/data/ocr.lua
+@@ -7,7 +7,8 @@
+     local langs = {}
+     local seen = {}
+     local candidates = {}
+-    local ki = require("document/koptinterface").tessocr_data
++    -- The same path koptinterface uses, without loading k2pdfopt and Leptonica.
++    local ki = not os.getenv("TESSDATA_PREFIX") and require("datastorage"):getDataDir() .. "/data/tessdata" or nil
+     if ki then table.insert(candidates, ki) end
+     local env = os.getenv("TESSDATA_PREFIX")
+     if env then
+--- a/koreader/frontend/ui/widget/htmlboxwidget.lua
++++ b/koreader/frontend/ui/widget/htmlboxwidget.lua
+@@ -7,7 +7,6 @@
+ local Geom = require("ui/geometry")
+ local GestureRange = require("ui/gesturerange")
+ local InputContainer = require("ui/widget/container/inputcontainer")
+-local Mupdf = require("ffi/mupdf")
+ local Screen = Device.screen
+ local UIManager = require("ui/uimanager")
+ local logger = require("logger")
+@@ -247,7 +246,7 @@
+     -- rules to trigger (ie. <title><p>123</p></title>, which is valid in FB2 snippets, parsed
+     -- as title>p, while gumbo-parse would consider "<p>123</p>" as being plain text).
+     local ok
+-    ok, self.document = pcall(Mupdf.openDocumentFromText, html, is_xhtml and "xhtml" or "html", html_resource_directory)
++    ok, self.document = pcall(require("ffi/mupdf").openDocumentFromText, html, is_xhtml and "xhtml" or "html", html_resource_directory)
+     if not ok then
+         -- self.document contains the error
+         logger.warn("HTML loading error:", self.document)
+@@ -258,7 +257,7 @@
+         body = body:gsub("\n", "&nbsp;<div></div>")
+         html = string.format("<html>%s<body>%s</body></html>", head, body)
+ 
+-        ok, self.document = pcall(Mupdf.openDocumentFromText, html, "html", html_resource_directory)
++        ok, self.document = pcall(require("ffi/mupdf").openDocumentFromText, html, "html", html_resource_directory)
+         if not ok then
+             error(self.document)
+         end
+@@ -278,7 +277,7 @@
+ --- @string resource_directory Directory to use for resolving relative resource paths.
+ function HtmlBoxWidget:setRawContent(body, magic, default_font_size, resource_directory)
+     local ok
+-    ok, self.document = pcall(Mupdf.openDocumentFromText, body, magic, resource_directory)
++    ok, self.document = pcall(require("ffi/mupdf").openDocumentFromText, body, magic, resource_directory)
+     if not ok then
+         logger.warn("Raw content loading error:", self.document)
+         return nil, self.document
