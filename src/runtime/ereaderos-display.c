@@ -740,3 +740,56 @@ int ereaderos_display_close(void)
         return result < 0 ? result : display_error;
     }
 }
+
+/* The panel keeps the last frame while the Kindle sleeps, so a calm band at
+ * the bottom says it is asleep. The visible screen is saved first and put back
+ * on wake, whichever app drew it. Used only by ereaderosd. */
+static unsigned char *sleep_saved;
+static size_t sleep_saved_bytes;
+static const struct ereaderos_rect sleep_band = {0, 1320, 1072, 1448};
+
+static int sleep_band_refresh(void)
+{
+    FBInkConfig config = base_config;
+    int result = fbink_refresh(framebuffer_fd, (uint32_t)sleep_band.top, 0,
+        (uint32_t)(sleep_band.right - sleep_band.left),
+        (uint32_t)(sleep_band.bottom - sleep_band.top), &config);
+    return result < 0 ? result : fbink_wait_for_complete(framebuffer_fd, LAST_MARKER);
+}
+
+int ereaderos_display_sleep_banner(bool show)
+{
+    struct ereaderos_geometry geometry;
+    if (!show && !sleep_saved) return 0;
+    int result = ereaderos_display_open(&geometry);
+    if (result < 0) return result;
+    size_t size = 0;
+    unsigned char *pixels = fbink_get_fb_pointer(framebuffer_fd, &size);
+    size_t visible = (size_t)fb_state.scanline_stride * fb_state.screen_height;
+    if (!pixels || size < visible) { result = -EIO; goto done; }
+    if (show) {
+        free(sleep_saved);
+        sleep_saved = malloc(visible);
+        if (!sleep_saved) { result = -ENOMEM; goto done; }
+        memcpy(sleep_saved, pixels, visible);
+        sleep_saved_bytes = visible;
+        result = paint_rect(&sleep_band, 255);
+        if (result >= 0)
+            result = paint_rect(&(struct ereaderos_rect){40, sleep_band.top, 1032, sleep_band.top + 2}, 0);
+        if (result >= 0)
+            result = home_text("Sleeping. Press the power button to wake.",
+                (struct ereaderos_rect){40, sleep_band.top + 36, 1032, sleep_band.bottom - 20},
+                FNT_REGULAR, 30, false);
+    } else {
+        if (sleep_saved_bytes == visible) memcpy(pixels, sleep_saved, visible);
+        free(sleep_saved);
+        sleep_saved = NULL;
+        sleep_saved_bytes = 0;
+    }
+    if (result >= 0) result = sleep_band_refresh();
+done:
+    {
+        int closed = ereaderos_display_close();
+        return result < 0 ? result : closed;
+    }
+}
