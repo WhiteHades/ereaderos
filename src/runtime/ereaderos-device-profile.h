@@ -53,22 +53,27 @@ struct ereaderos_device_mode {
     int active_y8;
 };
 
-/* Read-only qualification. `root` is / on-device or a root-shaped fixture
- * containing proc/ and sys/. It is canonicalized before use. No serial bytes
- * are retained: only bytes 4..6 of /proc/usid are sampled and reported as a
- * nonunique model enum. */
-[[nodiscard]] int ereaderos_device_profile_qualify(
-    const char *root, struct ereaderos_device_profile *out);
-
 /* Qualifies the configured native-PW4 device-tree profile and live
  * backlight. The configured profile does not independently prove silicon
  * identity; image calibration admission is a separate check. */
 [[nodiscard]] int ereaderos_device_profile_qualify_native(
     const char *root, struct ereaderos_device_profile *out);
 
+/* Native startup only. After the same device/driver checks, preserve a mapped
+ * brightness or initialize an inherited unmapped value to verified off.
+ * This operation can write the frontlight; ordinary qualification is read-only. */
+[[nodiscard]] int ereaderos_device_profile_initialize_native(
+    const char *root, struct ereaderos_device_profile *out);
+
 /* Read-only ioctls on a caller-owned framebuffer descriptor. The descriptor
  * remains open and owned by the caller. */
 [[nodiscard]] int ereaderos_device_profile_read_mode(
+    int framebuffer_fd, struct ereaderos_device_mode *out);
+
+/* Native startup only, after native profile and EPDC readiness checks.
+ * Rotate the expected landscape fb0 once, or preserve an existing portrait.
+ * The caller owns the writable descriptor. Failure requires startup refusal. */
+[[nodiscard]] int ereaderos_device_profile_initialize_native_mode(
     int framebuffer_fd, struct ereaderos_device_mode *out);
 
 /* Pure validator seam for a bounded ioctl sample or host consumer fixture. */

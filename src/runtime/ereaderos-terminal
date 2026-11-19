@@ -1,20 +1,9 @@
 #!/bin/sh
-set -eu
-
+# Terminal: KOReader's terminal plugin as its own app, with an isolated profile.
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
-export KOREADER_DIR=/opt/koreader
-export EREADEROS_TERMINAL_HOME="${EREADEROS_TERMINAL_HOME:-/mnt/us/ereaderos/terminal}"
-export KO_HOME="$EREADEROS_TERMINAL_HOME"
-export STARDICT_DATA_DIR=/opt/koreader/data/dict
-export EXT_FONT_DIR='/usr/java/lib/fonts;/mnt/us/fonts;/var/local/font/mnt'
-export LC_ALL=en_US.UTF-8
-export SHELL=/bin/ash
+export EREADEROS_TERMINAL_HOME=/mnt/us/ereaderos/terminal KO_HOME=/mnt/us/ereaderos/terminal
+export KOREADER_DIR=/opt/koreader STARDICT_DATA_DIR=/opt/koreader/data/dict
+export LC_ALL=en_US.UTF-8 SHELL=/bin/ash KO_DONT_GRAB_INPUT=1
 export LD_LIBRARY_PATH=/opt/koreader/libs:/opt/koreader/common:/usr/lib:/lib
-
-mkdir -p "$EREADEROS_TERMINAL_HOME"
-cd /opt/koreader
-if [ -n "${EREADEROS_POWER_FD:-}" ]; then
-    exec /usr/bin/ereaderos-session --power-fd "$EREADEROS_POWER_FD" -- \
-        ./luajit /usr/share/ereaderos/ereaderos-terminal.lua
-fi
-exec /usr/bin/ereaderos-session ./luajit /usr/share/ereaderos/ereaderos-terminal.lua
+mkdir -p "$KO_HOME"
+cd /opt/koreader && exec ./luajit /usr/share/ereaderos/ereaderos-terminal.lua

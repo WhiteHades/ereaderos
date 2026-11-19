@@ -1,0 +1,25 @@
+#!/bin/busybox sh
+# ereaderOS initramfs. Mounts the user partition and the read-only system image
+# named by ereaderos.root=, then hands over to BusyBox init. Any failure reboots;
+# the kernel watchdog and the U-Boot trial slot then bring back the last system.
+bb=/bin/busybox
+$bb mount -t proc proc /proc
+$bb mount -t sysfs sysfs /sys
+$bb mount -t devtmpfs devtmpfs /dev
+$bb mount -t tmpfs -o size=16m,mode=0755,nosuid,nodev tmpfs /run
+fail() { echo "ereaderos init: $*" > /dev/kmsg; $bb sleep 3; $bb reboot -f; }
+$bb insmod /modules/bd71827.ko || fail "pmic"
+$bb insmod /modules/bd71827-regulator.ko || fail "regulator"
+root=$($bb sed -n 's/.*ereaderos\.root=\([^ ]*\).*/\1/p' /proc/cmdline)
+case "$root" in system-*.ext4) ;; *) fail "ereaderos.root=$root" ;; esac
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -b /dev/mmcblk1p10 ] && break; $bb sleep 0.5; done
+# P10 holds Amazon's user FAT image 8 KiB into the partition.
+$bb losetup -o 8192 /dev/loop0 /dev/mmcblk1p10 || fail "data loop"
+$bb mount -t vfat -o rw,nosuid,nodev,noatime /dev/loop0 /mnt/us || fail "data mount"
+$bb losetup -r /dev/loop1 "/mnt/us/.ereaderos/$root" || fail "system loop"
+$bb mount -t ext4 -o ro,noload /dev/loop1 /newroot || fail "system mount"
+$bb mkdir -p /run/ereaderos
+$bb cp /etc/ereaderos/host-key /etc/ereaderos/authorized_keys /run/ereaderos/ || fail "keys"
+$bb chmod 600 /run/ereaderos/host-key /run/ereaderos/authorized_keys
+for mount in proc sys dev run mnt/us; do $bb mount --move "/$mount" "/newroot/$mount" || fail "move $mount"; done
+exec $bb switch_root /newroot /sbin/init

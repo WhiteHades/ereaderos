@@ -61,4 +61,11 @@ static_assert(sizeof(struct ereaderos_frontlight_result) == 10 * sizeof(int),
 [[nodiscard]] int ereaderos_frontlight_pw4_day_set(const char *sysfs_root, int level,
                                     struct ereaderos_frontlight_result *out);
 
+/* Native startup only, after the caller qualifies the device and driver.
+ * Preserve mapped levels; normalize a settled, valid unmapped raw value to
+ * off. The setter's verification and exact raw rollback rules still apply.
+ * Normal get/set and power restoration remain strict about mapped levels. */
+[[nodiscard]] int ereaderos_frontlight_pw4_day_initialize(const char *sysfs_root,
+                                    struct ereaderos_frontlight_result *out);
+
 #endif

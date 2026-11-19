@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* One multi-call binary: ereaderosd, ereaderosctl and the native apps. */
+#ifndef EREADEROS_H
+#define EREADEROS_H
+#include "ereaderos-c23.h"
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+#define EREADEROS_RUN "/run/ereaderos"
+#define EREADEROS_CONTROL EREADEROS_RUN "/control"
+#define EREADEROS_CONFIG "/mnt/us/ereaderos/config"
+
+int ereaderos_daemon_main(int argc, char **argv);
+int ereaderos_ctl_main(int argc, char **argv);
+int ereaderos_home_main(int argc, char **argv);
+int ereaderos_files_main(int argc, char **argv);
+int ereaderos_settings_main(int argc, char **argv);
+int ereaderos_frontlight_main(int argc, char **argv);
+int ereaderos_device_profile_main(int argc, char **argv);
+
+uint64_t ereaderos_now_ms(void);
+/* Reads at most size - 1 bytes and terminates them; returns the count or -1. */
+ssize_t ereaderos_read_file(const char *path, char *buffer, size_t size);
+int ereaderos_write_file(const char *path, const char *value);
+int ereaderos_net_up(const char *interface, const char *address, int prefix);
+/* key=value lines in EREADEROS_CONFIG; returns 0 when the key is found. */
+int ereaderos_config_get(const char *key, char *value, size_t size);
+int ereaderos_config_set(const char *key, const char *value);
+
+/* A/B boot: the kernel command line names a trial slot until it is confirmed. */
+bool ereaderos_boot_is_trial(void);
+int ereaderos_boot_confirm(void);
+int ereaderos_boot_env_update(const char *assignments);
+
+/* Sends one request to ereaderosd and reads its reply; returns 0 on a reply. */
+int ereaderos_request(const char *request, char *reply, size_t size);
+
+/* Launches an app in the foreground and waits; returns its exit status. */
+int ereaderos_app_run(const char *program, const char *argument);
+#endif
