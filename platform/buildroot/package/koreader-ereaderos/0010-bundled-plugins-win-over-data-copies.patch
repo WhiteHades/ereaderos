@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: ereaderOS maintainers <noreply@example.invalid>
+Date: Thu, 19 Nov 2026 00:00:00 +0000
+Subject: [PATCH] bundled plugins win over copies in the data directory
+
+A data directory left by an older KOReader install holds old copies of
+the bundled plugins; loading both doubled plugin work and ran stale code.
+---
+--- a/koreader/frontend/pluginloader.lua
++++ b/koreader/frontend/pluginloader.lua
+@@ -174,6 +174,9 @@
+ function PluginLoader:_discover()
+     local plugins_disabled = G_reader_settings:readSetting("plugins_disabled", {})
+     local discovered = {}
++    -- The first copy of a plugin wins: a data directory left by an older
++    -- install must not load stale duplicates of the bundled plugins.
++    local seen = {}
+     local lookup_path_list = { DEFAULT_PLUGIN_PATH }
+     local extra_paths = G_reader_settings:readSetting("extra_plugin_paths")
+     if extra_paths then
+@@ -204,7 +207,8 @@
+             local plugin_root = lookup_path.."/"..entry
+             local mode = lfs.attributes(plugin_root, "mode")
+             -- A valid KOReader plugin directory ends with .koplugin
+-            if mode == "directory" and entry:sub(-9) == ".koplugin" then
++            if mode == "directory" and entry:sub(-9) == ".koplugin" and not seen[entry] then
++                seen[entry] = true
+                 local mainfile = plugin_root.."/main.lua"
+                 local metafile = plugin_root.."/_meta.lua"
+                 local plugin_name = entry:sub(1, -10)

@@ -1,0 +1,11 @@
+--- a/koreader/frontend/apps/reader/readerui.lua
++++ b/koreader/frontend/apps/reader/readerui.lua
+@@ -712,7 +712,7 @@
+     UIManager:show(InfoMessage:new{
+         text = T(_("Opening file '%1'."), BD.filepath(filemanagerutil.abbreviate(file))),
+         timeout = 0.0,
+-        invisible = seamless,
++        invisible = true,
+     })
+     -- doShowReader might block for a long time, so force repaint here
+     UIManager:forceRePaint()
