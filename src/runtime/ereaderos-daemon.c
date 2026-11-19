@@ -363,6 +363,29 @@ static void stop_ui(void)
     if (d.child[UI].pid) kill(-d.child[UI].pid, SIGTERM);
 }
 
+/* Apps first, so their files are closed; then the user partition goes
+ * read-only, which also marks the FAT volume clean for the next mount. */
+static void power_down(bool off)
+{
+    d.stopping = true;
+    for (int i = 0; i < CHILDREN; ++i)
+        if (d.child[i].pid) kill(-d.child[i].pid, SIGTERM);
+    for (int waited = 0; waited < 30 && (d.child[UI].pid || d.child[SSH].pid); ++waited) {
+        struct timespec pause = { 0, 100000000 };
+        nanosleep(&pause, NULL);
+        pid_t pid;
+        while ((pid = waitpid(-1, NULL, WNOHANG)) > 0)
+            for (int i = 0; i < CHILDREN; ++i) if (d.child[i].pid == pid) d.child[i].pid = 0;
+    }
+    sync();
+    if (mount(NULL, "/mnt/us", NULL, MS_REMOUNT | MS_RDONLY, NULL))
+        log_line("ereaderosd: /mnt/us stays writable: %m");
+    /* The clean-volume write goes through loop0 into mmcblk1p10's cache. */
+    sync();
+    if (d.watchdog >= 0) { (void)!write(d.watchdog, "V", 1); close(d.watchdog); }
+    (void)reboot(off ? RB_POWER_OFF : RB_AUTOBOOT);
+}
+
 static void on_control(void)
 {
     int client = accept4(d.control, NULL, NULL, SOCK_CLOEXEC);
@@ -382,14 +405,9 @@ static void on_control(void)
         else if (!strcmp(request, "boot-confirm")) snprintf(reply, sizeof reply, "%s",
                      ereaderos_boot_confirm() ? "boot-confirm failed" : "confirmed");
         else if (!strcmp(request, "reboot") || !strcmp(request, "poweroff")) {
-            bool off = request[0] == 'p';
             (void)!write(client, "ok", 2);
             close(client);
-            d.stopping = true;
-            stop_ui();
-            sync();
-            if (d.watchdog >= 0) { (void)!write(d.watchdog, "V", 1); close(d.watchdog); }
-            (void)reboot(off ? RB_POWER_OFF : RB_AUTOBOOT);
+            power_down(request[0] == 'p');
             return;
         } else snprintf(reply, sizeof reply, "unknown: %.200s", request);
     }
@@ -410,8 +428,7 @@ static void on_confirm(void)
     }
     if (++checks < 6) { arm(d.confirm, 10000, 0); return; }
     log_line("ereaderosd: trial boot unhealthy, returning to the previous system");
-    sync();
-    (void)reboot(RB_AUTOBOOT);
+    power_down(false);
 }
 
 int ereaderos_daemon_main(int argc, char **argv)

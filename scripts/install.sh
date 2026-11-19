@@ -49,6 +49,6 @@ done)
     k "cat > /tmp/slot.env && /tmp/ereaderosctl boot-env /tmp/slot.env"
 k "$env_read | grep -qx 'bootcmd=run ereaderos_back savefallback ${slot}_try'"
 echo "installed $slot as a trial; rebooting"
-k "sync; (sleep 1; reboot -f) >/dev/null 2>&1 &"
+k "sync; (sleep 1; ereaderosctl reboot || reboot -f) >/dev/null 2>&1 &"
 for _ in $(seq 60); do sleep 5; k "grep -o 'ereaderos.trial=[a-z0-9]*\|ereaderos.root=[^ ]*' /proc/cmdline" 2>/dev/null && break; done
 k "ereaderosctl status"
