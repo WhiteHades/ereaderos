@@ -1,0 +1,225 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Fills, inversions and covers are written straight into the mapped
+ * framebuffer; FBInk (GPL-3.0-or-later, NiLuJe) shapes text and drives the
+ * EPDC refreshes. Touch is one contact: a tap, or a swipe in one direction. */
+#include "ereaderos-ui.h"
+#include "ereaderos-device-profile.h"
+#include "fbink.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+#define FONTS "/opt/koreader/fonts/"
+
+static int fb = -1;
+static uint8_t *px;
+static size_t stride;
+static FBInkConfig base;
+
+int ui_open(void)
+{
+    if (fb >= 0) return 0;
+    fb = fbink_open();
+    if (fb < 0) return fb;
+    base = (FBInkConfig){ .is_quiet = true, .no_viewport = true, .no_refresh = true, .is_bgless = true };
+    struct ereaderos_device_mode mode;
+    FBInkState state;
+    size_t size = 0;
+    if (ereaderos_device_profile_read_mode(fb, &mode) < 0 || !mode.active_y8 || mode.rotate != 3 ||
+        fbink_init_ereaderos_native_pw4(fb, &base) < 0) goto fail;
+    fbink_get_state(&base, &state);
+    stride = state.scanline_stride;
+    if (state.screen_width != UI_W || state.screen_height != UI_H || state.bpp != 8 ||
+        fbink_add_ot_font(FONTS "noto/NotoSans-Regular.ttf", FNT_REGULAR) < 0 ||
+        fbink_add_ot_font(FONTS "noto/NotoSans-Bold.ttf", FNT_BOLD) < 0 ||
+        fbink_add_ot_font(FONTS "nerdfonts/symbols.ttf", FNT_ITALIC) < 0 ||
+        !(px = fbink_get_fb_pointer(fb, &size)) || size < stride * UI_H) goto fail;
+    return 0;
+fail:
+    ui_close();
+    return -EIO;
+}
+
+void ui_close(void)
+{
+    if (fb < 0) return;
+    fbink_free_ot_fonts();
+    fbink_close(fb);
+    fb = -1;
+    px = nullptr;
+}
+
+bool ui_inside(struct ui_box b, int x, int y)
+{
+    return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
+}
+
+void ui_fill(struct ui_box b, uint8_t gray)
+{
+    for (int y = 0; y < b.h; ++y) memset(px + (size_t)(b.y + y) * stride + b.x, gray, (size_t)b.w);
+}
+
+void ui_round(struct ui_box b, int r, uint8_t gray)
+{
+    for (int y = 0; y < b.h; ++y) {
+        int d = y < r ? r - y : y >= b.h - r ? y - b.h + r + 1 : 0;
+        int in = d ? (int)(r - sqrt(r * r - (d - 0.5) * (d - 0.5)) + 0.5) : 0;
+        memset(px + (size_t)(b.y + y) * stride + b.x + in, gray, (size_t)(b.w - 2 * in));
+    }
+}
+
+void ui_frame(struct ui_box b, int w, uint8_t gray)
+{
+    ui_fill((struct ui_box){ b.x, b.y, b.w, w }, gray);
+    ui_fill((struct ui_box){ b.x, b.y + b.h - w, b.w, w }, gray);
+    ui_fill((struct ui_box){ b.x, b.y, w, b.h }, gray);
+    ui_fill((struct ui_box){ b.x + b.w - w, b.y, w, b.h }, gray);
+}
+
+/* Fixed point with 8-bit weights: every product stays inside 32 bits. */
+void ui_image(struct ui_box b, const uint8_t *src, int width, int height)
+{
+    uint32_t sx = ((uint32_t)(width - 1) << 16) / (uint32_t)(b.w > 1 ? b.w - 1 : 1);
+    uint32_t sy = ((uint32_t)(height - 1) << 16) / (uint32_t)(b.h > 1 ? b.h - 1 : 1);
+    for (int y = 0; y < b.h; ++y) {
+        uint32_t fy = (uint32_t)y * sy, wy = (fy >> 8) & 255;
+        const uint8_t *r0 = src + (size_t)(fy >> 16) * (size_t)width;
+        const uint8_t *r1 = (int)(fy >> 16) + 1 < height ? r0 + width : r0;
+        uint8_t *out = px + (size_t)(b.y + y) * stride + b.x;
+        for (uint32_t x = 0, fx = 0; x < (uint32_t)b.w; ++x, fx += sx) {
+            uint32_t i = fx >> 16, j = (int)i + 1 < width ? i + 1 : i, wx = (fx >> 8) & 255;
+            uint32_t top = r0[i] * (256 - wx) + r0[j] * wx, bottom = r1[i] * (256 - wx) + r1[j] * wx;
+            out[x] = (uint8_t)((top * (256 - wy) + bottom * wy) >> 16);
+        }
+    }
+}
+
+static bool fits(const char *s, FBInkOTConfig *ot, FBInkConfig *c, FBInkOTFit *fit, int lines)
+{
+    int r = fbink_print_ot(fb, s, ot, c, fit);
+    return r >= 0 && fit->computed_lines <= lines && !fit->truncated;
+}
+
+struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font font,
+                     enum ui_align align, uint8_t gray, int lines)
+{
+    char s[512];
+    size_t n = strnlen(text, sizeof s - 4);
+    const struct ui_box none = { b.x + b.w, b.y, 0, 0 };
+    if (!n) return none;
+    memcpy(s, text, n);
+    s[n] = '\0';
+    FBInkOTConfig ot = {
+        .margins = { .top = (short)b.y, .bottom = (short)(UI_H - b.y - b.h),
+                     .left = (short)b.x, .right = (short)(UI_W - b.x - b.w) },
+        .size_px = (unsigned short)size, .padding = NO_PADDING, .no_truncation = true, .compute_only = true,
+        .style = font == UI_BOLD ? FNT_BOLD : font == UI_ICON ? FNT_ITALIC : FNT_REGULAR,
+    };
+    FBInkConfig c = base;
+    /* White text is black text inverted; the palette has no white foreground. */
+    c.fg_color = (FG_COLOR_INDEX_T)(gray > 127 ? 0 : gray / 17);
+    c.is_inverted = gray > 127;
+    c.is_centered = align == UI_CENTER;
+    c.is_halfway = lines == 1;
+    FBInkOTFit fit = {};
+    if (!fits(s, &ot, &c, &fit, lines)) {
+        /* Longest prefix, cut at a UTF-8 boundary, that fits with an ellipsis. */
+        size_t low = 1, high = n, best = 0;
+        char cut[sizeof s];
+        while (low <= high) {
+            size_t mid = (low + high) / 2, at = mid;
+            while (at > 0 && (s[at] & 0xc0) == 0x80) --at;
+            memcpy(cut, s, at);
+            memcpy(cut + at, "\u2026", sizeof "\u2026");
+            if (at && fits(cut, &ot, &c, &fit, lines)) { best = at; low = mid + 1; }
+            else high = mid - 1;
+        }
+        if (!best) return none;
+        while (best > 1 && s[best - 1] == ' ') --best;
+        memcpy(s + best, "\u2026", sizeof "\u2026");
+        fits(s, &ot, &c, &fit, lines);
+    }
+    if (align == UI_RIGHT) ot.margins.left = (short)(b.x + b.w - fit.bbox.width);
+    ot.compute_only = false;
+    fbink_print_ot(fb, s, &ot, &c, &fit);
+    int w = fit.bbox.width, h = fit.bbox.height;
+    return (struct ui_box){ align == UI_RIGHT ? ot.margins.left : align == UI_CENTER ? b.x + (b.w - w) / 2 : b.x,
+                            lines == 1 ? b.y + (b.h - h) / 2 : b.y, w, h };
+}
+
+int ui_show(struct ui_box b, enum ui_wave wave)
+{
+    FBInkConfig c = base;
+    c.wfm_mode = wave == UI_FAST ? WFM_DU : WFM_GC16;
+    c.is_flashing = wave == UI_FLASH;
+    int r = fbink_refresh(fb, (uint32_t)b.y, (uint32_t)b.x, (uint32_t)b.w, (uint32_t)b.h, &c);
+    return r < 0 || wave == UI_FAST ? r : fbink_wait_for_complete(fb, LAST_MARKER);
+}
+
+uint8_t *ui_pixels(size_t *bytes)
+{
+    *bytes = stride * UI_H;
+    return px;
+}
+
+static struct { int x, y, x0, y0, slot; bool down, started, up, multi; } touch;
+
+/* The kernel keeps each slot's last position and sends only changes, so a new
+ * reader starts from the panel's current slot and coordinates. */
+int ui_input_open(void)
+{
+    for (int i = 0; i < 8; ++i) {
+        char path[24], name[64] = "";
+        snprintf(path, sizeof path, "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && strstr(name, "oodix")) {
+            struct input_absinfo slot;
+            struct { uint32_t code; int32_t value[16]; } x = { .code = ABS_MT_POSITION_X }, y = { .code = ABS_MT_POSITION_Y };
+            touch = (typeof(touch)){};
+            if (!ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &slot) && ioctl(fd, EVIOCGMTSLOTS(sizeof x), &x) >= 0 &&
+                ioctl(fd, EVIOCGMTSLOTS(sizeof y), &y) >= 0)
+                touch.slot = slot.value, touch.x = x.value[0], touch.y = y.value[0];
+            return fd;
+        }
+        close(fd);
+    }
+    return -1;
+}
+
+/* Slot 0 is the gesture; any second contact cancels it. The kernel drops a
+ * coordinate equal to the slot's last one, even for a new contact, so the
+ * position carries over between touches and the start is read at the first
+ * report after the contact begins. */
+bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
+{
+    if (e->type == EV_ABS) {
+        if (e->code == ABS_MT_SLOT) touch.slot = e->value;
+        else if (touch.slot) touch.multi |= e->code == ABS_MT_TRACKING_ID && e->value >= 0;
+        else if (e->code == ABS_MT_TRACKING_ID) {
+            if (e->value >= 0) touch.down = true, touch.started = touch.up = touch.multi = false;
+            else touch.up = touch.down;
+        } else if (e->code == ABS_MT_POSITION_X) touch.x = e->value;
+        else if (e->code == ABS_MT_POSITION_Y) touch.y = e->value;
+        return false;
+    }
+    if (e->type != EV_SYN) return false;
+    if (e->code == SYN_DROPPED) { touch.down = touch.up = false; return false; }
+    if (e->code != SYN_REPORT || !touch.down) return false;
+    if (!touch.started) touch.started = true, touch.x0 = touch.x, touch.y0 = touch.y;
+    if (!touch.up) return false;
+    touch.down = touch.up = false;
+    int dx = touch.x - touch.x0, dy = touch.y - touch.y0, ax = abs(dx), ay = abs(dy);
+    enum ui_gesture g = touch.multi ? UI_NONE
+        : ax < 40 && ay < 40 ? UI_TAP
+        : ax > ay ? (dx < 0 ? UI_LEFT_SWIPE : UI_RIGHT_SWIPE)
+        : (dy > 0 ? UI_DOWN_SWIPE : UI_UP_SWIPE);
+    *out = (struct ui_touch){ g, touch.x0, touch.y0 };
+    return g != UI_NONE;
+}
