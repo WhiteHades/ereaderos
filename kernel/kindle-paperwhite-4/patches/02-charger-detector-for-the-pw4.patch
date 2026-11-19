@@ -1,0 +1,214 @@
+--- a/drivers/power/supply/max14656_charger_detector.c
++++ b/drivers/power/supply/max14656_charger_detector.c
+@@ -38,6 +38,8 @@
+ #define INT_EN_REG_MASK		BIT(4)
+ #define CHG_TYPE_INT_MASK	BIT(0)
+ #define STATUS1_VB_VALID_MASK	BIT(4)
++#define STATUS1_OVP_MASK		BIT(5)
++#define STATUS1_CHG_DET_RUN_MASK	BIT(6)
+ #define STATUS1_CHG_TYPE_MASK	0xf
+ #define INT1_DCD_TIMEOUT_MASK	BIT(7)
+ #define CONTROL1_DEFAULT	0x0d
+@@ -83,6 +85,7 @@
+ 
+ 	int irq;
+ 	int online;
++	bool ready;
+ };
+ 
+ static int max14656_read_reg(struct i2c_client *client, int reg, u8 *val)
+@@ -126,6 +129,12 @@
+ 		return ret;
+ 	}
+ 
++	if (ret != length) {
++		dev_err(&client->dev, "short block read reg 0x%x: %d of %u\n",
++			reg, ret, length);
++		return -EIO;
++	}
++
+ 	return 0;
+ }
+ 
+@@ -138,8 +147,9 @@
+ 	u8 buf[REG_TOTAL_NUM];
+ 	u8 chg_type;
+ 
+-	max14656_read_block_reg(chip->client, MAX14656_DEVICE_ID,
+-				REG_TOTAL_NUM, buf);
++	if (max14656_read_block_reg(chip->client, MAX14656_DEVICE_ID,
++				   REG_TOTAL_NUM, buf))
++		return;
+ 
+ 	if ((buf[MAX14656_STATUS_1] & STATUS1_VB_VALID_MASK) &&
+ 		(buf[MAX14656_STATUS_1] & STATUS1_CHG_TYPE_MASK)) {
+@@ -182,6 +192,20 @@
+ 	}
+ 	rev = val & DEVICE_REV_MASK;
+ 
++	/* PW4 uses PMIC-triggered rescans, with the known board register setup. */
++	if (!chip->irq) {
++		if (max14656_write_reg(client, MAX14656_INTMASK_1, CHG_TYPE_INT_MASK))
++			return -EINVAL;
++		if (max14656_write_reg(client, MAX14656_INTMASK_2, 0x1))
++			return -EINVAL;
++		if (max14656_write_reg(client, MAX14656_CONTROL_2, CONTROL2_DEFAULT))
++			return -EINVAL;
++		if (max14656_write_reg(client, MAX14656_CONTROL_3, CONTROL3_DEFAULT))
++			return -EINVAL;
++		dev_info(&client->dev, "detected revision %d, external events\n", rev);
++		return 0;
++	}
++
+ 	/* Turn on ADC_EN */
+ 	if (max14656_write_reg(client, MAX14656_CONTROL_2, CONTROL2_ADC_EN))
+ 		return -EINVAL;
+@@ -209,11 +233,36 @@
+ 			    union power_supply_propval *val)
+ {
+ 	struct max14656_chip *chip = power_supply_get_drvdata(psy);
++	u8 status;
++	int ret;
+ 
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_ONLINE:
+ 		val->intval = chip->online;
+ 		break;
++	case POWER_SUPPLY_PROP_USB_TYPE:
++		/* STATUS1 does not acknowledge the interrupt registers. */
++		ret = max14656_read_reg(chip->client, MAX14656_STATUS_1, &status);
++		if (ret)
++			return ret;
++		val->intval = POWER_SUPPLY_USB_TYPE_UNKNOWN;
++		if (!(status & STATUS1_VB_VALID_MASK) ||
++		    (status & (STATUS1_OVP_MASK | STATUS1_CHG_DET_RUN_MASK)))
++			break;
++		switch (status & STATUS1_CHG_TYPE_MASK) {
++		case MAX14656_SDP_CHARGER:
++			val->intval = POWER_SUPPLY_USB_TYPE_SDP;
++			break;
++		case MAX14656_CDP_CHARGER:
++			val->intval = POWER_SUPPLY_USB_TYPE_CDP;
++			break;
++		case MAX14656_DCP_CHARGER:
++			val->intval = POWER_SUPPLY_USB_TYPE_DCP;
++			break;
++		default:
++			break;
++		}
++		break;
+ 	case POWER_SUPPLY_PROP_MODEL_NAME:
+ 		val->strval = MAX14656_NAME;
+ 		break;
+@@ -227,8 +276,34 @@
+ 	return 0;
+ }
+ 
++static void max14656_external_power_changed(struct power_supply *psy)
++{
++	struct max14656_chip *chip = power_supply_get_drvdata(psy);
++
++	if (READ_ONCE(chip->ready))
++		mod_delayed_work(system_wq, &chip->irq_work, 0);
++}
++
++static void max14656_disable_work(void *data)
++{
++	struct max14656_chip *chip = data;
++
++	WRITE_ONCE(chip->ready, false);
++	disable_delayed_work_sync(&chip->irq_work);
++}
++
++static void max14656_disable_irq_wake(void *data)
++{
++	struct max14656_chip *chip = data;
++
++	disable_irq_wake(chip->irq);
++}
++
++static char *max14656_supplied_to[] = { "bd71827_ac" };
++
+ static enum power_supply_property max14656_battery_props[] = {
+ 	POWER_SUPPLY_PROP_ONLINE,
++	POWER_SUPPLY_PROP_USB_TYPE,
+ 	POWER_SUPPLY_PROP_MODEL_NAME,
+ 	POWER_SUPPLY_PROP_MANUFACTURER,
+ };
+@@ -242,10 +317,8 @@
+ 	int irq = client->irq;
+ 	int ret = 0;
+ 
+-	if (irq <= 0) {
+-		dev_err(dev, "invalid irq number: %d\n", irq);
+-		return -ENODEV;
+-	}
++	if (irq < 0)
++		return irq;
+ 
+ 	if (!i2c_check_functionality(adapter, I2C_FUNC_SMBUS_BYTE_DATA)) {
+ 		dev_err(dev, "No support for SMBUS_BYTE_DATA\n");
+@@ -257,14 +330,23 @@
+ 		return -ENOMEM;
+ 
+ 	psy_cfg.drv_data = chip;
++	psy_cfg.fwnode = dev_fwnode(dev);
++	psy_cfg.supplied_to = max14656_supplied_to;
++	psy_cfg.num_supplicants = ARRAY_SIZE(max14656_supplied_to);
+ 	chip->client = client;
+ 	chip->online = 0;
+ 	chip->psy_desc.name = MAX14656_NAME;
+ 	chip->psy_desc.type = POWER_SUPPLY_TYPE_UNKNOWN;
++	chip->psy_desc.usb_types = BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
++		BIT(POWER_SUPPLY_USB_TYPE_SDP) |
++		BIT(POWER_SUPPLY_USB_TYPE_CDP) |
++		BIT(POWER_SUPPLY_USB_TYPE_DCP);
+ 	chip->psy_desc.properties = max14656_battery_props;
+ 	chip->psy_desc.num_properties = ARRAY_SIZE(max14656_battery_props);
+ 	chip->psy_desc.get_property = max14656_get_property;
++	chip->psy_desc.external_power_changed = max14656_external_power_changed;
+ 	chip->irq = irq;
++	INIT_DELAYED_WORK(&chip->irq_work, max14656_irq_worker);
+ 
+ 	ret = max14656_hw_init(chip);
+ 	if (ret)
+@@ -277,21 +359,29 @@
+ 		return -EINVAL;
+ 	}
+ 
+-	ret = devm_delayed_work_autocancel(dev, &chip->irq_work,
+-					   max14656_irq_worker);
++	ret = devm_add_action_or_reset(dev, max14656_disable_work, chip);
+ 	if (ret) {
+-		dev_err(dev, "devm_delayed_work_autocancel %d failed\n", ret);
++		dev_err(dev, "work cleanup registration %d failed\n", ret);
+ 		return ret;
+ 	}
+ 
+-	ret = devm_request_irq(dev, chip->irq, max14656_irq,
+-			       IRQF_TRIGGER_FALLING,
+-			       MAX14656_NAME, chip);
+-	if (ret) {
+-		dev_err(dev, "request_irq %d failed\n", chip->irq);
+-		return -EINVAL;
++	if (chip->irq) {
++		ret = devm_request_irq(dev, chip->irq, max14656_irq,
++				       IRQF_TRIGGER_FALLING,
++				       MAX14656_NAME, chip);
++		if (ret) {
++			dev_err(dev, "request_irq %d failed\n", chip->irq);
++			return -EINVAL;
++		}
++		ret = enable_irq_wake(chip->irq);
++		if (ret)
++			return ret;
++		ret = devm_add_action_or_reset(dev, max14656_disable_irq_wake, chip);
++		if (ret)
++			return ret;
+ 	}
+-	enable_irq_wake(chip->irq);
++
++	WRITE_ONCE(chip->ready, true);
+ 
+ 	schedule_delayed_work(&chip->irq_work, msecs_to_jiffies(2000));
+ 
