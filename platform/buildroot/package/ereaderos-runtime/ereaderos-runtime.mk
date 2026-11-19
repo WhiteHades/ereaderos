@@ -6,7 +6,8 @@ EREADEROS_RUNTIME_SITE = $(BR2_EXTERNAL_EREADEROS_PATH)/../../src/runtime
 EREADEROS_RUNTIME_SITE_METHOD = local
 EREADEROS_RUNTIME_LICENSE = GPL-3.0-or-later, AGPL-3.0-or-later (Lua hooks)
 EREADEROS_RUNTIME_LICENSE_FILES = COPYING
-EREADEROS_RUNTIME_DEPENDENCIES = fbink
+# After busybox and KOReader: this package owns /etc/inittab and the KOReader hooks.
+EREADEROS_RUNTIME_DEPENDENCIES = busybox fbink koreader-ereaderos jetbrains-mono-ereaderos
 
 # The pinned Clang 23 cross compiler, against the external glibc 2.20 SDK.
 EREADEROS_RUNTIME_CLANG = /usr/bin/clang-23
@@ -20,6 +21,7 @@ EREADEROS_RUNTIME_CC = $(EREADEROS_RUNTIME_CLANG) --target=arm-kindlehf-linux-gn
 
 define EREADEROS_RUNTIME_BUILD_CMDS
 	echo "$(EREADEROS_RUNTIME_CLANG_SHA256)  $(EREADEROS_RUNTIME_CLANG)" | sha256sum -c --quiet
+	$(MAKE) -C $(@D) clean
 	$(MAKE) -C $(@D) CC="$(EREADEROS_RUNTIME_CC)" CFLAGS="-O2 -flto" LDFLAGS="-flto -s" \
 		FBINK=$(STAGING_DIR)/usr
 endef
@@ -27,6 +29,7 @@ endef
 define EREADEROS_RUNTIME_INSTALL_TARGET_CMDS
 	$(MAKE) -C $(@D) install DESTDIR=$(TARGET_DIR)
 	$(INSTALL) -D -m 0644 $(@D)/COPYING $(TARGET_DIR)/usr/share/licenses/ereaderos/COPYING
+	rm -rf $(TARGET_DIR)/etc/init.d $(TARGET_DIR)/etc/network
 endef
 
 $(eval $(generic-package))

@@ -1,12 +1,6 @@
-# Disable BusyBox applet privilege switching; the monolithic binary is installed non-SUID.
+# BusyBox is installed without SUID (permissions.txt): no privilege switching.
 # CONFIG_FEATURE_SUID is not set
+# ereaderosd alone owns /dev/watchdog, and nothing schedules jobs.
+# CONFIG_WATCHDOG is not set
 # CONFIG_CROND is not set
 # CONFIG_CRONTAB is not set
-
-# Required by device identity checks, boot-phase publication and temporary boot recovery.
-CONFIG_READLINK=y
-CONFIG_FEATURE_READLINK_FOLLOW=y
-CONFIG_STAT=y
-CONFIG_FEATURE_STAT_FORMAT=y
-CONFIG_WATCHDOG=y
-# CONFIG_FEATURE_WATCHDOG_OPEN_TWICE is not set
