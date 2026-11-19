@@ -3,7 +3,10 @@ config BR2_PACKAGE_EREADEROS_RUNTIME
 	bool "ereaderOS runtime"
 	depends on BR2_arm && BR2_cortex_a9 && BR2_ARM_EABIHF && BR2_ARM_FPU_NEON
 	depends on BR2_TOOLCHAIN_EXTERNAL && BR2_TOOLCHAIN_USES_GLIBC
+	depends on BR2_INIT_BUSYBOX
 	select BR2_PACKAGE_FBINK
+	select BR2_PACKAGE_KOREADER_EREADEROS
+	select BR2_PACKAGE_JETBRAINS_MONO_EREADEROS
 	help
 	  ereaderosd (watchdog, power key, sleep, USB SSH and the foreground
 	  app), ereaderosctl, and the native Home, Files and Settings.
