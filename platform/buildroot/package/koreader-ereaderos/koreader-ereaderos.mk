@@ -153,7 +153,9 @@ define KOREADER_EREADEROS_INSTALL_TARGET_CMDS
 	test -f $(@D)/koreader/COPYING
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/opt
 	cp -a $(@D)/koreader $(TARGET_DIR)/opt/koreader
-	if [ "$(BR2_PACKAGE_EREADEROS_APPS)" = "y" ]; then $(RM) "$(TARGET_DIR)/opt/koreader/wmctrl"; fi
+	$(RM) $(TARGET_DIR)/opt/koreader/wmctrl
+	# English only: l10n carries every interface translation.
+	find $(TARGET_DIR)/opt/koreader/l10n -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
 endef
 
 $(eval $(generic-package))
