@@ -29,7 +29,7 @@
 #include <unistd.h>
 
 enum { WATCHDOG_TIMEOUT_S = 16, WATCHDOG_PING_S = 4, TRIAL_CONFIRM_S = 30 };
-enum { SSH, UI, CHILDREN };
+enum { SSH, DHCP, SHARE, UI, CHILDREN };
 enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM };
 
 struct child {
@@ -43,6 +43,9 @@ static const char *const ssh_argv[] = {
     "/opt/koreader/dropbear", "-F", "-E", "-s", "-j", "-k", "-p", "192.168.7.2:2233",
     "-r", EREADEROS_RUN "/host-key", "-D", EREADEROS_RUN, "-I", "0", NULL
 };
+/* The computer on the USB cable gets its address here, with no route or DNS. */
+static const char *const dhcp_argv[] = { "/usr/sbin/udhcpd", "-f", "/etc/udhcpd.conf", NULL };
+static const char *const share_argv[] = { "/usr/bin/ereaderos-localsend", NULL };
 static const char *const ui_argv[] = { "/usr/bin/ereaderos-home", NULL };
 
 static struct {
@@ -53,7 +56,8 @@ static struct {
     uint64_t key_ignore_until_ms, key_down_ms;
     bool stopping;
 } d = { .epoll = -1, .watchdog = -1, .key = -1, .control = -1, .confirm = -1,
-        .child = { { .argv = ssh_argv }, { .argv = ui_argv } }, .idle_minutes = 10 };
+        .child = { { .argv = ssh_argv }, { .argv = dhcp_argv }, { .argv = share_argv }, { .argv = ui_argv } },
+        .idle_minutes = 10 };
 
 static void log_line(const char *format, ...)
 {
@@ -174,7 +178,7 @@ static void usb_start(void)
     (void)mount("none", "/sys/kernel/config", "configfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
     static const char *const dirs[] = {
         GADGET, GADGET "/strings/0x409", GADGET "/configs/c.1",
-        GADGET "/configs/c.1/strings/0x409", GADGET "/functions/ecm.usb0",
+        GADGET "/configs/c.1/strings/0x409", GADGET "/functions/ncm.usb0",
     };
     for (size_t i = 0; i < sizeof dirs / sizeof *dirs; ++i) (void)mkdir(dirs[i], 0755);
     (void)ereaderos_write_file(GADGET "/idVendor", "0x0525");
@@ -182,11 +186,11 @@ static void usb_start(void)
     (void)ereaderos_write_file(GADGET "/strings/0x409/manufacturer", "ereaderOS");
     (void)ereaderos_write_file(GADGET "/strings/0x409/product", "ereaderOS");
     (void)ereaderos_write_file(GADGET "/strings/0x409/serialnumber", "ereaderos");
-    (void)ereaderos_write_file(GADGET "/configs/c.1/strings/0x409/configuration", "ECM");
+    (void)ereaderos_write_file(GADGET "/configs/c.1/strings/0x409/configuration", "NCM");
     (void)ereaderos_write_file(GADGET "/configs/c.1/MaxPower", "500");
-    (void)ereaderos_write_file(GADGET "/functions/ecm.usb0/host_addr", "ee:49:00:00:00:00");
-    (void)ereaderos_write_file(GADGET "/functions/ecm.usb0/dev_addr", "ee:19:00:00:00:00");
-    (void)symlink(GADGET "/functions/ecm.usb0", GADGET "/configs/c.1/ecm.usb0");
+    (void)ereaderos_write_file(GADGET "/functions/ncm.usb0/host_addr", "ee:49:00:00:00:00");
+    (void)ereaderos_write_file(GADGET "/functions/ncm.usb0/dev_addr", "ee:19:00:00:00:00");
+    (void)symlink(GADGET "/functions/ncm.usb0", GADGET "/configs/c.1/ncm.usb0");
     if (ereaderos_write_file(GADGET "/UDC", "ci_hdrc.0")) log_line("ereaderosd: USB gadget bind failed: %m");
     if (ereaderos_net_up("usb0", "192.168.7.2", 24)) log_line("ereaderosd: usb0 address failed: %m");
 }
@@ -361,7 +365,10 @@ static void power_down(bool off)
     d.stopping = true;
     for (int i = 0; i < CHILDREN; ++i)
         if (d.child[i].pid) kill(-d.child[i].pid, SIGTERM);
-    for (int waited = 0; waited < 30 && (d.child[UI].pid || d.child[SSH].pid); ++waited) {
+    for (int waited = 0; waited < 30; ++waited) {
+        bool alive = false;
+        for (int i = 0; i < CHILDREN; ++i) alive |= d.child[i].pid != 0;
+        if (!alive) break;
         struct timespec pause = { 0, 100000000 };
         nanosleep(&pause, NULL);
         pid_t pid;

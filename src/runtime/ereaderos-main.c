@@ -8,6 +8,7 @@ static const struct { const char *name; int (*run)(int, char **); } commands[] =
     { "ereaderosd", ereaderos_daemon_main },
     { "ereaderosctl", ereaderos_ctl_main },
     { "ereaderos-home", ereaderos_home_main },
+    { "ereaderos-localsend", ereaderos_localsend_main },
     { "ereaderos-device-profile", ereaderos_device_profile_main },
 };
 
