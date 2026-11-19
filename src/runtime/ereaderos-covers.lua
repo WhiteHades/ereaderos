@@ -55,7 +55,21 @@ end
 -- ereaderos-reader --covers: a cover for every book that has none, so the
 -- library shows covers before books are opened. Run at low priority by Home.
 function M.all(library)
-    require("document/canvascontext"):init(require("device"))
+    -- The PW4 panel as the renderer sees it. Every require("device") in this job
+    -- gets this stand-in: KOReader's device layer would take over (and clear)
+    -- the framebuffer the home shell is drawing. Unknown queries answer false.
+    local no, yes = function() return false end, function() return true end
+    local function stub(fields) return setmetatable(fields, { __index = function() return no end }) end
+    local screen = stub{
+        fb_bpp = 8,
+        getWidth = function() return 1072 end, getHeight = function() return 1448 end,
+        getDPI = function() return 300 end,
+        getSize = function() return require("ui/geometry"):new{ w = 1072, h = 1448 } end,
+        scaleBySize = function(_, px) return math.floor(px * 300 / 160 + 0.5) end,
+        scaleByDPI = function(_, px) return math.floor(px * 300 / 160 + 0.5) end,
+    }
+    package.loaded["device"] = stub{ screen = screen, isKindle = yes, hasEinkScreen = yes, enableCPUCores = function() end }
+    require("document/canvascontext"):init(package.loaded["device"])
     local Registry = require("document/documentregistry")
     local function walk(dir)
         for name in lfs.dir(dir) do
