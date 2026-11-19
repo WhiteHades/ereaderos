@@ -3,9 +3,12 @@
  *   status | sleep [SECONDS] | idle MINUTES | restart-ui | boot-confirm
  *   reboot | poweroff        go to ereaderosd
  *   tap X Y                  one touch at screen pixels, sent to every reader
+ *   swipe X Y TO_X TO_Y      one contact moved across the screen
+ *   light [LEVEL]            the reading light, 0 to 24; prints the level
  *   boot-env FILE            apply name=value lines to the U-Boot environment
  *   screenshot               the visible screen as a PGM image on stdout */
 #include "ereaderos.h"
+#include "ereaderos-frontlight.h"
 
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -30,26 +33,36 @@ static int touch_device(void)
     return -1;
 }
 
-static int tap(int x, int y)
+/* One contact from (x, y) to (to_x, to_y) in eight moves; a tap does not move. */
+static int gesture(int x, int y, int to_x, int to_y)
 {
     int fd = touch_device();
     if (fd < 0) { perror("ereaderosctl: touch device"); return 1; }
-    static int tracking = 1000;
-    const struct input_event down[] = {
+    const struct input_event e[] = {
         { .type = EV_ABS, .code = ABS_MT_SLOT, .value = 0 },
-        { .type = EV_ABS, .code = ABS_MT_TRACKING_ID, .value = tracking },
+        { .type = EV_ABS, .code = ABS_MT_TRACKING_ID, .value = 1000 },
         { .type = EV_ABS, .code = ABS_MT_POSITION_X, .value = x },
         { .type = EV_ABS, .code = ABS_MT_POSITION_Y, .value = y },
         { .type = EV_KEY, .code = BTN_TOUCH, .value = 1 },
         { .type = EV_SYN, .code = SYN_REPORT },
-    }, up[] = {
+    };
+    bool ok = write(fd, e, sizeof e) == (ssize_t)sizeof e;
+    for (int step = 1; step <= 8 && (x != to_x || y != to_y); ++step) {
+        const struct input_event move[] = {
+            { .type = EV_ABS, .code = ABS_MT_POSITION_X, .value = x + (to_x - x) * step / 8 },
+            { .type = EV_ABS, .code = ABS_MT_POSITION_Y, .value = y + (to_y - y) * step / 8 },
+            { .type = EV_SYN, .code = SYN_REPORT },
+        };
+        usleep(15000);
+        ok = write(fd, move, sizeof move) == (ssize_t)sizeof move && ok;
+    }
+    usleep(60000);
+    const struct input_event up[] = {
         { .type = EV_ABS, .code = ABS_MT_SLOT, .value = 0 },
         { .type = EV_ABS, .code = ABS_MT_TRACKING_ID, .value = -1 },
         { .type = EV_KEY, .code = BTN_TOUCH, .value = 0 },
         { .type = EV_SYN, .code = SYN_REPORT },
     };
-    bool ok = write(fd, down, sizeof down) == (ssize_t)sizeof down;
-    usleep(60000);
     ok = write(fd, up, sizeof up) == (ssize_t)sizeof up && ok;
     close(fd);
     return ok ? 0 : 1;
@@ -73,10 +86,28 @@ static int screenshot(void)
     return fflush(stdout) ? 1 : 0;
 }
 
+/* Sets the light when a level is given, then reports the verified level. */
+static int light(const char *level)
+{
+    struct ereaderos_frontlight_result r;
+    char *end = nullptr;
+    long value = level ? strtol(level, &end, 10) : 0;
+    if (level && (*end || value < 0 || value > 24)) return 2;
+    if (level ? ereaderos_frontlight_pw4_day_set(nullptr, (int)value, &r) : ereaderos_frontlight_pw4_day_get(nullptr, &r)) {
+        fprintf(stderr, "ereaderosctl: light failed (code %d)\n", r.code);
+        return 1;
+    }
+    printf("%d\n", r.level);
+    return 0;
+}
+
 int ereaderos_ctl_main(int argc, char **argv)
 {
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "light")) return light(argc == 3 ? argv[2] : nullptr);
     if (argc == 2 && !strcmp(argv[1], "screenshot")) return screenshot();
-    if (argc == 4 && !strcmp(argv[1], "tap")) return tap(atoi(argv[2]), atoi(argv[3]));
+    if (argc == 4 && !strcmp(argv[1], "tap")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]));
+    if (argc == 6 && !strcmp(argv[1], "swipe"))
+        return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]));
     if (argc == 3 && !strcmp(argv[1], "boot-env")) {
         char lines[6144];
         if (ereaderos_read_file(argv[2], lines, sizeof lines) <= 0 || ereaderos_boot_env_update(lines)) {
@@ -86,7 +117,7 @@ int ereaderos_ctl_main(int argc, char **argv)
         return 0;
     }
     if (argc < 2) {
-        fputs("usage: ereaderosctl status|sleep [S]|idle M|restart-ui|boot-confirm|reboot|poweroff|tap X Y|boot-env FILE|screenshot\n", stderr);
+        fputs("usage: ereaderosctl status|sleep [S]|idle M|restart-ui|boot-confirm|reboot|poweroff|tap X Y|swipe X Y X2 Y2|light [L]|boot-env FILE|screenshot\n", stderr);
         return 2;
     }
     char request[256] = "";

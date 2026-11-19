@@ -1,5 +1,5 @@
 #!/bin/sh
-# Reader: KOReader with ereaderOS reading state, fonts and frontlight.
+# Reader: KOReader with ereaderOS covers, fonts and frontlight.
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 export KOREADER_DIR=/opt/koreader KO_HOME=/mnt/us/koreader
 export STARDICT_DATA_DIR=/opt/koreader/data/dict EXT_FONT_DIR=/mnt/us/fonts
@@ -9,10 +9,9 @@ mkdir -p "$KO_HOME"
 log=$KO_HOME/crash.log
 [ -f "$log" ] && [ "$(wc -c < "$log")" -gt 262144 ] && mv -f "$log" "$log.old"
 cd /opt/koreader
-[ "${1:-}" = --ereaderos-resume-seed ] && exec ./luajit /usr/share/ereaderos/ereaderos-reading-state.lua --seed
 # KOReader exits with 85 to ask for a restart (after an update or a font change).
 while :; do
-    ./luajit /usr/share/ereaderos/ereaderos-reader.lua "$@" >>"$log" 2>&1 && exit 0
+    ./luajit reader.lua "$@" >>"$log" 2>&1 && exit 0
     status=$?
     [ "$status" -eq 85 ] || exit "$status"
 done

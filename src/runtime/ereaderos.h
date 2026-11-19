@@ -14,9 +14,6 @@
 int ereaderos_daemon_main(int argc, char **argv);
 int ereaderos_ctl_main(int argc, char **argv);
 int ereaderos_home_main(int argc, char **argv);
-int ereaderos_files_main(int argc, char **argv);
-int ereaderos_settings_main(int argc, char **argv);
-int ereaderos_frontlight_main(int argc, char **argv);
 int ereaderos_device_profile_main(int argc, char **argv);
 
 uint64_t ereaderos_now_ms(void);
@@ -35,6 +32,9 @@ int ereaderos_boot_env_update(const char *assignments);
 
 /* Sends one request to ereaderosd and reads its reply; returns 0 on a reply. */
 int ereaderos_request(const char *request, char *reply, size_t size);
+
+/* ereaderosd only: the current book's sleep screen, then the saved screen on wake. */
+int ereaderos_sleep_screen(bool show);
 
 /* Launches an app in the foreground and waits; returns its exit status. */
 int ereaderos_app_run(const char *program, const char *argument);

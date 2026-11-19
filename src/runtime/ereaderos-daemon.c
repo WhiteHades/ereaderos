@@ -4,7 +4,6 @@
  * one epoll loop with timerfd and signalfd. Nothing polls. */
 #include "ereaderos.h"
 #include "ereaderos-device-profile.h"
-#include "ereaderos-home.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -221,12 +220,13 @@ static unsigned long touch_irqs(void)
     return count;
 }
 
-static bool ssh_session_active(void)
+/* A computer that enumerated the USB gadget keeps the Kindle awake, as a
+ * connected drive does; a wall charger never configures it. */
+static bool usb_host_connected(void)
 {
-    if (!d.child[SSH].pid) return false;
-    char path[64], buffer[32];
-    snprintf(path, sizeof path, "/proc/%d/task/%d/children", d.child[SSH].pid, d.child[SSH].pid);
-    return ereaderos_read_file(path, buffer, sizeof buffer) > 0;
+    char state[16];
+    return ereaderos_read_file("/sys/class/udc/ci_hdrc.0/state", state, sizeof state) > 0 &&
+           !strncmp(state, "configured", 10);
 }
 
 static void idle_rearm(void)
@@ -263,7 +263,7 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     static const char backlight[] = "/sys/class/backlight/bl/brightness";
     (void)ereaderos_read_file(backlight, light, sizeof light);
     (void)ereaderos_write_file(backlight, "0");
-    if (ereaderos_display_sleep_banner(true) < 0) log_line("ereaderosd: sleep banner failed");
+    if (ereaderos_sleep_screen(true) < 0) log_line("ereaderosd: sleep screen failed");
     sync();
     if (wake_after_s) {
         char when[16];
@@ -279,10 +279,10 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
         if (result) { struct timespec pause = { 0, 300000000 }; nanosleep(&pause, NULL); }
     }
     ping();
-    /* Light first: the e-ink refresh that removes the banner takes ~0.4 s. */
+    /* Light first: the e-ink refresh that restores the screen takes ~0.4 s. */
     (void)ereaderos_write_file(backlight, light);
     restore_display();
-    if (ereaderos_display_sleep_banner(false) < 0) log_line("ereaderosd: sleep banner restore failed");
+    if (ereaderos_sleep_screen(false) < 0) log_line("ereaderosd: screen restore failed");
     long after = rtc_seconds();
     (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
     char irq[16] = "?";
@@ -316,7 +316,7 @@ static void on_idle(void)
 {
     drain(d.idle);
     unsigned long irqs = touch_irqs();
-    if (irqs != d.touch_irqs || ssh_session_active()) { idle_rearm(); return; }
+    if (irqs != d.touch_irqs || usb_host_connected()) { idle_rearm(); return; }
     char report[96];
     (void)sleep_now(0, report, sizeof report);
 }
