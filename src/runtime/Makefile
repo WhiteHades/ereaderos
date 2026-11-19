@@ -12,7 +12,7 @@ SOURCES = ereaderos-main.c ereaderos-daemon.c ereaderos-ctl.c ereaderos-system.c
 	ereaderos-home.c ereaderos-files.c ereaderos-settings.c ereaderos-runtime.c \
 	ereaderos-display.c ereaderos-touch.c ereaderos-book-state.c \
 	ereaderos-frontlight-cli.c ereaderos-device-profile-cli.c $(LIBRARY_SOURCES)
-LIBRARY_SOURCES = ereaderos-frontlight.c ereaderos-hardware.c ereaderos-device-profile.c
+LIBRARY_SOURCES = ereaderos-frontlight.c ereaderos-hardware.c ereaderos-device-profile.c ereaderos-config.c
 
 all: ereaderos libereaderos-frontlight.so
 
