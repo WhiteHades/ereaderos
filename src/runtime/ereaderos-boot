@@ -7,7 +7,13 @@ for module in phy-mxs-usb max14656_charger_detector lm3695-backlight pxp_dma_v3 
 done
 # The panel and backlight finish probing asynchronously after insmod returns.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-    profile=$(/usr/bin/ereaderos-device-profile --initialize-frontlight --initialize-display) && exit 0
+    if profile=$(/usr/bin/ereaderos-device-profile --initialize-frontlight --initialize-display); then
+        # The console lives on the serial port; on the panel its cursor blinks over the interface.
+        for console in /sys/class/vtconsole/vtcon*; do
+            grep -q 'frame buffer' "$console/name" && echo 0 > "$console/bind"
+        done
+        exit 0
+    fi
     sleep 0.3
 done
 echo "ereaderos-boot: display profile $profile" > /dev/kmsg
