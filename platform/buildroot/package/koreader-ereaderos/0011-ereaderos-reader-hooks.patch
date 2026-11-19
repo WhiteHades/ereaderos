@@ -1,0 +1,30 @@
+--- a/koreader/reader.lua
++++ b/koreader/reader.lua
+@@ -154,7 +154,11 @@
+ end
+ 
+ -- Setup device
++dofile("/usr/share/ereaderos/ereaderos-frontlight.lua").prepare()
+ local Device = require("device")
++local ereaderos_guard, ereaderos_error = dofile("/usr/share/ereaderos/ereaderos-touchguard.lua").install(Device)
++assert(ereaderos_guard and not ereaderos_error, ereaderos_error)
++dofile("/usr/share/ereaderos/ereaderos-device.lua").install(Device)
+ 
+ -- Document renderers canvas
+ local CanvasContext = require("document/canvascontext")
+@@ -176,6 +180,7 @@
+ -- for name, _ in pairs(package.loaded) do print(name) end
+ 
+ -- User fonts override
++dofile("/usr/share/ereaderos/ereaderos-font.lua").apply()
+ local fontmap = G_reader_settings:readSetting("fontmap")
+ if fontmap ~= nil then
+     local Font = require("ui/font")
+--- a/koreader/frontend/apps/reader/readerui.lua
++++ b/koreader/frontend/apps/reader/readerui.lua
+@@ -1009,4 +1009,5 @@
+     return self.paging and self.paging.current_page or self.document:getCurrentPage()
+ end
+ 
++dofile("/usr/share/ereaderos/ereaderos-covers.lua").installReader(ReaderUI)
+ return ReaderUI

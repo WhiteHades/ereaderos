@@ -1,0 +1,98 @@
+--- a/koreader/plugins/terminal.koplugin/main.lua
++++ b/koreader/plugins/terminal.koplugin/main.lua
+@@ -51,7 +51,6 @@
+ end
+ 
+ local Aliases = require("aliases")
+-local Dispatcher = require("dispatcher")
+ local DataStorage = require("datastorage")
+ local Font = require("ui/font")
+ local InfoMessage = require("ui/widget/infomessage")
+@@ -119,7 +118,9 @@
+ function Terminal:init()
+     G_reader_settings:readSetting("terminal_shell", self:getDefaultShellExecutable())
+ 
+-    self:onDispatcherRegisterActions()
++    if self.register_dispatcher ~= false then
++        self:onDispatcherRegisterActions()
++    end
+     self.ui.menu:registerToMainMenu(self)
+ 
+     self.chunk = buffer.new(CHUNK_SIZE)
+@@ -147,11 +148,13 @@
+     if C.grantpt(self.ptmx) ~= 0 then
+         logger.err("Terminal: can not grantpt:", ffi.string(C.strerror(ffi.errno())))
+         C.close(self.ptmx)
++        self.ptmx = -1
+         return false
+     end
+     if C.unlockpt(self.ptmx) ~= 0 then
+         logger.err("Terminal: can not unlockpt:", ffi.string(C.strerror(ffi.errno())))
+         C.close(self.ptmx)
++        self.ptmx = -1
+         return false
+     end
+ 
+@@ -161,6 +164,7 @@
+     else
+         logger.err("Terminal: ptsname failed")
+         C.close(self.ptmx)
++        self.ptmx = -1
+         return false
+     end
+ 
+@@ -174,7 +178,7 @@
+             return "rlwrap"
+         end
+     end
+-    local profile_file = "./plugins/terminal.koplugin/profile"
++    local profile_file = "/usr/share/ereaderos/ereaderos-terminal.profile"
+     local rlw = get_readline_wrapper()
+     local shell = G_reader_settings:readSetting("terminal_shell")
+     local args = {}
+@@ -434,34 +438,8 @@
+             {
+             text = "✕", --cancel
+             callback = function()
+-                UIManager:show(MultiConfirmBox:new{
+-                    text = _("You can close the terminal, but leave the shell open for further commands or quit it now."),
+-                    choice1_text = _("Close"),
+-                    choice1_callback = function()
+-                        self.history = self.input_dialog:getInputText()
+-                        -- trim trialing spaces and newlines
+-                        while self.history:sub(#self.history, #self.history) == "\n"
+-                            or self.history:sub(#self.history, #self.history) == " " do
+-                            self.history = self.history:sub(1, #self.history - 1)
+-                        end
+-
+-                        UIManager:unschedule(Terminal.refresh)
+-                        UIManager:close(self.input_dialog)
+-                        if self.touchmenu_instance then
+-                            self.touchmenu_instance:updateItems()
+-                        end
+-                    end,
+-                    choice2_text = _("Quit"),
+-                    choice2_callback = function()
+-                        self.history = ""
+-                        self:killShell()
+-                        UIManager:unschedule(Terminal.refresh)
+-                        UIManager:close(self.input_dialog)
+-                        if self.touchmenu_instance then
+-                            self.touchmenu_instance:updateItems()
+-                        end
+-                    end,
+-                })
++                self:killShell()
++                UIManager:close(self.input_dialog)
+             end,
+             },
+         }},
+@@ -680,7 +658,7 @@
+ end
+ 
+ function Terminal:onDispatcherRegisterActions()
+-    Dispatcher:registerAction("terminal",
++    require("dispatcher"):registerAction("terminal",
+         {category = "none", event = "TerminalStart", title = _("Terminal emulator"), device = true})
+ end
+ 
