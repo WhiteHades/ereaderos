@@ -1,0 +1,116 @@
+--- a/drivers/mfd/Kconfig
++++ b/drivers/mfd/Kconfig
+@@ -2573,5 +2573,15 @@
+ 	  additional drivers must be enabled in order to use the functionality
+ 	  of the device.
+ 
++config MFD_BD71827
++	tristate "ROHM BD71827 power management IC (Kindle Paperwhite 4)"
++	depends on I2C && OF
++	select MFD_CORE
++	select REGMAP_I2C
++	select REGMAP_IRQ
++	help
++	  Core driver for the BD71827 PMIC: regulators, charger, power key
++	  and the battery-backed real-time clock.
++
+ endmenu
+ endif
+--- a/drivers/mfd/Makefile
++++ b/drivers/mfd/Makefile
+@@ -303,3 +303,4 @@
+ obj-$(CONFIG_MFD_UPBOARD_FPGA)	+= upboard-fpga.o
+ 
+ obj-$(CONFIG_MFD_LOONGSON_SE)	+= loongson-se.o
++obj-$(CONFIG_MFD_BD71827)	+= bd71827.o
+--- a/drivers/regulator/Kconfig
++++ b/drivers/regulator/Kconfig
+@@ -1889,4 +1889,10 @@
+ 	  boost regulator and IBB can be used as a negative boost regulator
+ 	  for LCD display panel.
+ 
++config REGULATOR_BD71827
++	tristate "ROHM BD71827 regulators"
++	depends on MFD_BD71827
++	help
++	  Buck and LDO regulators of the BD71827 PMIC.
++
+ endif
+--- a/drivers/regulator/Makefile
++++ b/drivers/regulator/Makefile
+@@ -219,3 +219,4 @@
+ obj-$(CONFIG_REGULATOR_WM8994) += wm8994-regulator.o
+ 
+ ccflags-$(CONFIG_REGULATOR_DEBUG) += -DDEBUG
++obj-$(CONFIG_REGULATOR_BD71827)	+= bd71827-regulator.o
+--- a/drivers/rtc/Kconfig
++++ b/drivers/rtc/Kconfig
+@@ -2172,4 +2172,11 @@
+ 	  If this driver is compiled as a module, it will be named
+ 	  rtc-hid-sensor-time.
+ 
++config RTC_DRV_BD71827
++	tristate "ROHM BD71827 real-time clock"
++	depends on MFD_BD71827
++	help
++	  The battery-backed calendar of the BD71827 PMIC, which keeps time
++	  while the SoC RTC restarts at zero on every boot.
++
+ endif # RTC_CLASS
+--- a/drivers/rtc/Makefile
++++ b/drivers/rtc/Makefile
+@@ -199,3 +199,4 @@
+ obj-$(CONFIG_RTC_DRV_X1205)	+= rtc-x1205.o
+ obj-$(CONFIG_RTC_DRV_XGENE)	+= rtc-xgene.o
+ obj-$(CONFIG_RTC_DRV_ZYNQMP)	+= rtc-zynqmp.o
++obj-$(CONFIG_RTC_DRV_BD71827)	+= rtc-bd71827.o
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -1187,3 +1187,10 @@
+ 	  Say Y or M here if you have an Apple Silicon based Mac.
+ 
+ endif # POWER_SUPPLY
++
++config EREADEROS_BD71827_POWER
++	bool "ereaderOS PW4 BD71827 power integration"
++	depends on I2C && OF && POWER_SUPPLY && INPUT && MMC
++	select REGMAP_I2C
++	help
++	  Battery, charger and power key of the Kindle Paperwhite 4 BD71827.
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -133,3 +133,5 @@
+ obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
+ obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
+ obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
++
++obj-$(CONFIG_EREADEROS_BD71827_POWER) += bd71827-power.o
+--- a/drivers/video/backlight/Kconfig
++++ b/drivers/video/backlight/Kconfig
+@@ -418,6 +418,16 @@
+ 	help
+ 	  This supports TI LM3630A Backlight Driver
+ 
++config BACKLIGHT_LM3695_NATIVE
++	tristate "Native backlight driver for TI LM3695"
++	depends on MFD_TI_LMU
++	help
++	  Support the LM3695 backlight through the TI LMU parent and
++	  the standard Linux backlight interface.
++
++	  To compile this driver as a module, choose M here. The module
++	  will be called lm3695-backlight.
++
+ config BACKLIGHT_LM3639
+ 	tristate "Backlight Driver for LM3639"
+ 	depends on I2C
+--- a/drivers/video/backlight/Makefile
++++ b/drivers/video/backlight/Makefile
+@@ -43,6 +43,7 @@
+ obj-$(CONFIG_BACKLIGHT_LM3533)		+= lm3533_bl.o
+ obj-$(CONFIG_BACKLIGHT_LM3630A)		+= lm3630a_bl.o
+ obj-$(CONFIG_BACKLIGHT_LM3639)		+= lm3639_bl.o
++obj-$(CONFIG_BACKLIGHT_LM3695_NATIVE)	+= lm3695-backlight.o
+ obj-$(CONFIG_BACKLIGHT_LOCOMO)		+= locomolcd.o
+ obj-$(CONFIG_BACKLIGHT_LP855X)		+= lp855x_bl.o
+ obj-$(CONFIG_BACKLIGHT_LP8788)		+= lp8788_bl.o

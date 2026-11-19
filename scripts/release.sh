@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds one ereaderOS release for the Kindle Paperwhite 4 into
-# build/kindle-paperwhite-4/release/SLOT: Buildroot builds the system from
-# platform/buildroot, then this script packs the read-only system image, the
-# initramfs and the U-Boot slot that loads them. No root needed (fakeroot).
+# build/kindle-paperwhite-4/release/SLOT: the kernel from Linux 7.2.9 and
+# kernel/kindle-paperwhite-4, the system from platform/buildroot, then the
+# read-only system image, the initramfs and the U-Boot slot that loads them.
+# No root needed (fakeroot).
 #   scripts/release.sh SLOT
 set -euo pipefail
 slot=${1:?usage: scripts/release.sh SLOT}
@@ -13,15 +14,51 @@ out=$k/release/$slot
 br=$k/buildroot
 work=$root/.tmp/release-$slot
 kernel=$k/kernel
+kin=$root/kernel/kindle-paperwhite-4
 release=7.2.9-ereaderos-native-display1
 export SOURCE_DATE_EPOCH=0 E2FSPROGS_FAKE_TIME=1 LC_ALL=C TZ=UTC PATH=$root/build/bin:$PATH
 export BR2_DL_DIR=$root/build/downloads BR2_EXTERNAL=$root/platform/buildroot
 
+# The kernel is rebuilt only when its inputs change (about 8 minutes). The two
+# display modules are prebuilt: their ported sources were not kept.
+build_kernel() {
+    local src=$k/linux obj=$k/linux-obj
+    local x=$root/build/c23-toolchain-v2/arm-kindlehf-linux-gnueabihf/bin/arm-kindlehf-linux-gnueabihf-
+    local kmake=(make -s -C "$src" O="$obj" ARCH=arm CROSS_COMPILE="$x" LOCALVERSION= PAHOLE=false RUSTC=false)
+    rm -rf "$src" "$obj" "$kernel.new" && mkdir -p "$obj" "$kernel.new/modules"
+    tar -xJf "$root/build/downloads/linux/linux-7.2.9.tar.xz" -C "$k" && mv "$k/linux-7.2.9" "$src"
+    for patch in "$kin"/patches/*.patch; do patch -s -p1 -d "$src" < "$patch"; done
+    cp -r "$kin/source/." "$src/"
+    cp "$kin/defconfig" "$obj/.config"
+    "${kmake[@]}" olddefconfig savedefconfig
+    cmp -s "$kin/defconfig" "$obj/defconfig" || { echo "kernel defconfig is not minimal: use savedefconfig" >&2; return 1; }
+    KBUILD_BUILD_TIMESTAMP=1970-01-01T00:00:00Z KBUILD_BUILD_USER=ereaderos KBUILD_BUILD_HOST=builder \
+        KBUILD_BUILD_VERSION=1 "${kmake[@]}" -j"$(nproc)" zImage modules
+    cp "$obj/arch/arm/boot/zImage" "$kernel.new/"
+    find "$obj" \( -name bd71827.ko -o -name bd71827-regulator.ko -o -name rtc-bd71827.ko -o -name lm3695-backlight.ko \
+        -o -name max14656_charger_detector.ko -o -name phy-mxs-usb.ko \) -exec cp {} "$kernel.new/modules/" \;
+    cp "$root"/private/assets/kindle-paperwhite-4/modules/*.ko "$kernel.new/modules/"
+    # U-Boot loads the board tree from Amazon's container, padded as the original.
+    dtc -q -I dts -O dtb -o "$kernel.new/board-inner.dtb" "$kin/board.dts"
+    printf '/dts-v1/;\n/ { fdts { moonshine { platform_name = "imx6sll-moonshine-wfo.dtb"; data = /incbin/("%s"); }; }; };\n' \
+        "$kernel.new/board-inner.dtb" | dtc -q -p 4096 -I dts -O dtb -o "$kernel.new/board.dtb"
+    rm -rf "$src" "$obj" "$kernel.new/board-inner.dtb" "$kernel"
+    echo "$1" > "$kernel.new/inputs" && mv "$kernel.new" "$kernel"
+}
+inputs=$( { sha256sum "$root/build/downloads/linux/linux-7.2.9.tar.xz" "$root"/private/assets/kindle-paperwhite-4/modules/*.ko | cut -c1-64
+            (cd "$kin" && find defconfig board.dts patches source -type f | sort | xargs sha256sum); declare -f build_kernel; } |
+          sha256sum | cut -c1-16)
+
 # A clean Buildroot build each release (about 3 minutes): no stale target files.
 rm -rf "$work" "$out" "$br"
 mkdir -p "$work" "$out/boot"
+kernel_job=
+if [ "$(cat "$kernel/inputs" 2>/dev/null)" != "$inputs" ]; then
+    build_kernel "$inputs" > "$work/kernel.log" 2>&1 & kernel_job=$!
+fi
 make -s -C "$root/build/buildroot-2025.02.18" O="$br" kindle-paperwhite-4_defconfig >/dev/null
 make -s -C "$br" -j"$(nproc)" > "$work/buildroot.log" 2>&1 || { tail -30 "$work/buildroot.log" >&2; exit 1; }
+[ -z "$kernel_job" ] || wait "$kernel_job" || { tail -30 "$work/kernel.log" >&2; exit 1; }
 
 fakeroot -- bash -euo pipefail -c '
 work=$1 br=$2 root=$3 kernel=$4 release=$5 access=$6
@@ -48,8 +85,8 @@ ird=$work/initramfs
 mkdir -p "$ird"/{bin,lib,dev,proc,sys,run,newroot,mnt/us,modules,etc/ereaderos}
 cp -a "$tree/bin/busybox" "$tree/sbin/fsck.fat" "$ird/bin/"
 cp -a "$tree"/lib/{ld-2.20.so,ld-linux-armhf.so.3,libc-2.20.so,libc.so.6,libresolv-2.20.so,libresolv.so.2} "$ird/lib/"
-install -m 0644 "$kernel/modules/bd71827.ko" "$kernel/modules/bd71827-regulator.ko" "$ird/modules/"
-install -m 0755 "$root/kernel/kindle-paperwhite-4/native/boot/init" "$ird/init"
+install -m 0644 "$kernel"/modules/{bd71827,bd71827-regulator,rtc-bd71827}.ko "$ird/modules/"
+install -m 0755 "$root/kernel/kindle-paperwhite-4/init" "$ird/init"
 install -m 0600 "$access/host-key" "$access/authorized_keys" "$ird/etc/ereaderos/"
 mknod -m 600 "$ird/dev/console" c 5 1
 chown -R 0:0 "$ird"
