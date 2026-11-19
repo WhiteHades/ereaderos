@@ -1,6 +1,6 @@
-# Inherited proc/sys/dev/run/tmp/system/data mounts belong to bootstrap.
+# /, /proc, /sys, /dev, /run and /mnt/us come mounted from the initramfs.
 /dev/root / ext4 ro,noload,noauto 0 1
 devpts /dev/pts devpts defaults,gid=5,mode=620,ptmxmode=0666 0 0
 tmpfs /dev/shm tmpfs mode=1777 0 0
-# Writable seedrng state is bounded and ephemeral, not persisted across reboot.
+tmpfs /tmp tmpfs size=32m,mode=1777,nosuid,nodev 0 0
 tmpfs /var/lib tmpfs size=4m,mode=0755,nosuid,nodev 0 0

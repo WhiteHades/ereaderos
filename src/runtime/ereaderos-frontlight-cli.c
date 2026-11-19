@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _POSIX_C_SOURCE 200809L
+#include "ereaderos.h"
 #include "ereaderos-frontlight.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-int main(int argc, char **argv)
+int ereaderos_frontlight_main(int argc, char **argv)
 {
     const char *root = NULL;
     int index = 1, status;

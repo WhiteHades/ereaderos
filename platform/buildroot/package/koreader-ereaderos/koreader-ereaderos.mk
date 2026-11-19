@@ -8,6 +8,7 @@ KOREADER_EREADEROS_VERSION = v2026.07.1
 KOREADER_EREADEROS_SOURCE = koreader-kindlehf-$(KOREADER_EREADEROS_VERSION).zip
 KOREADER_EREADEROS_SITE = https://github.com/koreader/koreader/releases/download/$(KOREADER_EREADEROS_VERSION)
 KOREADER_EREADEROS_LICENSE = AGPL-3.0
+KOREADER_EREADEROS_DEPENDENCIES = host-luajit
 KOREADER_EREADEROS_LICENSE_FILES = \
 	koreader/COPYING \
 	koreader/common/turbo/3rdparty/middleclass/MIT-LICENSE.txt \
@@ -84,7 +85,7 @@ KOREADER_EREADEROS_PRE_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_
 define KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_PATCH
 	printf '%s  %s\n' \
 		5586270978581014cc91cfc3c9be7e9c079fb5d90f1ed48b984b83db0c17dc9b $(@D)/koreader/frontend/device.lua \
-		3dd256216ffb899687a0d2e62027e90838df625ee0efc485eba91ad2ee594618 $(@D)/koreader/frontend/device/kindle/device.lua | sha256sum -c -
+		747f7807c8fe7a52268bcd9407a23860f7b1205bb2744029409425a305ba7c4b $(@D)/koreader/frontend/device/kindle/device.lua | sha256sum -c -
 endef
 KOREADER_EREADEROS_POST_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_NATIVE_SELECTOR_PATCH
 
@@ -105,8 +106,49 @@ KOREADER_EREADEROS_POST_PATCH_HOOKS += KOREADER_EREADEROS_VERIFY_TERMINAL_PATCH
 # main KOReader application license; the bundle's notices remain authoritative
 # for independently licensed bundled components.
 
+define KOREADER_EREADEROS_BUILD_CMDS
+	printf '%s  %s\n' \
+		1e39148f3fbe312653bd2ede233569317bd35257ab5e42c9c4e3c497cfc271b8 $(@D)/koreader/reader.lua \
+		55236fcb22e1159aa6cb4b74fbe7d821095d7f15c67e240ebde6cc56dbf4cf1a $(@D)/koreader/plugins/terminal.koplugin/main.lua | sha256sum -c -
+	case "$$(sha256sum $(@D)/koreader/frontend/apps/reader/readerui.lua | cut -d ' ' -f 1)" in \
+		9b0262496086df2aee9ec7448291d21d4b9b4e9ca6d925d670936fb8e53943c3|961fa04a379d3e89425226ec2b18ceb9817941f75b498dcbd9b61032facc17d4) ;; \
+		*) echo 'ereaderos: unsupported ReaderUI source identity' >&2; exit 1 ;; \
+	esac
+	case "$$(sha256sum $(@D)/koreader/plugins/coverbrowser.koplugin/bookinfomanager.lua | cut -d ' ' -f 1)" in \
+		09132f7bdadc87e60e920abdb53967f8584e0ef8dbcfbe1b633ac47f5348150f|93ff73b6ffc69d455af175764332d97f40dea64d7e7a129498bcf8dc02f0a1ad) ;; \
+		*) echo 'ereaderos: unsupported BookInfoManager source identity' >&2; exit 1 ;; \
+	esac
+	case "$$(sha256sum $(@D)/koreader/frontend/ui/widget/touchmenu.lua | cut -d ' ' -f 1)" in \
+		770499fc0182416f0ad3dc72535d49a532440e3eecbe3a5b44dbce886251bc6f|0b03477875553be5c1d49faa72f1710b0fe4c5e2e0064cf67a5e856e5d841256) ;; \
+		*) echo 'ereaderos: unsupported TouchMenu source identity' >&2; exit 1 ;; \
+	esac
+	case "$$(sha256sum $(@D)/koreader/frontend/apps/reader/modules/readermenu.lua | cut -d ' ' -f 1)" in \
+		607b5f18e0743fffc647c274b716f5552bbf06acadf42135da690771cb23da31|4b7705cb1b70f79e1695f97f5266125385f07d4ea1fe8611ec8dddb216e1b605) ;; \
+		*) echo 'ereaderos: unsupported ReaderMenu source identity' >&2; exit 1 ;; \
+	esac
+	case "$$(sha256sum $(@D)/koreader/frontend/apps/filemanager/filemanagermenu.lua | cut -d ' ' -f 1)" in \
+		429540ea0dc3a7a6ad2f8d4785731e313f0902cfa129e6522240d080ba3f54ef|681ccb84f5e74124445c40dbde424330248390bb79bf02ba7be2464a9c645b6c) ;; \
+		*) echo 'ereaderos: unsupported FileManagerMenu source identity' >&2; exit 1 ;; \
+	esac
+	$(HOST_DIR)/bin/luajit \
+		$(KOREADER_EREADEROS_PKGDIR)/prepare-launch.lua \
+		$(@D)/koreader \
+		$(KOREADER_EREADEROS_PKGDIR)/reader-source.lua \
+		$(BR2_EXTERNAL_EREADEROS_PATH)/../../src/runtime/ereaderos-terminal-plugin.lua
+	printf '%s  %s\n' \
+		630afab4048670c5ab5abe70e59d6258f1678a608cc2f86149a693577207b32e $(@D)/koreader/ereaderos-reader-main.lua \
+		961fa04a379d3e89425226ec2b18ceb9817941f75b498dcbd9b61032facc17d4 $(@D)/koreader/frontend/apps/reader/readerui.lua \
+		93ff73b6ffc69d455af175764332d97f40dea64d7e7a129498bcf8dc02f0a1ad $(@D)/koreader/plugins/coverbrowser.koplugin/bookinfomanager.lua \
+		0b03477875553be5c1d49faa72f1710b0fe4c5e2e0064cf67a5e856e5d841256 $(@D)/koreader/frontend/ui/widget/touchmenu.lua \
+		4b7705cb1b70f79e1695f97f5266125385f07d4ea1fe8611ec8dddb216e1b605 $(@D)/koreader/frontend/apps/reader/modules/readermenu.lua \
+		681ccb84f5e74124445c40dbde424330248390bb79bf02ba7be2464a9c645b6c $(@D)/koreader/frontend/apps/filemanager/filemanagermenu.lua \
+		92d7e8893933c8e52f7b1df63138671b18776419cacda76b0862d086ba3655f8 $(@D)/koreader/plugins/terminal.koplugin/ereaderos-main.lua | sha256sum -c -
+endef
+
 define KOREADER_EREADEROS_INSTALL_TARGET_CMDS
 	test -f $(@D)/koreader/reader.lua
+	test -f $(@D)/koreader/ereaderos-reader-main.lua
+	test -f $(@D)/koreader/plugins/terminal.koplugin/ereaderos-main.lua
 	test -f $(@D)/koreader/luajit
 	test -f $(@D)/koreader/COPYING
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/opt

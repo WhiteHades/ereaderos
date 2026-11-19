@@ -146,7 +146,9 @@ local function inputEntries(input)
     for path, fd in next, map do
         count = count + 1
         assert(count <= 8, "too many opened input devices")
-        assert(type(path) == "string" and path:match("^/dev/input/event[0-7]$"), "invalid opened input path")
+        assert(type(path) == "string" and (path:match("^/dev/input/event[0-7]$") or
+            path == "fake_events" or path == "ereaderos:power-controller" or
+            path == "ereaderos:sleep-controller"), "invalid opened input path")
         assert(validFD(fd), "invalid opened input descriptor")
         entries[path] = fd
     end
@@ -174,9 +176,11 @@ function Guard:nativeSnapshot()
         end
         local current, current_entries, current_owner = inputEntries(self.input)
         assert(current == map and current_owner == owner, "input map or backend changed")
-        for event = 0, 7 do
-            local path = "/dev/input/event" .. event
-            assert(current_entries[path] == entries[path], "opened input descriptor changed")
+        for path, fd in next, entries do
+            assert(current_entries[path] == fd, "opened input descriptor changed")
+        end
+        for path, fd in next, current_entries do
+            assert(entries[path] == fd, "opened input descriptor changed")
         end
         assert(selected, "modern Goodix input unavailable")
         return selected

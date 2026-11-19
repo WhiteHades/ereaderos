@@ -1,0 +1,14 @@
+--- a/koreader/frontend/device/kindle/device.lua
++++ b/koreader/frontend/device/kindle/device.lua
+@@ -587,7 +587,10 @@
+         end
+     end
+ 
+-    self.input:open("fake_events")
++    -- The stock event helper requires LIPC, which is absent in native mode.
++    if package.loaded["ereaderos/pw4-native-qualified"] ~= true then
++        self.input:open("fake_events")
++    end
+ end
+ 
+ function Kindle:otaModel()

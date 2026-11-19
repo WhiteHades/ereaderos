@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- PW4 battery reads use the kernel paths already supported by KOReader.
--- Frontlight, wake timers and suspend retain their separate power owner.
+-- Native PW4 capabilities for KOReader: battery reads through the kernel paths
+-- KOReader already knows, no Wi-Fi yet, and power actions through ereaderosd,
+-- which also owns the power key and sleep.
 local M = {}
 
 function M.install(Device)
@@ -30,6 +31,15 @@ function M.install(Device)
         return self:read_str_file(self.batt_status_file) == "Full"
     end
     powerd:invalidateCapacityCache()
+
+    local function no() return false end
+    local function yes() return true end
+    Device.hasWifiToggle = no
+    Device.hasWifiManager = no
+    Device.canPowerOff = yes
+    Device.canReboot = yes
+    Device.powerOff = function() os.execute("/usr/bin/ereaderosctl poweroff") end
+    Device.reboot = function() os.execute("/usr/bin/ereaderosctl reboot") end
     return powerd
 end
 
