@@ -4,9 +4,11 @@
  *   reboot | poweroff        go to ereaderosd
  *   tap X Y                  one touch at screen pixels, sent to every reader
  *   swipe X Y TO_X TO_Y      one contact moved across the screen
+ *   light [LEVEL]            the reading light, 0 to 24; prints the level
  *   boot-env FILE            apply name=value lines to the U-Boot environment
  *   screenshot               the visible screen as a PGM image on stdout */
 #include "ereaderos.h"
+#include "ereaderos-frontlight.h"
 
 #include <fcntl.h>
 #include <linux/fb.h>
@@ -84,8 +86,24 @@ static int screenshot(void)
     return fflush(stdout) ? 1 : 0;
 }
 
+/* Sets the light when a level is given, then reports the verified level. */
+static int light(const char *level)
+{
+    struct ereaderos_frontlight_result r;
+    char *end = nullptr;
+    long value = level ? strtol(level, &end, 10) : 0;
+    if (level && (*end || value < 0 || value > 24)) return 2;
+    if (level ? ereaderos_frontlight_pw4_day_set(nullptr, (int)value, &r) : ereaderos_frontlight_pw4_day_get(nullptr, &r)) {
+        fprintf(stderr, "ereaderosctl: light failed (code %d)\n", r.code);
+        return 1;
+    }
+    printf("%d\n", r.level);
+    return 0;
+}
+
 int ereaderos_ctl_main(int argc, char **argv)
 {
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "light")) return light(argc == 3 ? argv[2] : nullptr);
     if (argc == 2 && !strcmp(argv[1], "screenshot")) return screenshot();
     if (argc == 4 && !strcmp(argv[1], "tap")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]));
     if (argc == 6 && !strcmp(argv[1], "swipe"))
@@ -99,7 +117,7 @@ int ereaderos_ctl_main(int argc, char **argv)
         return 0;
     }
     if (argc < 2) {
-        fputs("usage: ereaderosctl status|sleep [S]|idle M|restart-ui|boot-confirm|reboot|poweroff|tap X Y|swipe X Y X2 Y2|boot-env FILE|screenshot\n", stderr);
+        fputs("usage: ereaderosctl status|sleep [S]|idle M|restart-ui|boot-confirm|reboot|poweroff|tap X Y|swipe X Y X2 Y2|light [L]|boot-env FILE|screenshot\n", stderr);
         return 2;
     }
     char request[256] = "";
