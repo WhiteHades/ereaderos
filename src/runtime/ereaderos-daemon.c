@@ -169,15 +169,6 @@ static void reap(void)
 
 /* ---- USB access -------------------------------------------------------- */
 
-static int put(const char *path, const char *value)
-{
-    int fd = open(path, O_WRONLY | O_CLOEXEC);
-    if (fd < 0) return -1;
-    ssize_t n = write(fd, value, strlen(value));
-    close(fd);
-    return n == (ssize_t)strlen(value) ? 0 : -1;
-}
-
 #define GADGET "/sys/kernel/config/usb_gadget/ereaderos"
 static void usb_start(void)
 {
@@ -187,17 +178,17 @@ static void usb_start(void)
         GADGET "/configs/c.1/strings/0x409", GADGET "/functions/ecm.usb0",
     };
     for (size_t i = 0; i < sizeof dirs / sizeof *dirs; ++i) (void)mkdir(dirs[i], 0755);
-    (void)put(GADGET "/idVendor", "0x0525");
-    (void)put(GADGET "/idProduct", "0xa4a1");
-    (void)put(GADGET "/strings/0x409/manufacturer", "ereaderOS");
-    (void)put(GADGET "/strings/0x409/product", "ereaderOS");
-    (void)put(GADGET "/strings/0x409/serialnumber", "ereaderos");
-    (void)put(GADGET "/configs/c.1/strings/0x409/configuration", "ECM");
-    (void)put(GADGET "/configs/c.1/MaxPower", "500");
-    (void)put(GADGET "/functions/ecm.usb0/host_addr", "ee:49:00:00:00:00");
-    (void)put(GADGET "/functions/ecm.usb0/dev_addr", "ee:19:00:00:00:00");
+    (void)ereaderos_write_file(GADGET "/idVendor", "0x0525");
+    (void)ereaderos_write_file(GADGET "/idProduct", "0xa4a1");
+    (void)ereaderos_write_file(GADGET "/strings/0x409/manufacturer", "ereaderOS");
+    (void)ereaderos_write_file(GADGET "/strings/0x409/product", "ereaderOS");
+    (void)ereaderos_write_file(GADGET "/strings/0x409/serialnumber", "ereaderos");
+    (void)ereaderos_write_file(GADGET "/configs/c.1/strings/0x409/configuration", "ECM");
+    (void)ereaderos_write_file(GADGET "/configs/c.1/MaxPower", "500");
+    (void)ereaderos_write_file(GADGET "/functions/ecm.usb0/host_addr", "ee:49:00:00:00:00");
+    (void)ereaderos_write_file(GADGET "/functions/ecm.usb0/dev_addr", "ee:19:00:00:00:00");
     (void)symlink(GADGET "/functions/ecm.usb0", GADGET "/configs/c.1/ecm.usb0");
-    if (put(GADGET "/UDC", "ci_hdrc.0")) log_line("ereaderosd: USB gadget bind failed: %m");
+    if (ereaderos_write_file(GADGET "/UDC", "ci_hdrc.0")) log_line("ereaderosd: USB gadget bind failed: %m");
     if (ereaderos_net_up("usb0", "192.168.7.2", 24)) log_line("ereaderosd: usb0 address failed: %m");
 }
 
@@ -271,29 +262,29 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     char light[16] = "0";
     static const char backlight[] = "/sys/class/backlight/bl/brightness";
     (void)ereaderos_read_file(backlight, light, sizeof light);
-    (void)put(backlight, "0");
+    (void)ereaderos_write_file(backlight, "0");
     if (ereaderos_display_sleep_banner(true) < 0) log_line("ereaderosd: sleep banner failed");
     sync();
     if (wake_after_s) {
         char when[16];
         snprintf(when, sizeof when, "+%u", wake_after_s);
-        (void)put("/sys/class/rtc/rtc0/wakealarm", "0");
-        (void)put("/sys/class/rtc/rtc0/wakealarm", when);
+        (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
+        (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", when);
     }
     long before = rtc_seconds();
     int result = -1;
     for (int attempt = 0; attempt < 3 && result; ++attempt) {
         ping();
-        result = put("/sys/power/state", "mem");
+        result = ereaderos_write_file("/sys/power/state", "mem");
         if (result) { struct timespec pause = { 0, 300000000 }; nanosleep(&pause, NULL); }
     }
     ping();
     /* Light first: the e-ink refresh that removes the banner takes ~0.4 s. */
-    (void)put(backlight, light);
+    (void)ereaderos_write_file(backlight, light);
     restore_display();
     if (ereaderos_display_sleep_banner(false) < 0) log_line("ereaderosd: sleep banner restore failed");
     long after = rtc_seconds();
-    (void)put("/sys/class/rtc/rtc0/wakealarm", "0");
+    (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
     char irq[16] = "?";
     (void)ereaderos_read_file("/sys/power/pm_wakeup_irq", irq, sizeof irq);
     irq[strcspn(irq, "\n")] = 0;
