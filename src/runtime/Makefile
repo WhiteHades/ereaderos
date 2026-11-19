@@ -31,6 +31,10 @@ install: all
 	for lua in device font frontlight reading-state reader terminal terminal-plugin touchguard; do \
 		install -D -m 0644 ereaderos-$$lua.lua $(DESTDIR)/usr/share/ereaderos/ereaderos-$$lua.lua; done
 	install -D -m 0644 ereaderos-terminal.profile $(DESTDIR)/etc/ereaderos-terminal.profile
+	install -D -m 0755 ereaderos-boot $(DESTDIR)/usr/bin/ereaderos-boot
+	install -D -m 0644 inittab $(DESTDIR)/etc/inittab
+	install -D -m 0644 fstab $(DESTDIR)/etc/fstab
+	mkdir -p $(DESTDIR)/mnt/us
 
 clean:
 	rm -f ereaderos libereaderos-frontlight.so
