@@ -56,14 +56,7 @@ int ereaderos_poll_input(struct pollfd *descriptor, int timeout,
     return ereaderos_poll_events(descriptor, 1, timeout, stop);
 }
 
-double ereaderos_now(void)
-{
-    struct timespec value;
-    if (clock_gettime(CLOCK_MONOTONIC, &value) < 0) return -1;
-    return (double)value.tv_sec + (double)value.tv_nsec / 1000000000.0;
-}
-
-int ereaderos_input_sync(int replay, const struct ereaderos_input *input,
+int ereaderos_input_sync(const struct ereaderos_input *input,
                          struct ereaderos_touch *touch)
 {
     struct input_absinfo current_slot;
@@ -72,12 +65,7 @@ int ereaderos_input_sync(int replay, const struct ereaderos_input *input,
     int id[EREADEROS_TOUCH_SLOTS+1]={ABS_MT_TRACKING_ID};
     int i;
     ereaderos_touch_reset(touch);
-#ifdef EREADEROS_REPLAY
-    if(replay) return 0;
-#else
-    (void)replay;
-#endif
-    if(ioctl(input->fd,EVIOCGABS(ABS_MT_SLOT),&current_slot)<0 ||
+        if(ioctl(input->fd,EVIOCGABS(ABS_MT_SLOT),&current_slot)<0 ||
        ioctl(input->fd,EVIOCGMTSLOTS(sizeof(x)),x)<0 ||
        ioctl(input->fd,EVIOCGMTSLOTS(sizeof(y)),y)<0 ||
        ioctl(input->fd,EVIOCGMTSLOTS(sizeof(id)),id)<0) return -1;
@@ -152,31 +140,11 @@ fail:
     return -1;
 }
 
-int ereaderos_input_open(const char *path, int replay,
+int ereaderos_input_open(const char *path,
                          struct ereaderos_input *input,
                          struct ereaderos_touch *touch)
 {
     struct input_absinfo x, y, slots;
-#ifdef EREADEROS_REPLAY
-    if (replay) {
-        struct stat info;
-        char old[512];
-        input->fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (input->fd < 0) return -1;
-        if (fstat(input->fd, &info) < 0 || !S_ISFIFO(info.st_mode)) {
-            errno = EINVAL;
-            goto fail;
-        }
-        /* Emulate a fresh evdev subscription rather than stale FIFO data. */
-        while (read(input->fd, old, sizeof(old)) > 0) ;
-        input->min_x=0; input->max_x=1072;
-        input->min_y=0; input->max_y=1448;
-        input->slots=EREADEROS_TOUCH_SLOTS;
-        return ereaderos_input_sync(replay,input,touch);
-    }
-#else
-    (void)replay;
-#endif
     input->fd = path ? open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
                      : input_find_goodix();
     if (input->fd < 0) return -1;
@@ -201,7 +169,7 @@ int ereaderos_input_open(const char *path, int replay,
     input->min_x=x.minimum; input->max_x=x.maximum;
     input->min_y=y.minimum; input->max_y=y.maximum;
     input->slots=slots.maximum+1;
-    if(ereaderos_input_sync(replay,input,touch)<0) goto fail;
+    if(ereaderos_input_sync(input,touch)<0) goto fail;
     return 0;
 fail:
     {

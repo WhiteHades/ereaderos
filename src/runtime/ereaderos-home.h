@@ -49,6 +49,8 @@ struct ereaderos_book_state;
 int ereaderos_display_draw_home_books(const struct ereaderos_book_state *books,
     const char *fallback_title, const char *status, unsigned int enabled);
 int ereaderos_display_close(void);
+/* ereaderosd only: show before sleep, hide after wake. */
+int ereaderos_display_sleep_banner(bool show);
 
 struct ereaderos_touch_slot {
     int active, have_x, have_y, x, y, start_x, start_y, moved, started;
