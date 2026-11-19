@@ -18,6 +18,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/mman.h>
+#include <sys/inotify.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -1201,6 +1202,9 @@ int ereaderos_home_main(int, char **)
     sigaddset(&stop, SIGHUP);
     sigprocmask(SIG_BLOCK, &stop, nullptr);
     int signals = signalfd(-1, &stop, SFD_CLOEXEC);
+    /* Books that arrive (LocalSend, a copy in Terminal) show up at once. */
+    int library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    (void)inotify_add_watch(library_watch, LIBRARY, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
     grid = setting("library_grid", 1);
     for (;;) {
         int input;
@@ -1212,8 +1216,9 @@ int ereaderos_home_main(int, char **)
         draw(SCREEN);
         start_covers();
         while (!launching) {
-            struct pollfd p[] = { { input, POLLIN, 0 }, { signals, POLLIN, 0 }, { cover_job, POLLIN, 0 } };
-            int ready = poll(p, cover_job >= 0 ? 3 : 2, next_minute());
+            /* poll() skips a negative descriptor: no cover job, no entry. */
+            struct pollfd p[] = { { input, POLLIN, 0 }, { signals, POLLIN, 0 }, { cover_job, POLLIN, 0 }, { library_watch, POLLIN, 0 } };
+            int ready = poll(p, 4, next_minute());
             if (ready < 0) continue;
             if (p[1].revents) { ui_close(); return 0; }
             if (cover_job >= 0 && p[2].revents) {
@@ -1221,6 +1226,15 @@ int ereaderos_home_main(int, char **)
                 close(cover_job);
                 cover_job = -1;
                 if (!sheet && details < 0 && !searching && tab != SETTINGS) { load(); draw(BODY_AREA); }
+                continue;
+            }
+            if (p[3].revents) {
+                alignas(struct inotify_event) char events[4096];
+                bool books = false;
+                for (ssize_t n; (n = read(library_watch, events, sizeof events)) > 0;)
+                    for (char *e = events; e < events + n; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len)
+                        books |= ((struct inotify_event *)e)->len && ((struct inotify_event *)e)->name[0] != '.';
+                if (books && !sheet && details < 0 && !searching && tab != SETTINGS) { load(); draw(BODY_AREA); start_covers(); }
                 continue;
             }
             if (!ready) {
