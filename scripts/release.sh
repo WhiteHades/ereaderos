@@ -33,7 +33,9 @@ for module in lm3695-backlight max14656_charger_detector mxc_epdc phy-mxs-usb px
 done
 install -D -m 0644 "$root/private/assets/kindle-paperwhite-4/firmware/epdc_ED060KC4.fw" \
     "$tree/lib/firmware/imx/epdc/epdc_ED060KC4.fw"
-chown -R 0:0 "$tree/lib/modules" "$tree/lib/firmware"
+# Buildroot stamps its own git state here; the image names only its content.
+printf "NAME=ereaderOS\nID=ereaderos\nVERSION_ID=0.0.1\nPRETTY_NAME=\"ereaderOS 0.0.1 alpha\"\n" > "$tree/usr/lib/os-release"
+chown -R 0:0 "$tree/lib/modules" "$tree/lib/firmware" "$tree/usr/lib/os-release"
 find "$tree" -exec touch -h -d @0 {} +
 size=$(( ($(du -sk --apparent-size "$tree" | cut -f1) * 115 / 100 / 1024 + 8) ))
 mke2fs -q -t ext4 -O ^has_journal,^metadata_csum_seed -b 4096 -L ereaderos \
