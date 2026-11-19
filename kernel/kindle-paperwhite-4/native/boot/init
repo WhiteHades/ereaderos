@@ -13,8 +13,17 @@ $bb insmod /modules/bd71827-regulator.ko || fail "regulator"
 root=$($bb sed -n 's/.*ereaderos\.root=\([^ ]*\).*/\1/p' /proc/cmdline)
 case "$root" in system-*.ext4) ;; *) fail "ereaderos.root=$root" ;; esac
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -b /dev/mmcblk1p10 ] && break; $bb sleep 0.5; done
-# P10 holds Amazon's user FAT image 8 KiB into the partition.
-$bb losetup -o 8192 /dev/loop0 /dev/mmcblk1p10 || fail "data loop"
+# Amazon's user FAT image starts 8 KiB into P10 but runs 295 MB past P10's GPT
+# entry, nearly to the end of the disk. Map it from the disk itself so every
+# cluster is reachable; the FAT's own size bounds every access.
+start=$($bb cat /sys/class/block/mmcblk1p10/start) || fail "data start"
+$bb losetup -o $((start * 512 + 8192)) /dev/loop0 /dev/mmcblk1 || fail "data loop"
+# An unclean shutdown leaves FAT32's dirty bit set (byte 65); repair first.
+dirty=$($bb dd if=/dev/loop0 bs=1 skip=65 count=1 2>/dev/null | $bb od -An -tu1)
+if [ $((dirty & 1)) = 1 ]; then
+    echo "ereaderos init: checking the user partition" > /dev/kmsg
+    /bin/fsck.fat -a -w /dev/loop0 > /dev/kmsg 2>&1
+fi
 $bb mount -t vfat -o rw,nosuid,nodev,noatime /dev/loop0 /mnt/us || fail "data mount"
 $bb losetup -r /dev/loop1 "/mnt/us/.ereaderos/$root" || fail "system loop"
 $bb mount -t ext4 -o ro,noload /dev/loop1 /newroot || fail "system mount"
