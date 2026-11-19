@@ -26,12 +26,11 @@ install: all
 	install -D -m 0755 libereaderos-frontlight.so $(DESTDIR)/usr/lib/ereaderos/libereaderos-frontlight.so
 	install -D -m 0755 ereaderos-reader $(DESTDIR)/usr/bin/ereaderos-reader
 	install -D -m 0755 ereaderos-terminal $(DESTDIR)/usr/bin/ereaderos-terminal
+	for app in koreader terminal; do install -D -m 0644 $$app.desktop $(DESTDIR)/usr/share/applications/$$app.desktop; done
 	for lua in covers device font frontlight terminal touchguard; do \
 		install -D -m 0644 ereaderos-$$lua.lua $(DESTDIR)/usr/share/ereaderos/ereaderos-$$lua.lua; done
 	install -D -m 0644 ereaderos-terminal.profile $(DESTDIR)/etc/ereaderos-terminal.profile
 	install -D -m 0755 ereaderos-boot $(DESTDIR)/usr/bin/ereaderos-boot
-	install -D -m 0644 inittab $(DESTDIR)/etc/inittab
-	install -D -m 0644 fstab $(DESTDIR)/etc/fstab
 	mkdir -p $(DESTDIR)/mnt/us
 
 clean:

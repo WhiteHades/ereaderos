@@ -3,6 +3,7 @@
  *   status | sleep [SECONDS] | idle MINUTES | restart-ui | boot-confirm
  *   reboot | poweroff        go to ereaderosd
  *   tap X Y                  one touch at screen pixels, sent to every reader
+ *   hold X Y                 one touch held still for 0.8 s
  *   swipe X Y TO_X TO_Y      one contact moved across the screen
  *   light [LEVEL]            the reading light, 0 to 24; prints the level
  *   boot-env FILE            apply name=value lines to the U-Boot environment
@@ -34,7 +35,7 @@ static int touch_device(void)
 }
 
 /* One contact from (x, y) to (to_x, to_y) in eight moves; a tap does not move. */
-static int gesture(int x, int y, int to_x, int to_y)
+static int gesture(int x, int y, int to_x, int to_y, unsigned hold_us)
 {
     int fd = touch_device();
     if (fd < 0) { perror("ereaderosctl: touch device"); return 1; }
@@ -56,7 +57,7 @@ static int gesture(int x, int y, int to_x, int to_y)
         usleep(15000);
         ok = write(fd, move, sizeof move) == (ssize_t)sizeof move && ok;
     }
-    usleep(60000);
+    usleep(hold_us);
     const struct input_event up[] = {
         { .type = EV_ABS, .code = ABS_MT_SLOT, .value = 0 },
         { .type = EV_ABS, .code = ABS_MT_TRACKING_ID, .value = -1 },
@@ -105,9 +106,10 @@ int ereaderos_ctl_main(int argc, char **argv)
 {
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "light")) return light(argc == 3 ? argv[2] : nullptr);
     if (argc == 2 && !strcmp(argv[1], "screenshot")) return screenshot();
-    if (argc == 4 && !strcmp(argv[1], "tap")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]));
+    if (argc == 4 && !strcmp(argv[1], "tap")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 60000);
+    if (argc == 4 && !strcmp(argv[1], "hold")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 800000);
     if (argc == 6 && !strcmp(argv[1], "swipe"))
-        return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]));
+        return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), 60000);
     if (argc == 3 && !strcmp(argv[1], "boot-env")) {
         char lines[6144];
         if (ereaderos_read_file(argv[2], lines, sizeof lines) <= 0 || ereaderos_boot_env_update(lines)) {
@@ -117,7 +119,7 @@ int ereaderos_ctl_main(int argc, char **argv)
         return 0;
     }
     if (argc < 2) {
-        fputs("usage: ereaderosctl status|sleep [S]|idle M|restart-ui|boot-confirm|reboot|poweroff|tap X Y|swipe X Y X2 Y2|light [L]|boot-env FILE|screenshot\n", stderr);
+        fputs("usage: ereaderosctl status|sleep [S]|idle M|restart-ui|boot-confirm|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|boot-env FILE|screenshot\n", stderr);
         return 2;
     }
     char request[256] = "";
