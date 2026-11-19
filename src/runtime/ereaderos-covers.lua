@@ -15,9 +15,11 @@ end
 
 function M.save(document)
     local path = document and coverPath(document.file)
-    if not path or lfs.attributes(path, "size") == W * H or not document.getCoverPageImage then return end
+    if not path or lfs.attributes(path, "mode") or not document.getCoverPageImage then return end
+    -- A book without a cover leaves an empty file, so no pass tries it again.
+    local function none() lfs.mkdir(path:match("^(.*)/")); local f = io.open(path, "wb"); if f then f:close() end end
     local image = document:getCoverPageImage()
-    if not image then return end
+    if not image then return none() end
     local canvas, scaled = Blitbuffer.new(W, H, Blitbuffer.TYPE_BB8, nil, W)
     local ok, err = pcall(function()
         -- Letterbox on white so every cover keeps its shape at 3:4.
@@ -37,7 +39,7 @@ function M.save(document)
     if scaled and scaled ~= image then scaled:free() end
     image:free()
     canvas:free()
-    if not ok then io.stderr:write("ereaderos cover: ", tostring(err), "\n") end
+    if not ok then io.stderr:write("ereaderos cover: ", tostring(err), "\n"); none() end
 end
 
 -- After the first page is shown, so opening a book never waits on its cover.
@@ -48,6 +50,30 @@ function M.installReader(ReaderUI)
         require("ui/uimanager"):nextTick(function() M.save(self.document) end)
         return result
     end
+end
+
+-- ereaderos-reader --covers: a cover for every book that has none, so the
+-- library shows covers before books are opened. Run at low priority by Home.
+function M.all(library)
+    require("document/canvascontext"):init(require("device"))
+    local Registry = require("document/documentregistry")
+    local function walk(dir)
+        for name in lfs.dir(dir) do
+            local path = dir .. "/" .. name
+            if name:sub(1, 1) ~= "." and not name:match("%.sdr$") then
+                local mode = lfs.attributes(path, "mode")
+                if mode == "directory" then walk(path)
+                elseif mode == "file" and Registry:hasProvider(path) then
+                    local cover = coverPath(path)
+                    if cover and not lfs.attributes(cover, "mode") then
+                        local ok, doc = pcall(Registry.openDocument, Registry, path)
+                        if ok and doc then M.save(doc); doc:close() end
+                    end
+                end
+            end
+        end
+    end
+    walk(library)
 end
 
 return M
