@@ -22,7 +22,6 @@
 struct options {
     const char *reader, *terminal, *files, *settings, *book, *library;
     const char *input;
-    int replay;
     char resolved_book[PATH_MAX];
     struct ereaderos_book_state books;
 };
@@ -47,9 +46,6 @@ static int parse_options(int argc, char **argv, struct options *o)
         if (!strcmp(key, "--book")) o->book = value;
         else if (!strcmp(key, "--library")) o->library = value;
         else if (!strcmp(key, "--input")) o->input = value;
-#ifdef EREADEROS_REPLAY
-        else if (!strcmp(key, "--replay")) { o->input = value; o->replay = 1; }
-#endif
         else return -1;
     }
     return 0;
@@ -174,7 +170,7 @@ static int open_home(struct options *o, struct ereaderos_geometry *geometry,
     *enabled = enabled_actions(o);
     if (ereaderos_display_open_home(geometry) < 0) return -1;
     if (geometry->width <= 1 || geometry->height <= 1 ||
-        ereaderos_input_open(o->input, o->replay, input, touch) < 0 ||
+        ereaderos_input_open(o->input, input, touch) < 0 ||
         draw_home(o, status, *enabled) < 0) {
         (void)ereaderos_input_close(input);
         (void)ereaderos_display_close();
@@ -229,7 +225,7 @@ int ereaderos_home_main(int argc, char **argv)
         int x, y, dropped = touch.dropped;
         int tapped = ereaderos_touch_feed(&touch, &event, &x, &y);
         if (dropped && !touch.dropped) {
-            if (ereaderos_input_sync(o.replay, &input, &touch) < 0) break;
+            if (ereaderos_input_sync(&input, &touch) < 0) break;
             continue;
         }
         if (!tapped) continue;
