@@ -179,8 +179,8 @@ static int verify(const char *root, int target,
     }
 }
 
-int ereaderos_frontlight_pw4_day_set(const char *root, int level,
-                                    struct ereaderos_frontlight_result *out)
+static int set_level(const char *root, int level, bool initialize_unmapped,
+                     struct ereaderos_frontlight_result *out)
 {
     int code, error = 0, possible = 0, ignored = 0;
     struct ereaderos_pw4_backlight light;
@@ -191,7 +191,17 @@ int ereaderos_frontlight_pw4_day_set(const char *root, int level,
         out->system_errno = EINVAL;
         return -1;
     }
-    if (ereaderos_frontlight_pw4_day_get(root, out) < 0) return -1;
+    if (ereaderos_frontlight_pw4_day_get(root, out) < 0) {
+        if (!initialize_unmapped || out->code != EREAD_FL_HARDWARE ||
+            out->system_errno != ERANGE || out->observed_raw < 0 ||
+            out->observed_raw > 2047 || out->observed_raw != out->observed_actual)
+            return -1;
+        out->previous_raw = out->observed_raw;
+        out->code = EREAD_FL_OK;
+        out->system_errno = 0;
+    } else if (initialize_unmapped) {
+        return 0;
+    }
     out->requested_raw = day_raw[level];
     if (out->previous_raw == out->requested_raw) return 0;
     code = store(root, out->requested_raw, &possible, &error);
@@ -222,4 +232,16 @@ int ereaderos_frontlight_pw4_day_set(const char *root, int level,
         observe(&light, out);
     }
     return -1;
+}
+
+int ereaderos_frontlight_pw4_day_set(const char *root, int level,
+                                    struct ereaderos_frontlight_result *out)
+{
+    return set_level(root, level, false, out);
+}
+
+int ereaderos_frontlight_pw4_day_initialize(const char *root,
+                                           struct ereaderos_frontlight_result *out)
+{
+    return set_level(root, 0, true, out);
 }

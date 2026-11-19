@@ -1,0 +1,468 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* ereaderosd: the one system supervisor. It owns the hardware watchdog, the
+ * power key, sleep and wake, USB access, SSH and the foreground app, all from
+ * one epoll loop with timerfd and signalfd. Nothing polls. */
+#include "ereaderos.h"
+#include "ereaderos-device-profile.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <linux/watchdog.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/reboot.h>
+#include <sys/signalfd.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/timerfd.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+enum { WATCHDOG_TIMEOUT_S = 16, WATCHDOG_PING_S = 4, TRIAL_CONFIRM_S = 30 };
+enum { SSH, UI, CHILDREN };
+enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM };
+
+struct child {
+    const char *const *argv;
+    pid_t pid;
+    uint64_t started_ms;
+    unsigned failures;
+};
+
+static const char *const ssh_argv[] = {
+    "/opt/koreader/dropbear", "-F", "-E", "-s", "-j", "-k", "-p", "192.168.7.2:2233",
+    "-r", EREADEROS_RUN "/host-key", "-D", EREADEROS_RUN, "-I", "0", NULL
+};
+static const char *const ui_argv[] = { "/usr/bin/ereaderos-home", NULL };
+
+static struct {
+    int epoll, signal, watchdog, ping, idle, respawn, key, control, confirm;
+    struct child child[CHILDREN];
+    unsigned idle_minutes;
+    unsigned long touch_irqs;
+    uint64_t key_ignore_until_ms, key_down_ms;
+    bool stopping;
+} d = { .epoll = -1, .watchdog = -1, .key = -1, .control = -1, .confirm = -1,
+        .child = { { .argv = ssh_argv }, { .argv = ui_argv } }, .idle_minutes = 10 };
+
+static void log_line(const char *format, ...)
+{
+    char line[256];
+    va_list list;
+    va_start(list, format);
+    int length = vsnprintf(line, sizeof line - 1, format, list);
+    va_end(list);
+    if (length < 0) return;
+    if ((size_t)length > sizeof line - 2) length = sizeof line - 2;
+    line[length++] = '\n';
+    /* /dev/kmsg keeps one bounded log for the whole system. */
+    int fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+    if (fd >= 0) { (void)!write(fd, line, (size_t)length); close(fd); }
+}
+
+static int timer(void)
+{
+    return timerfd_create(CLOCK_BOOTTIME, TFD_NONBLOCK | TFD_CLOEXEC);
+}
+
+static void arm(int fd, uint64_t ms, uint64_t interval_ms)
+{
+    struct itimerspec when = {
+        .it_value = { (time_t)(ms / 1000), (long)(ms % 1000) * 1000000 },
+        .it_interval = { (time_t)(interval_ms / 1000), (long)(interval_ms % 1000) * 1000000 },
+    };
+    (void)timerfd_settime(fd, 0, &when, NULL);
+}
+
+static void watch(int fd, uint32_t tag)
+{
+    struct epoll_event event = { .events = EPOLLIN, .data.u32 = tag };
+    (void)epoll_ctl(d.epoll, EPOLL_CTL_ADD, fd, &event);
+}
+
+static void drain(int fd)
+{
+    uint64_t buffer[8];
+    while (read(fd, buffer, sizeof buffer) > 0) {}
+}
+
+static void ping(void)
+{
+    if (d.watchdog >= 0) (void)ioctl(d.watchdog, WDIOC_KEEPALIVE, 0);
+}
+
+static void watchdog_open(void)
+{
+    d.watchdog = open("/dev/watchdog0", O_WRONLY | O_CLOEXEC);
+    if (d.watchdog < 0) { log_line("ereaderosd: no watchdog: %m"); return; }
+    int timeout = WATCHDOG_TIMEOUT_S;
+    (void)ioctl(d.watchdog, WDIOC_SETTIMEOUT, &timeout);
+    ping();
+    d.ping = timer();
+    arm(d.ping, WATCHDOG_PING_S * 1000ULL, WATCHDOG_PING_S * 1000ULL);
+    watch(d.ping, TAG_WATCHDOG);
+}
+
+/* ---- children ---------------------------------------------------------- */
+
+static void spawn(struct child *c)
+{
+    pid_t pid = fork();
+    if (pid < 0) return;
+    if (pid == 0) {
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
+        setsid();
+        execv(c->argv[0], (char *const *)c->argv);
+        _exit(127);
+    }
+    c->pid = pid;
+    c->started_ms = ereaderos_now_ms();
+}
+
+static void respawn_due(void)
+{
+    uint64_t now = ereaderos_now_ms(), next = 0;
+    for (int i = 0; i < CHILDREN; ++i) {
+        struct child *c = &d.child[i];
+        if (c->pid || d.stopping) continue;
+        uint64_t delay = 1000ULL << (c->failures < 5 ? c->failures : 5);
+        uint64_t due = c->started_ms + delay;
+        if (now >= due) spawn(c);
+        else if (!next || due - now < next) next = due - now;
+    }
+    if (next) arm(d.respawn, next, 0);
+}
+
+static void reap(void)
+{
+    struct signalfd_siginfo info;
+    while (read(d.signal, &info, sizeof info) == sizeof info) {
+        if (info.ssi_signo == SIGTERM || info.ssi_signo == SIGINT) d.stopping = true;
+    }
+    int status;
+    pid_t pid;
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+        for (int i = 0; i < CHILDREN; ++i) {
+            struct child *c = &d.child[i];
+            if (c->pid != pid) continue;
+            c->pid = 0;
+            bool quick = ereaderos_now_ms() - c->started_ms < 10000;
+            c->failures = quick ? c->failures + 1 : 0;
+            log_line("ereaderosd: %s exited %d", c->argv[0], status);
+        }
+    }
+    respawn_due();
+}
+
+/* ---- USB access -------------------------------------------------------- */
+
+static int put(const char *path, const char *value)
+{
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t n = write(fd, value, strlen(value));
+    close(fd);
+    return n == (ssize_t)strlen(value) ? 0 : -1;
+}
+
+#define GADGET "/sys/kernel/config/usb_gadget/ereaderos"
+static void usb_start(void)
+{
+    (void)mount("none", "/sys/kernel/config", "configfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
+    static const char *const dirs[] = {
+        GADGET, GADGET "/strings/0x409", GADGET "/configs/c.1",
+        GADGET "/configs/c.1/strings/0x409", GADGET "/functions/ecm.usb0",
+    };
+    for (size_t i = 0; i < sizeof dirs / sizeof *dirs; ++i) (void)mkdir(dirs[i], 0755);
+    (void)put(GADGET "/idVendor", "0x0525");
+    (void)put(GADGET "/idProduct", "0xa4a1");
+    (void)put(GADGET "/strings/0x409/manufacturer", "ereaderOS");
+    (void)put(GADGET "/strings/0x409/product", "ereaderOS");
+    (void)put(GADGET "/strings/0x409/serialnumber", "ereaderos");
+    (void)put(GADGET "/configs/c.1/strings/0x409/configuration", "ECM");
+    (void)put(GADGET "/configs/c.1/MaxPower", "500");
+    (void)put(GADGET "/functions/ecm.usb0/host_addr", "ee:49:00:00:00:00");
+    (void)put(GADGET "/functions/ecm.usb0/dev_addr", "ee:19:00:00:00:00");
+    (void)symlink(GADGET "/functions/ecm.usb0", GADGET "/configs/c.1/ecm.usb0");
+    if (put(GADGET "/UDC", "ci_hdrc.0")) log_line("ereaderosd: USB gadget bind failed: %m");
+    if (ereaderos_net_up("usb0", "192.168.7.2", 24)) log_line("ereaderosd: usb0 address failed: %m");
+}
+
+/* ---- power key, idle and sleep ----------------------------------------- */
+
+static int open_named_input(const char *wanted)
+{
+    for (int i = 0; i < 8; ++i) {
+        char path[32], name[64] = "";
+        snprintf(path, sizeof path, "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && !strcmp(name, wanted))
+            return fd;
+        close(fd);
+    }
+    return -1;
+}
+
+static unsigned long touch_irqs(void)
+{
+    char buffer[4096];
+    unsigned long count = 0;
+    ssize_t n = ereaderos_read_file("/proc/interrupts", buffer, sizeof buffer);
+    if (n <= 0) return 0;
+    char *line = strstr(buffer, "gt967");
+    if (!line) return 0;
+    while (line > buffer && line[-1] != '\n') --line;
+    if (sscanf(line, "%*[^:]: %lu", &count) != 1) return 0;
+    return count;
+}
+
+static bool ssh_session_active(void)
+{
+    if (!d.child[SSH].pid) return false;
+    char path[64], buffer[32];
+    snprintf(path, sizeof path, "/proc/%d/task/%d/children", d.child[SSH].pid, d.child[SSH].pid);
+    return ereaderos_read_file(path, buffer, sizeof buffer) > 0;
+}
+
+static void idle_rearm(void)
+{
+    d.touch_irqs = touch_irqs();
+    if (d.idle_minutes) arm(d.idle, d.idle_minutes * 60000ULL, 0);
+    else arm(d.idle, 0, 0);
+}
+
+static long rtc_seconds(void)
+{
+    char buffer[32];
+    if (ereaderos_read_file("/sys/class/rtc/rtc0/since_epoch", buffer, sizeof buffer) <= 0)
+        return -1;
+    return strtol(buffer, NULL, 10);
+}
+
+/* The EPDC driver comes back from sleep in its landscape default mode. */
+static void restore_display(void)
+{
+    struct ereaderos_device_mode mode;
+    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0 || ereaderos_device_profile_initialize_native_mode(fd, &mode))
+        log_line("ereaderosd: display mode restore failed");
+    if (fd >= 0) close(fd);
+}
+
+/* Blocks until the device wakes. The e-ink panel keeps the last frame, the
+ * kernel freezes every task, and the PMIC driver leaves only the power key
+ * and the RTC as wake sources. */
+static int sleep_now(unsigned wake_after_s, char *report, size_t size)
+{
+    char light[16] = "0";
+    static const char backlight[] = "/sys/class/backlight/bl/brightness";
+    (void)ereaderos_read_file(backlight, light, sizeof light);
+    (void)put(backlight, "0");
+    sync();
+    if (wake_after_s) {
+        char when[16];
+        snprintf(when, sizeof when, "+%u", wake_after_s);
+        (void)put("/sys/class/rtc/rtc0/wakealarm", "0");
+        (void)put("/sys/class/rtc/rtc0/wakealarm", when);
+    }
+    long before = rtc_seconds();
+    int result = -1;
+    for (int attempt = 0; attempt < 3 && result; ++attempt) {
+        ping();
+        result = put("/sys/power/state", "mem");
+        if (result) { struct timespec pause = { 0, 300000000 }; nanosleep(&pause, NULL); }
+    }
+    ping();
+    restore_display();
+    long after = rtc_seconds();
+    (void)put("/sys/class/rtc/rtc0/wakealarm", "0");
+    (void)put(backlight, light);
+    char irq[16] = "?";
+    (void)ereaderos_read_file("/sys/power/pm_wakeup_irq", irq, sizeof irq);
+    irq[strcspn(irq, "\n")] = 0;
+    drain(d.key);
+    d.key_ignore_until_ms = ereaderos_now_ms() + 800;
+    idle_rearm();
+    snprintf(report, size, "%s slept=%lds wake_irq=%s", result ? "failed" : "awake",
+             before >= 0 && after >= before ? after - before : -1L, irq);
+    log_line("ereaderosd: %s", report);
+    return result;
+}
+
+static void on_key(void)
+{
+    struct input_event event;
+    while (read(d.key, &event, sizeof event) == sizeof event) {
+        if (event.type != EV_KEY || event.code != KEY_POWER) continue;
+        uint64_t now = ereaderos_now_ms();
+        if (now < d.key_ignore_until_ms) continue;
+        if (event.value == 1) { d.key_down_ms = now; continue; }
+        if (event.value != 0 || !d.key_down_ms) continue;
+        d.key_down_ms = 0;
+        char report[96];
+        (void)sleep_now(0, report, sizeof report);
+    }
+}
+
+static void on_idle(void)
+{
+    drain(d.idle);
+    unsigned long irqs = touch_irqs();
+    if (irqs != d.touch_irqs || ssh_session_active()) { idle_rearm(); return; }
+    char report[96];
+    (void)sleep_now(0, report, sizeof report);
+}
+
+/* ---- control ----------------------------------------------------------- */
+
+static void control_open(void)
+{
+    (void)mkdir(EREADEROS_RUN, 0700);
+    (void)unlink(EREADEROS_CONTROL);
+    d.control = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    struct sockaddr_un address = { .sun_family = AF_UNIX };
+    memcpy(address.sun_path, EREADEROS_CONTROL, sizeof EREADEROS_CONTROL);
+    mode_t mask = umask(077);
+    if (d.control < 0 || bind(d.control, (struct sockaddr *)&address, sizeof address) ||
+        listen(d.control, 4)) log_line("ereaderosd: control socket failed: %m");
+    umask(mask);
+    watch(d.control, TAG_CONTROL);
+}
+
+static void status(char *out, size_t size)
+{
+    char capacity[8] = "?", charging[16] = "?";
+    (void)ereaderos_read_file("/sys/class/power_supply/bd71827_bat/capacity", capacity, sizeof capacity);
+    (void)ereaderos_read_file("/sys/class/power_supply/bd71827_bat/status", charging, sizeof charging);
+    capacity[strcspn(capacity, "\n")] = 0;
+    charging[strcspn(charging, "\n")] = 0;
+    snprintf(out, size, "battery=%s%% %s ui=%d ssh=%d idle_minutes=%u watchdog=%s",
+             capacity, charging, d.child[UI].pid, d.child[SSH].pid, d.idle_minutes,
+             d.watchdog >= 0 ? "owned" : "none");
+}
+
+static void stop_ui(void)
+{
+    if (d.child[UI].pid) kill(-d.child[UI].pid, SIGTERM);
+}
+
+static void on_control(void)
+{
+    int client = accept4(d.control, NULL, NULL, SOCK_CLOEXEC);
+    if (client < 0) return;
+    char request[256] = "", reply[256] = "ok";
+    struct timeval limit = { 2, 0 };
+    (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    ssize_t n = read(client, request, sizeof request - 1);
+    if (n > 0) {
+        request[n] = 0;
+        unsigned value = 0;
+        if (!strcmp(request, "status")) status(reply, sizeof reply);
+        else if (!strcmp(request, "sleep")) (void)sleep_now(0, reply, sizeof reply);
+        else if (sscanf(request, "sleep %u", &value) == 1) (void)sleep_now(value, reply, sizeof reply);
+        else if (sscanf(request, "idle %u", &value) == 1) { d.idle_minutes = value; idle_rearm(); }
+        else if (!strcmp(request, "restart-ui")) { d.child[UI].failures = 0; stop_ui(); }
+        else if (!strcmp(request, "boot-confirm")) snprintf(reply, sizeof reply, "%s",
+                     ereaderos_boot_confirm() ? "boot-confirm failed" : "confirmed");
+        else if (!strcmp(request, "reboot") || !strcmp(request, "poweroff")) {
+            bool off = request[0] == 'p';
+            (void)!write(client, "ok", 2);
+            close(client);
+            d.stopping = true;
+            stop_ui();
+            sync();
+            if (d.watchdog >= 0) { (void)!write(d.watchdog, "V", 1); close(d.watchdog); }
+            (void)reboot(off ? RB_POWER_OFF : RB_AUTOBOOT);
+            return;
+        } else snprintf(reply, sizeof reply, "unknown: %.200s", request);
+    }
+    (void)!write(client, reply, strlen(reply));
+    close(client);
+}
+
+/* A trial boot keeps itself only once the UI has run steadily. An unhealthy
+ * trial reboots, and U-Boot then starts the previous system. */
+static void on_confirm(void)
+{
+    static unsigned checks;
+    drain(d.confirm);
+    if (d.child[UI].pid && ereaderos_now_ms() - d.child[UI].started_ms > 10000) {
+        log_line("ereaderosd: trial boot healthy: %s",
+                 ereaderos_boot_confirm() ? "confirm failed" : "confirmed");
+        return;
+    }
+    if (++checks < 6) { arm(d.confirm, 10000, 0); return; }
+    log_line("ereaderosd: trial boot unhealthy, returning to the previous system");
+    sync();
+    (void)reboot(RB_AUTOBOOT);
+}
+
+int ereaderos_daemon_main(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGCHLD);
+    sigaddset(&mask, SIGTERM);
+    sigaddset(&mask, SIGINT);
+    sigaddset(&mask, SIGPIPE);
+    sigprocmask(SIG_BLOCK, &mask, NULL);
+    d.epoll = epoll_create1(EPOLL_CLOEXEC);
+    d.signal = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+    if (d.epoll < 0 || d.signal < 0) return 125;
+    watchdog_open();
+    watch(d.signal, TAG_SIGNAL);
+    d.idle = timer();
+    d.respawn = timer();
+    watch(d.idle, TAG_IDLE);
+    watch(d.respawn, TAG_RESPAWN);
+    usb_start();
+    d.key = open_named_input("bd71827-power");
+    if (d.key >= 0) {
+        (void)ioctl(d.key, EVIOCGRAB, 1);
+        watch(d.key, TAG_KEY);
+    } else log_line("ereaderosd: power key missing");
+    control_open();
+    char value[16];
+    if (ereaderos_config_get("idle_minutes", value, sizeof value) == 0)
+        d.idle_minutes = (unsigned)strtoul(value, NULL, 10);
+    for (int i = 0; i < CHILDREN; ++i) spawn(&d.child[i]);
+    idle_rearm();
+    if (ereaderos_boot_is_trial()) {
+        d.confirm = timer();
+        arm(d.confirm, TRIAL_CONFIRM_S * 1000ULL, 0);
+        watch(d.confirm, TAG_CONFIRM);
+    }
+    while (!d.stopping) {
+        struct epoll_event events[8];
+        int n = epoll_wait(d.epoll, events, 8, -1);
+        for (int i = 0; i < n; ++i) {
+            switch (events[i].data.u32) {
+            case TAG_SIGNAL: reap(); break;
+            case TAG_WATCHDOG: drain(d.ping); ping(); break;
+            case TAG_IDLE: on_idle(); break;
+            case TAG_RESPAWN: drain(d.respawn); respawn_due(); break;
+            case TAG_KEY: on_key(); break;
+            case TAG_CONTROL: on_control(); break;
+            case TAG_CONFIRM: on_confirm(); break;
+            }
+        }
+    }
+    for (int i = 0; i < CHILDREN; ++i)
+        if (d.child[i].pid) kill(-d.child[i].pid, SIGTERM);
+    if (d.watchdog >= 0) { (void)!write(d.watchdog, "V", 1); close(d.watchdog); }
+    return 0;
+}

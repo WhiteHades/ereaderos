@@ -1,31 +1,10 @@
 # SPDX-License-Identifier: MIT
 config BR2_PACKAGE_EREADEROS_APPS
-	bool "ereaderOS KOReader reader and standalone Terminal apps"
-	depends on BR2_PACKAGE_EREADEROS_RUNTIME_NATIVE_UI
+	bool "ereaderOS system start"
+	depends on BR2_PACKAGE_EREADEROS_RUNTIME
 	depends on BR2_PACKAGE_KOREADER_EREADEROS
 	depends on BR2_PACKAGE_JETBRAINS_MONO_EREADEROS
-	select BR2_PACKAGE_FILE
-	help
-	  Install the existing reader and Terminal launchers and their Lua
-	  adapters and the native Home startup entrypoint. Startup requires a
-	  separate mounted writable userstore and provisions app state there.
-
-config BR2_PACKAGE_EREADEROS_APPS_STARTUP
-	bool "Start ereaderOS Home after system initialization"
-	depends on BR2_PACKAGE_EREADEROS_APPS
 	depends on BR2_INIT_BUSYBOX
 	help
-	  Run the native startup entrypoint once after sysinit. It validates
-	  apps and writable storage before starting Home with explicit paths.
-	  A storage backend must mount /mnt/us first. Failure exits with an
-	  error rather than repeatedly restarting. This is not a recovery
-	  service or the native power supervisor.
-
-config BR2_PACKAGE_EREADEROS_APPS_PERSISTENT_STARTUP
-	bool "Use persistent-storage startup for ereaderOS Home"
-	depends on BR2_PACKAGE_EREADEROS_APPS_STARTUP
-	depends on BR2_INIT_BUSYBOX
-	default n
-	help
-	  Install the persistent-storage startup policy and wrapper. The default
-	  startup selection retains the existing direct Home startup behavior.
+	  BusyBox init starts the board drivers, then ereaderosd, which owns
+	  the device. The initramfs mounts the system image and /mnt/us.

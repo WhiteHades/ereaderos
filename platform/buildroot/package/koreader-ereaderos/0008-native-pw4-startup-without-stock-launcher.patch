@@ -1,0 +1,13 @@
+--- a/koreader/frontend/device/kindle/device.lua
++++ b/koreader/frontend/device/kindle/device.lua
+@@ -855,6 +855,10 @@
+ end
+ 
+ function Kindle:isStartupScriptUpToDate()
++    -- Native startup is owned by ereaderOS, not the stock launcher script.
++    if package.loaded["ereaderos/pw4-native-qualified"] == true then
++        return true
++    end
+     local md5 = require("ffi/MD5")
+     -- Compare the hash of the *active* script to the *potential* one.
+     return md5.sumFile("/var/tmp/koreader.sh") == md5.sumFile("koreader.sh")

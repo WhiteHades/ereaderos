@@ -3,6 +3,36 @@
 
 local M = {}
 
+-- The standalone app owns its shell; closing it must return to Home.
+local upstream_close = [[                UIManager:show(MultiConfirmBox:new{
+                    text = _("You can close the terminal, but leave the shell open for further commands or quit it now."),
+                    choice1_text = _("Close"),
+                    choice1_callback = function()
+                        self.history = self.input_dialog:getInputText()
+                        -- trim trialing spaces and newlines
+                        while self.history:sub(#self.history, #self.history) == "\n"
+                            or self.history:sub(#self.history, #self.history) == " " do
+                            self.history = self.history:sub(1, #self.history - 1)
+                        end
+
+                        UIManager:unschedule(Terminal.refresh)
+                        UIManager:close(self.input_dialog)
+                        if self.touchmenu_instance then
+                            self.touchmenu_instance:updateItems()
+                        end
+                    end,
+                    choice2_text = _("Quit"),
+                    choice2_callback = function()
+                        self.history = ""
+                        self:killShell()
+                        UIManager:unschedule(Terminal.refresh)
+                        UIManager:close(self.input_dialog)
+                        if self.touchmenu_instance then
+                            self.touchmenu_instance:updateItems()
+                        end
+                    end,
+                })]]
+
 local function replace_all(source, old, new)
     local parts = {}
     local start = 1
@@ -47,6 +77,7 @@ function M.transform(source)
         { "self:onDispatcherRegisterActions()", 1 },
         { "function Terminal:onDispatcherRegisterActions()", 1 },
         { "Dispatcher:registerAction(", 1 },
+        { upstream_close, 1 },
     }
     for _, item in ipairs(required) do
         if not has_count(source, item[1], item[2]) then
@@ -55,6 +86,12 @@ function M.transform(source)
     end
 
     local replacements = {
+        {
+            upstream_close,
+            "                self:killShell()\n" ..
+                "                UIManager:close(self.input_dialog)",
+            1,
+        },
         {
             "C.close(self.ptmx)\n        return false",
             "C.close(self.ptmx)\n        self.ptmx = -1\n        return false",

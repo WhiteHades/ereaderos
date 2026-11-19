@@ -1,20 +1,9 @@
 # SPDX-License-Identifier: MIT
 config BR2_PACKAGE_EREADEROS_RUNTIME
-	bool "ereaderOS native runtime core"
+	bool "ereaderOS runtime"
 	depends on BR2_arm && BR2_cortex_a9 && BR2_ARM_EABIHF && BR2_ARM_FPU_NEON
-	depends on BR2_TOOLCHAIN_EXTERNAL
-	depends on BR2_TOOLCHAIN_USES_GLIBC && !BR2_STATIC_LIBS
+	depends on BR2_TOOLCHAIN_EXTERNAL && BR2_TOOLCHAIN_USES_GLIBC
+	select BR2_PACKAGE_FBINK
 	help
-	  Build the C23 ereaderOS session supervisor and PW4 frontlight API/CLI.
-	  This package uses the project-qualified Clang 22 cross invocation and
-	  external hard-float SDK configured for the Kindle PW4.
-
-	  Select the native UI option below to also build Home, Files and Settings.
-
-config BR2_PACKAGE_EREADEROS_RUNTIME_NATIVE_UI
-	bool "ereaderOS native Home, Files and Settings"
-	depends on BR2_PACKAGE_EREADEROS_RUNTIME
-	depends on BR2_PACKAGE_FBINK
-	help
-	  Build the native Home, Files and Settings applications using the pinned
-	  FBInk static library. The runtime core remains independently selectable.
+	  ereaderosd (watchdog, power key, sleep, USB SSH and the foreground
+	  app), ereaderosctl, and the native Home, Files and Settings.

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
+#include "ereaderos.h"
 #include "ereaderos-runtime.h"
 
 #include <dirent.h>
@@ -16,17 +17,14 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FILES_PAGE_SIZE 3
-#define FILES_SCAN_SIZE (FILES_PAGE_SIZE + 1)
+#define FILES_SCAN_SIZE (EREADEROS_FILES_PAGE_SIZE + 1)
 #define FILES_STATUS_SIZE 512
 #define FILES_LABEL_SIZE 512
 
 struct options {
     const char *reader;
-    const char *session;
     const char *input;
     const char *root;
-    int seconds;
     int replay;
 };
 
@@ -38,7 +36,7 @@ struct entry {
 struct browser {
     char root[PATH_MAX];
     char path[PATH_MAX];
-    struct entry entries[FILES_PAGE_SIZE];
+    struct entry entries[EREADEROS_FILES_PAGE_SIZE];
     size_t count;
     struct entry cursor;
     int cursor_set;
@@ -87,7 +85,6 @@ static int parse_options(int argc, char **argv, struct options *options)
     int root_seen = 0;
     memset(options, 0, sizeof(*options));
     options->reader = "/usr/bin/ereaderos-reader";
-    options->session = "/usr/bin/ereaderos-session";
     options->input = NULL;
     options->root = "/mnt/us/documents";
     for (index = 1; index < argc; ++index) {
@@ -112,22 +109,13 @@ static int parse_options(int argc, char **argv, struct options *options)
         if (++index >= argc) return -1;
         value = argv[index];
         if (!strcmp(argument, "--reader")) options->reader = value;
-        else if (!strcmp(argument, "--session")) options->session = value;
         else if (!strcmp(argument, "--input")) options->input = value;
-        else if (!strcmp(argument, "--seconds")) {
-            char *end;
-            long seconds;
-            errno = 0;
-            seconds = strtol(value, &end, 10);
-            if (errno || !*value || *end || seconds < 0 || seconds > 86400)
-                return -1;
-            options->seconds = (int)seconds;
-        } else return -1;
+        else return -1;
     }
     return 0;
 }
 
-/* Keep only the lexically nearest four candidates on one side of the cursor. */
+/* Keep one page plus lookahead candidates nearest the cursor. */
 static int retain_candidate(struct entry candidates[FILES_SCAN_SIZE],
                             size_t *count, const char *name, int directory,
                             int backwards)
@@ -186,8 +174,7 @@ static int scan_directory(const struct browser *browser,
         struct stat status;
         struct entry candidate;
         int is_directory, relation;
-        if (item->d_name[0] == '.' || !strcmp(item->d_name, ".") ||
-            !strcmp(item->d_name, "..")) {
+        if (item->d_name[0] == '.') {
             errno = 0;
             continue;
         }
@@ -196,7 +183,10 @@ static int scan_directory(const struct browser *browser,
             errno = 0;
             continue;
         }
-        if (S_ISDIR(status.st_mode)) is_directory = 1;
+        size_t length = strlen(item->d_name);
+        /* KOReader keeps per-book metadata in BOOK.sdr folders. */
+        bool sidecar = length > 4 && !strcmp(item->d_name + length - 4, ".sdr");
+        if (S_ISDIR(status.st_mode) && !sidecar) is_directory = 1;
         else if (S_ISREG(status.st_mode)) is_directory = 0;
         else {
             errno = 0;
@@ -252,11 +242,11 @@ static int refresh_page(struct browser *browser, char *status, size_t status_siz
         clear_entries(candidates, count);
         return 0;
     }
-    if (browser->scan_backwards && count > FILES_PAGE_SIZE)
-        first = count - FILES_PAGE_SIZE;
+    if (browser->scan_backwards && count > EREADEROS_FILES_PAGE_SIZE)
+        first = count - EREADEROS_FILES_PAGE_SIZE;
     visible = count - first;
-    if (visible > FILES_PAGE_SIZE)
-        visible = FILES_PAGE_SIZE;
+    if (visible > EREADEROS_FILES_PAGE_SIZE)
+        visible = EREADEROS_FILES_PAGE_SIZE;
     for (index = 0; index < visible; ++index) {
         if (copy_key(&browser->entries[index], &candidates[first + index]) < 0) {
             browser->count = index;
@@ -267,9 +257,9 @@ static int refresh_page(struct browser *browser, char *status, size_t status_siz
         ++browser->count;
     }
     browser->has_previous = browser->scan_backwards
-        ? count > FILES_PAGE_SIZE : browser->cursor_set;
+        ? count > EREADEROS_FILES_PAGE_SIZE : browser->cursor_set;
     browser->has_next = browser->scan_backwards
-        ? browser->cursor_set && count > 0 : count > FILES_PAGE_SIZE;
+        ? browser->cursor_set && count > 0 : count > EREADEROS_FILES_PAGE_SIZE;
     if (within_root(browser->root, browser->path)) {
         const char *relative = browser->path + strlen(browser->root);
         if (*relative == '\0') relative = "/";
@@ -282,36 +272,37 @@ static int refresh_page(struct browser *browser, char *status, size_t status_siz
     return 0;
 }
 
-static void make_labels(const struct browser *browser, char labels[6][FILES_LABEL_SIZE],
-                        const char **view)
+static void make_labels(const struct browser *browser,
+                        char labels[EREADEROS_FILES_ACTION_COUNT][FILES_LABEL_SIZE],
+                        const char *view[EREADEROS_FILES_ACTION_COUNT])
 {
     size_t index;
-    for (index = 0; index < 6; ++index) {
+    for (index = 0; index < EREADEROS_FILES_ACTION_COUNT; ++index) {
         labels[index][0] = '\0';
         view[index] = labels[index];
     }
-    for (index = 0; index < browser->count && index < FILES_PAGE_SIZE; ++index) {
+    for (index = 0; index < browser->count && index < EREADEROS_FILES_PAGE_SIZE; ++index) {
         (void)snprintf(labels[index], FILES_LABEL_SIZE, "%s%s",
                        browser->entries[index].name,
                        browser->entries[index].directory ? "/" : "");
     }
-    (void)snprintf(labels[3], FILES_LABEL_SIZE, "%s",
-                   browser->has_previous ? "Previous page" : "");
-    (void)snprintf(labels[4], FILES_LABEL_SIZE, "%s",
-                   browser->has_next ? "Next page" : "");
-    (void)snprintf(labels[5], FILES_LABEL_SIZE, "%s",
+    (void)snprintf(labels[EREADEROS_FILES_PAGE_SIZE], FILES_LABEL_SIZE, "%s",
+                   browser->has_previous ? "Previous" : "");
+    (void)snprintf(labels[EREADEROS_FILES_PAGE_SIZE + 1], FILES_LABEL_SIZE, "%s",
+                   browser->has_next ? "Next" : "");
+    (void)snprintf(labels[EREADEROS_FILES_PAGE_SIZE + 2], FILES_LABEL_SIZE, "%s",
                    strcmp(browser->path, browser->root) == 0
-                       ? "Return home" : "Up one folder");
+                       ? "Home" : "Up");
 }
 
 static unsigned int enabled_actions(const struct browser *browser)
 {
-    unsigned int mask = 1U << 5;
+    unsigned int mask = 1U << (EREADEROS_FILES_PAGE_SIZE + 2);
     size_t index;
-    for (index = 0; index < browser->count && index < FILES_PAGE_SIZE; ++index)
+    for (index = 0; index < browser->count && index < EREADEROS_FILES_PAGE_SIZE; ++index)
         mask |= 1U << index;
-    if (browser->has_previous) mask |= 1U << 3;
-    if (browser->has_next) mask |= 1U << 4;
+    if (browser->has_previous) mask |= 1U << EREADEROS_FILES_PAGE_SIZE;
+    if (browser->has_next) mask |= 1U << (EREADEROS_FILES_PAGE_SIZE + 1);
     return mask;
 }
 
@@ -405,14 +396,11 @@ static int go_up(struct browser *browser)
 
 static int launch_entry(const struct options *options, struct browser *browser,
                         size_t index, struct ereaderos_input *input,
-                        int *display_open, struct ereaderos_geometry *geometry,
-                        double deadline, char *status, size_t status_size)
+                        int *display_open, char *status, size_t status_size)
 {
     char path[PATH_MAX];
     struct stat file_status;
-    int result = 0, app_status, cleanup_confirmed = 0;
-    const char *labels[6];
-    char label_text[6][FILES_LABEL_SIZE];
+    int app_status;
     if (index >= browser->count)
         return 0;
     if (browser->entries[index].directory) {
@@ -447,10 +435,6 @@ static int launch_entry(const struct options *options, struct browser *browser,
                        strerror(EINVAL));
         return 2;
     }
-    make_labels(browser, label_text, labels);
-    if (ereaderos_display_draw_menu("Files", labels, "Opening book...",
-                                    enabled_actions(browser)) < 0)
-        return -1;
     if (ereaderos_input_close(input) < 0)
         return -1;
     if (ereaderos_display_close() < 0) {
@@ -458,24 +442,21 @@ static int launch_entry(const struct options *options, struct browser *browser,
         return -1;
     }
     *display_open = 0;
-    app_status = ereaderos_run_app(options->session, options->reader, path,
-                                   deadline, &stop_signal, &result,
-                                   &cleanup_confirmed);
-    if (!cleanup_confirmed)
-        return -1;
-    if (result != 0 || stop_signal)
+    app_status = ereaderos_app_run(options->reader, path);
+    if (stop_signal)
         return -2;
+    if (app_status == EREADEROS_APP_HOME_EXIT)
+        return 4;
     if (app_status == 0)
         (void)snprintf(status, status_size, "Returned from reader");
     else if (app_status == 126 || app_status == 127)
         (void)snprintf(status, status_size, "Reader unavailable");
     else
         (void)snprintf(status, status_size, "Reader exited with code %d", app_status);
-    (void)geometry;
     return 1;
 }
 
-int main(int argc, char **argv)
+int ereaderos_files_main(int argc, char **argv)
 {
     struct options options;
     struct browser browser;
@@ -487,12 +468,11 @@ int main(int argc, char **argv)
     struct sigaction child_action;
     char status[FILES_STATUS_SIZE] = "Choose a folder or book.";
     char returned_status[FILES_STATUS_SIZE] = "";
-    double deadline = 0;
     size_t filled = 0;
     int result = 0, display_open = 0, show_return_status = 0;
 
     if (parse_options(argc, argv, &options) < 0) {
-        fprintf(stderr, "usage: ereaderos-files [--reader PROGRAM] [--session PROGRAM] [--input DEVICE] [--seconds N] [--replay FIFO] [ROOT]\n");
+        fprintf(stderr, "usage: ereaderos-files [--reader PROGRAM] [--input DEVICE] [ROOT]\n");
         return 2;
     }
     memset(&browser, 0, sizeof(browser));
@@ -525,11 +505,6 @@ int main(int argc, char **argv)
         perror("ereaderos-files: signal setup");
         return 125;
     }
-    if (options.seconds > 0) {
-        deadline = ereaderos_now();
-        if (deadline < 0) return 125;
-        deadline += options.seconds;
-    }
     ereaderos_touch_reset(&touch);
 
 reopen:
@@ -537,18 +512,7 @@ reopen:
         result = 128 + stop_signal;
         goto done;
     }
-    if (deadline > 0) {
-        double current = ereaderos_now();
-        if (current < 0) {
-            result = 125;
-            goto done;
-        }
-        if (current >= deadline) {
-            result = 124;
-            goto done;
-        }
-    }
-    if (ereaderos_display_open(&geometry) < 0) {
+    if (ereaderos_display_open_files(&geometry) < 0) {
         result = 125;
         goto done;
     }
@@ -564,11 +528,11 @@ reopen:
         show_return_status = 0;
     }
     {
-        char labels[6][FILES_LABEL_SIZE];
-        const char *view[6];
+        char labels[EREADEROS_FILES_ACTION_COUNT][FILES_LABEL_SIZE];
+        const char *view[EREADEROS_FILES_ACTION_COUNT];
         make_labels(&browser, labels, view);
-        if (ereaderos_display_draw_menu("Files", view, status,
-                                        enabled_actions(&browser)) < 0) {
+        if (ereaderos_display_draw_files(view, status,
+                                         enabled_actions(&browser)) < 0) {
             result = 125;
             goto done;
         }
@@ -576,20 +540,12 @@ reopen:
     filled = 0;
     while (!stop_signal) {
         struct pollfd descriptor = {input.fd, POLLIN, 0};
-        int timeout = -1, ready, x, y, selected;
+        int ready, x, y, selected;
         ssize_t amount;
         char action_status[FILES_STATUS_SIZE] = "";
-        if (deadline > 0) {
-            double current = ereaderos_now();
-            double remaining;
-            if (current < 0) { result = 125; break; }
-            remaining = deadline - current;
-            if (remaining <= 0) { result = 124; break; }
-            timeout = remaining > INT_MAX / 1000.0
-                ? INT_MAX : (int)(remaining * 1000.0) + 1;
-        }
-        ready = poll(&descriptor, 1, timeout);
+        ready = ereaderos_poll_input(&descriptor, -1, &stop_signal);
         if (ready < 0) {
+            if (stop_signal) break;
             if (errno == EINTR) continue;
             result = 125;
             break;
@@ -620,17 +576,13 @@ reopen:
         }
         selected = ereaderos_hit_action(&geometry, &input, x, y);
         if (stop_signal) break;
-        if (selected < 0 || selected >= 6) continue;
-        if (selected < FILES_PAGE_SIZE) {
+        if (selected < 0 || selected >= EREADEROS_FILES_ACTION_COUNT) continue;
+        if (selected < EREADEROS_FILES_PAGE_SIZE) {
             int opened = launch_entry(&options, &browser, (size_t)selected,
-                                     &input, &display_open, &geometry, deadline,
-                                     status, sizeof(status));
+                                     &input, &display_open, status, sizeof(status));
+            if (opened == 4) goto done;
             if (opened < 0) {
-                if (opened == -2) {
-                    result = stop_signal ? 128 + stop_signal : 124;
-                    goto done;
-                }
-                result = 125;
+                result = opened == -2 ? 128 + stop_signal : 125;
                 goto done;
             }
             if (opened == 1) {
@@ -640,7 +592,7 @@ reopen:
             }
             if (opened == 2)
                 (void)snprintf(action_status, sizeof(action_status), "%s", status);
-        } else if (selected == 3 && browser.has_previous) {
+        } else if (selected == EREADEROS_FILES_PAGE_SIZE && browser.has_previous) {
             if (browser.count > 0) {
                 if (copy_key(&browser.cursor, &browser.entries[0]) < 0) {
                     result = 125;
@@ -650,7 +602,7 @@ reopen:
             }
             browser.scan_backwards = 1;
             if (browser.page > 1) --browser.page;
-        } else if (selected == 4 && browser.has_next) {
+        } else if (selected == EREADEROS_FILES_PAGE_SIZE + 1 && browser.has_next) {
             if (browser.count == 0) continue;
             if (copy_key(&browser.cursor, &browser.entries[browser.count - 1]) < 0) {
                 result = 125;
@@ -659,7 +611,7 @@ reopen:
             browser.cursor_set = 1;
             browser.scan_backwards = 0;
             ++browser.page;
-        } else if (selected == 5) {
+        } else if (selected == EREADEROS_FILES_PAGE_SIZE + 2) {
             int up = go_up(&browser);
             if (up == 1) goto done;
             if (up < 0)
@@ -670,11 +622,11 @@ reopen:
         if (action_status[0] != '\0')
             (void)snprintf(status, sizeof(status), "%s", action_status);
         {
-            char labels[6][FILES_LABEL_SIZE];
-            const char *view[6];
+            char labels[EREADEROS_FILES_ACTION_COUNT][FILES_LABEL_SIZE];
+            const char *view[EREADEROS_FILES_ACTION_COUNT];
             make_labels(&browser, labels, view);
-            if (ereaderos_display_draw_menu("Files", view, status,
-                                            enabled_actions(&browser)) < 0) {
+            if (ereaderos_display_draw_files(view,
+                    status, enabled_actions(&browser)) < 0) {
                 result = 125;
                 break;
             }
