@@ -220,12 +220,13 @@ static unsigned long touch_irqs(void)
     return count;
 }
 
-static bool ssh_session_active(void)
+/* A computer that enumerated the USB gadget keeps the Kindle awake, as a
+ * connected drive does; a wall charger never configures it. */
+static bool usb_host_connected(void)
 {
-    if (!d.child[SSH].pid) return false;
-    char path[64], buffer[32];
-    snprintf(path, sizeof path, "/proc/%d/task/%d/children", d.child[SSH].pid, d.child[SSH].pid);
-    return ereaderos_read_file(path, buffer, sizeof buffer) > 0;
+    char state[16];
+    return ereaderos_read_file("/sys/class/udc/ci_hdrc.0/state", state, sizeof state) > 0 &&
+           !strncmp(state, "configured", 10);
 }
 
 static void idle_rearm(void)
@@ -315,7 +316,7 @@ static void on_idle(void)
 {
     drain(d.idle);
     unsigned long irqs = touch_irqs();
-    if (irqs != d.touch_irqs || ssh_session_active()) { idle_rearm(); return; }
+    if (irqs != d.touch_irqs || usb_host_connected()) { idle_rearm(); return; }
     char report[96];
     (void)sleep_now(0, report, sizeof report);
 }
