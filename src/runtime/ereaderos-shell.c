@@ -392,8 +392,8 @@ static void draw_list(void)
         ui_text((struct ui_box){ SORT.x, BAR, UI_W - M - SORT.x, HEAD }, free_space, sz.caption, UI_REGULAR, UI_RIGHT, 0x55, 1);
     }
     if (tab == BOOKS) {
-        ui_text((struct ui_box){ SORT.x, BAR, SORT.w - 40, HEAD }, by_title ? "Sort: Title" : "Sort: Recent", sz.caption, UI_REGULAR, UI_RIGHT, 0x33, 1);
-        ui_text((struct ui_box){ SORT.x + SORT.w - 32, BAR, 32, HEAD }, UI_DOWN, sz.caption, UI_ICON, UI_RIGHT, 0x33, 1);
+        ui_text((struct ui_box){ SORT.x, BAR, UI_W - M - 40 - SORT.x, HEAD }, by_title ? "Sort: Title" : "Sort: Recent", sz.caption, UI_REGULAR, UI_RIGHT, 0x33, 1);
+        ui_text((struct ui_box){ UI_W - M - 32, BAR, 32, HEAD }, UI_DOWN, sz.caption, UI_ICON, UI_RIGHT, 0x33, 1);
     }
     for (size_t i = page * sz.rows; i < list.count && i < (page + 1) * sz.rows; ++i) {
         const struct item *it = &list.items[i];
