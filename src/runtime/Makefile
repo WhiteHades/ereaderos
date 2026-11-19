@@ -6,10 +6,10 @@ CFLAGS ?= -O2
 C23 = -std=c23 -Wall -Wextra -Werror -pedantic -D_GNU_SOURCE $(CFLAGS)
 FBINK ?= /usr
 
-APPLETS = ereaderosd ereaderosctl ereaderos-home ereaderos-frontlight ereaderos-device-profile
+APPLETS = ereaderosd ereaderosctl ereaderos-home ereaderos-device-profile
 SOURCES = ereaderos-main.c ereaderos-daemon.c ereaderos-ctl.c ereaderos-system.c \
 	ereaderos-shell.c ereaderos-ui.c \
-	ereaderos-frontlight-cli.c ereaderos-device-profile-cli.c $(LIBRARY_SOURCES)
+	ereaderos-device-profile-cli.c $(LIBRARY_SOURCES)
 LIBRARY_SOURCES = ereaderos-frontlight.c ereaderos-hardware.c ereaderos-device-profile.c ereaderos-config.c
 
 all: ereaderos libereaderos-frontlight.so
