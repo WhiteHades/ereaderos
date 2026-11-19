@@ -25,31 +25,6 @@ uint64_t ereaderos_now_ms(void)
     return (uint64_t)now.tv_sec * 1000U + (uint64_t)now.tv_nsec / 1000000U;
 }
 
-ssize_t ereaderos_read_file(const char *path, char *buffer, size_t size)
-{
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0 || size == 0) { if (fd >= 0) close(fd); return -1; }
-    size_t filled = 0;
-    while (filled < size - 1) {
-        ssize_t n = read(fd, buffer + filled, size - 1 - filled);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        filled += (size_t)n;
-    }
-    close(fd);
-    buffer[filled] = 0;
-    return (ssize_t)filled;
-}
-
-int ereaderos_write_file(const char *path, const char *value)
-{
-    int fd = open(path, O_WRONLY | O_CLOEXEC);
-    if (fd < 0) return -1;
-    size_t length = strlen(value);
-    ssize_t n = write(fd, value, length);
-    return close(fd) || n != (ssize_t)length ? -1 : 0;
-}
-
 int ereaderos_net_up(const char *interface, const char *address, int prefix)
 {
     int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
@@ -71,52 +46,6 @@ int ereaderos_net_up(const char *interface, const char *address, int prefix)
     }
     close(fd);
     return result;
-}
-
-/* ---- config: small key=value file on the user partition ---------------- */
-
-int ereaderos_config_get(const char *key, char *value, size_t size)
-{
-    char text[2048];
-    if (ereaderos_read_file(EREADEROS_CONFIG, text, sizeof text) <= 0) return -1;
-    size_t length = strlen(key);
-    for (char *line = text; line && *line; line = strchr(line, '\n') ? strchr(line, '\n') + 1 : NULL) {
-        if (strncmp(line, key, length) || line[length] != '=') continue;
-        char *start = line + length + 1;
-        size_t n = strcspn(start, "\n");
-        if (n >= size) return -1;
-        memcpy(value, start, n);
-        value[n] = 0;
-        return 0;
-    }
-    return -1;
-}
-
-int ereaderos_config_set(const char *key, const char *value)
-{
-    char text[2048] = "", out[2048];
-    (void)ereaderos_read_file(EREADEROS_CONFIG, text, sizeof text);
-    size_t length = strlen(key), used = 0;
-    for (char *line = text; *line;) {
-        size_t n = strcspn(line, "\n");
-        bool same = n > length && !strncmp(line, key, length) && line[length] == '=';
-        if (!same && n && used + n + 1 < sizeof out) {
-            memcpy(out + used, line, n);
-            used += n;
-            out[used++] = '\n';
-        }
-        line += n + (line[n] == '\n');
-    }
-    int added = snprintf(out + used, sizeof out - used, "%s=%s\n", key, value);
-    if (added < 0 || (size_t)added >= sizeof out - used) return -1;
-    used += (size_t)added;
-    static const char temporary[] = EREADEROS_CONFIG ".new";
-    (void)mkdir("/mnt/us/ereaderos", 0755);
-    int fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) return -1;
-    bool ok = write(fd, out, used) == (ssize_t)used && fsync(fd) == 0;
-    if (close(fd) || !ok) return -1;
-    return rename(temporary, EREADEROS_CONFIG);
 }
 
 /* ---- U-Boot environment (8 KiB, one copy, CRC32 first) ------------------ */

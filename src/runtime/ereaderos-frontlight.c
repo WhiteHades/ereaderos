@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #define _XOPEN_SOURCE 700
+#include "ereaderos.h"
 #include "ereaderos-frontlight.h"
 #include "ereaderos-hardware.h"
 
@@ -234,14 +235,26 @@ static int set_level(const char *root, int level, bool initialize_unmapped,
     return -1;
 }
 
+/* Every applied level is remembered, so Settings, KOReader and the next boot
+ * agree on it. */
 int ereaderos_frontlight_pw4_day_set(const char *root, int level,
                                     struct ereaderos_frontlight_result *out)
 {
-    return set_level(root, level, false, out);
+    if (set_level(root, level, false, out) < 0) return -1;
+    char value[8];
+    snprintf(value, sizeof value, "%d", level);
+    (void)ereaderos_config_set("frontlight", value);
+    return 0;
 }
 
+/* Boot: map unknown hardware to a level, then apply the remembered one. */
 int ereaderos_frontlight_pw4_day_initialize(const char *root,
                                            struct ereaderos_frontlight_result *out)
 {
-    return set_level(root, 0, true, out);
+    char value[8];
+    int level = 0;
+    if (ereaderos_config_get("frontlight", value, sizeof value) == 0 &&
+        sscanf(value, "%d", &level) == 1 && (level < 0 || level > 24)) level = 0;
+    if (set_level(root, level, true, out) < 0) return -1;
+    return out->outcome == EREAD_FL_APPLIED ? 0 : set_level(root, level, false, out);
 }
