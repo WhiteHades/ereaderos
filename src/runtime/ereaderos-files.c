@@ -25,7 +25,6 @@ struct options {
     const char *reader;
     const char *input;
     const char *root;
-    int replay;
 };
 
 struct entry {
@@ -90,16 +89,6 @@ static int parse_options(int argc, char **argv, struct options *options)
     for (index = 1; index < argc; ++index) {
         const char *argument = argv[index];
         const char *value;
-        if (!strcmp(argument, "--replay")) {
-#ifdef EREADEROS_REPLAY
-            if (++index >= argc) return -1;
-            options->input = argv[index];
-            options->replay = 1;
-            continue;
-#else
-            return -1;
-#endif
-        }
         if (argument[0] != '-') {
             if (root_seen) return -1;
             options->root = argument;
@@ -517,7 +506,7 @@ reopen:
         goto done;
     }
     display_open = 1;
-    if (ereaderos_input_open(options.input, options.replay, &input, &touch) < 0) {
+    if (ereaderos_input_open(options.input, &input, &touch) < 0) {
         perror("ereaderos-files: input open or state query");
         result = 125;
         goto done;
@@ -566,7 +555,7 @@ reopen:
             int dropped = touch.dropped;
             int tapped = ereaderos_touch_feed(&touch, &event, &x, &y);
             if (dropped && !touch.dropped) {
-                if (ereaderos_input_sync(options.replay, &input, &touch) < 0) {
+                if (ereaderos_input_sync(&input, &touch) < 0) {
                     result = 125;
                     break;
                 }
