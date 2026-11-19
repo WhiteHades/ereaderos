@@ -1,0 +1,62 @@
+--- a/koreader/frontend/ui/widget/touchmenu.lua
++++ b/koreader/frontend/ui/widget/touchmenu.lua
+@@ -633,6 +633,16 @@
+     }
+ 
+     self.item_width = self.width - self.padding*2
++    if self.ereaderos_home_callback then
++        self.ereaderos_home_button = Button:new{
++            text = _("ereaderOS Home"),
++            callback = self.ereaderos_home_callback,
++            width = self.item_width,
++            height = self.item_height,
++            bordersize = 0,
++            show_parent = self.show_parent,
++        }
++    end
+     self.split_line = HorizontalGroup:new{
+         -- pad with 10 pixel to align with the up arrow in footer
+         HorizontalSpan:new{width = Size.span.horizontal_default},
+@@ -650,6 +660,7 @@
+ 
+     local menu_height = self.height and math.min(self.height, self.screen_size.h) or self.screen_size.h
+     local items_height = menu_height - self.bar:getSize().h - self.footer_top_margin:getSize().h - self.footer:getSize().h
++    if self.ereaderos_home_button then items_height = items_height - self.ereaderos_home_button:getSize().h end
+     self.max_per_page = math.floor(items_height / (self.item_height + self.split_height))
+ 
+     self.bar:switchToTab(self.last_index or 1)
+@@ -677,6 +688,10 @@
+     self.layout = {}
+     table.insert(self.item_group, self.bar)
+     table.insert(self.layout, self.bar.icon_widgets) -- for the focusmanager
++    if self.ereaderos_home_button then
++        table.insert(self.item_group, self.ereaderos_home_button)
++        table.insert(self.layout, {[self.cur_tab] = self.ereaderos_home_button})
++    end
+ 
+     local idx_offset = (self.page - 1) * self.perpage
+     for c = 1, self.perpage do
+--- a/koreader/frontend/apps/reader/modules/readermenu.lua
++++ b/koreader/frontend/apps/reader/modules/readermenu.lua
+@@ -408,6 +408,9 @@
+             tab_item_table = self.tab_item_table,
+             show_parent = menu_container,
+             not_shown = do_not_show,
++            ereaderos_home_callback = package.loaded["ereaderos/pw4-native-qualified"] == true and function()
++                self:exitOrRestart(function() UIManager:quit(88) end)
++            end or nil,
+         }
+     else
+         local Menu = require("ui/widget/menu")
+--- a/koreader/frontend/apps/filemanager/filemanagermenu.lua
++++ b/koreader/frontend/apps/filemanager/filemanagermenu.lua
+@@ -1044,6 +1044,9 @@
+             tab_item_table = self.tab_item_table,
+             show_parent = menu_container,
+             not_shown = do_not_show,
++            ereaderos_home_callback = package.loaded["ereaderos/pw4-native-qualified"] == true and function()
++                self:exitOrRestart(function() UIManager:quit(88) end)
++            end or nil,
+         }
+     else
+         local Menu = require("ui/widget/menu")

@@ -1,0 +1,92 @@
+From: ereaderOS maintainers <noreply@example.invalid>
+Subject: [PATCH] fbink: map OpenType fonts instead of copying them
+
+Only the tables and glyphs in use are paged in, as clean page cache, instead
+of the whole file as dirty heap. stb_truetype never reads userdata in this
+build, so it carries the mapping size for munmap.
+---
+--- a/fbink.c
++++ b/fbink.c
+@@ -5678,6 +5678,7 @@
+ 	// Open font from given path, and load into buffer
+ 	FILE* f                      = fopen(filename, "r" STDIO_CLOEXEC);
+ 	unsigned char* restrict data = NULL;
++	size_t size                  = 0U;
+ 	if (!f) {
+ 		PFWARN("fopen: %m");
+ 		otInit = false;
+@@ -5691,32 +5692,27 @@
+ 			otInit = false;
+ 			return ERRCODE(EXIT_FAILURE);
+ 		}
+-		data = calloc((size_t) st.st_size, sizeof(*data));
+-		if (!data) {
+-			PFWARN("Error allocating font data buffer: %m");
+-			fclose(f);
+-			otInit = false;
+-			return ERRCODE(EXIT_FAILURE);
+-		}
+-		if (fread(data, 1U, (size_t) st.st_size, f) < (size_t) st.st_size || ferror(f) != 0) {
+-			free(data);
+-			fclose(f);
++		// Map the font instead of copying it: only the tables and glyphs in use
++		// are paged in, as clean page cache the kernel can reclaim.
++		size = (size_t) st.st_size;
++		data = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
++		fclose(f);
++		if (data == MAP_FAILED) {
++			PFWARN("mmap: %m");
+ 			otInit = false;
+-			WARN("Error reading font file `%s`", filename);
+ 			return ERRCODE(EXIT_FAILURE);
+ 		}
+-		fclose(f);
+ 	}
+ 	stbtt_fontinfo* font_info = calloc(1U, sizeof(stbtt_fontinfo));
+ 	if (!font_info) {
+ 		PFWARN("Error allocating stbtt_fontinfo struct: %m");
+-		free(data);
++		munmap(data, size);
+ 		return ERRCODE(EXIT_FAILURE);
+ 	}
+ 	// First, check if we can actually find a recognizable font format in the data...
+ 	const int fontcount = stbtt_GetNumberOfFonts(data);
+ 	if (fontcount == 0) {
+-		free(data);
++		munmap(data, size);
+ 		free(font_info);
+ 		WARN("File `%s` doesn't appear to be a valid or supported font", filename);
+ 		return ERRCODE(EXIT_FAILURE);
+@@ -5728,7 +5724,7 @@
+ 	// Then, get the offset to the first font
+ 	const int fontoffset = stbtt_GetFontOffsetForIndex(data, 0);
+ 	if (fontoffset == -1) {
+-		free(data);
++		munmap(data, size);
+ 		free(font_info);
+ 		WARN("File `%s` doesn't appear to contain valid font data at offset %d", filename, fontoffset);
+ 		return ERRCODE(EXIT_FAILURE);
+@@ -5736,11 +5732,13 @@
+ 	// And finally, initialize that font
+ 	// NOTE: We took the long way 'round to try to avoid crashes on invalid data...
+ 	if (!stbtt_InitFont(font_info, data, fontoffset)) {
+-		free(font_info->data);
++		munmap(data, size);
+ 		free(font_info);
+ 		WARN("Error initialising font `%s`", filename);
+ 		return ERRCODE(EXIT_FAILURE);
+ 	}
++	// stb_truetype never reads userdata here; it carries the mapping size.
++	font_info->userdata = (void*) (uintptr_t) size;
+ 	// Assign the current font to its appropriate FBInkOTFonts struct member, depending on the style specified by the caller.
+ 	// NOTE: We make sure we free any previous allocation first!
+ 	switch (style) {
+@@ -5824,7 +5822,7 @@
+     free_ot_font(stbtt_fontinfo** restrict font_info)
+ {
+ 	if (*font_info) {
+-		free((*font_info)->data);    // This is the font data we loaded
++		munmap((*font_info)->data, (size_t) (uintptr_t) (*font_info)->userdata);    // The mapped font file
+ 		free(*font_info);
+ 		// Don't leave a dangling pointer
+ 		*font_info = NULL;

@@ -31,6 +31,9 @@ function M.install(Device)
         return self:read_str_file(self.batt_status_file) == "Full"
     end
     powerd:invalidateCapacityCache()
+    -- Amazon's powerd is absent: ereaderosd owns idle sleep. Without this,
+    -- each reset forks a shell to run a missing lipc-set-prop.
+    powerd.resetT1Timeout = function() end
 
     local function no() return false end
     local function yes() return true end

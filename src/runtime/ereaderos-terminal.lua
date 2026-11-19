@@ -74,11 +74,7 @@ local function run_terminal()
     local previous_path, previous_cpath = package.path, package.cpath
     package.path = plugin_dir .. "/?.lua;" .. package.path
     package.cpath = plugin_dir .. "/lib/?.so;" .. package.cpath
-    local plugin_main = plugin_dir .. "/ereaderos-main.lua"
-    local version = require("version"):getCurrentRevision()
-    if version ~= "v2026.07.1" then
-        error("unsupported KOReader terminal source version: " .. tostring(version))
-    end
+    local plugin_main = plugin_dir .. "/main.lua"
     local plugin_chunk, compile_error = loadfile(plugin_main)
     if not plugin_chunk then
         package.path, package.cpath = previous_path, previous_cpath
