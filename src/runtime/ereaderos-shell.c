@@ -95,6 +95,7 @@ static enum dialog dialog;
 static size_t page;
 static bool grid, sheet, searching;
 static int refreshes, details = -1;
+static bool stats_open;
 static char folder[4096] = LIBRARY, status_text[64], query[48];
 static bool launching;
 static size_t coverless;
@@ -673,6 +674,98 @@ static void progress_text(const struct item *it, char out[16])
     else snprintf(out, 16, "%d%% read", it->progress / 100);
 }
 
+/* Reading time belongs to the system, not to one reader: any app opened with a
+ * book is timed on the clock that stops in sleep, and each session of 20 s or
+ * more adds one line, "start seconds<TAB>book", to the reading log. */
+#define READING_LOG "/mnt/us/ereaderos/reading.log"
+static struct { char path[4096]; time_t started; struct timespec t0; } session_book;
+
+static void record_session(void)
+{
+    if (!*session_book.path) return;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    long seconds = (long)(now.tv_sec - session_book.t0.tv_sec);
+    if (seconds >= 20) {
+        char line[4200];
+        int n = snprintf(line, sizeof line, "%lld %ld\t%s\n", (long long)session_book.started, seconds, session_book.path);
+        int fd = open(READING_LOG, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+        if (fd >= 0) { (void)!write(fd, line, (size_t)n); close(fd); }
+    }
+    *session_book.path = '\0';
+}
+
+/* Totals for Home and the Reading page, read again only after a session. */
+static struct {
+    long today, week, month, all, days[7];
+    int streak, books_month;
+    struct { uint32_t path; long seconds; } top[3];
+} stats;
+static bool stats_stale = true;
+
+static long day_of(time_t t) { struct tm tm; localtime_r(&t, &tm); return (long)(t + tm.tm_gmtoff) / 86400; }
+
+static void stats_read(void)
+{
+    if (!stats_stale) return;
+    stats_stale = false;
+    memset(&stats, 0, sizeof stats);
+    int fd = open(READING_LOG, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) || !st.st_size) { if (fd >= 0) close(fd); return; }
+    const char *m = mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (m == MAP_FAILED) return;
+    time_t now = time(nullptr);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    long today = day_of(now), week_start = today - (tm.tm_wday + 6) % 7, month_start = today - tm.tm_mday + 1;
+    bool read_on[400] = {};
+    struct { const char *path; size_t n; long seconds; } books[64];
+    size_t book_count = 0;
+    for (const char *p = m, *end = m + st.st_size; p < end;) {
+        const char *eol = memchr(p, '\n', (size_t)(end - p));
+        if (!eol) break;
+        char *tab;
+        long long started = strtoll(p, &tab, 10);
+        long seconds = strtol(tab, &tab, 10);
+        const char *path = tab + 1;
+        size_t n = (size_t)(eol - path);
+        long day = day_of((time_t)started);
+        stats.all += seconds;
+        if (day == today) stats.today += seconds;
+        if (day >= week_start) stats.week += seconds;
+        if (day >= month_start) stats.month += seconds;
+        if (day > today - 7 && day <= today) stats.days[6 - (today - day)] += seconds;
+        if (day > today - 400 && day <= today) read_on[today - day] = true;
+        size_t b = 0;
+        while (b < book_count && (books[b].n != n || memcmp(books[b].path, path, n))) ++b;
+        if (b == book_count && book_count < 64) books[book_count++] = (typeof(*books)){ path, n, 0 };
+        if (b < book_count) {
+            if (day >= month_start && !books[b].seconds) ++stats.books_month;
+            books[b].seconds += day >= month_start ? seconds : 0;
+        }
+        p = eol + 1;
+    }
+    for (int d = read_on[0] ? 0 : 1; d < 400 && read_on[d]; ++d) ++stats.streak;
+    for (size_t b = 0; b < book_count; ++b)
+        for (int k = 0; k < 3; ++k)
+            if (books[b].seconds > stats.top[k].seconds) {
+                memmove(&stats.top[k + 1], &stats.top[k], (size_t)(2 - k) * sizeof *stats.top);
+                stats.top[k].seconds = books[b].seconds;
+                stats.top[k].path = keep(books[b].path, books[b].n);
+                break;
+            }
+    munmap((void *)m, (size_t)st.st_size);
+}
+
+static void duration_text(long seconds, char out[24])
+{
+    if (seconds > 0 && seconds < 60) snprintf(out, 24, "Under 1 min");
+    else if (seconds < 3600) snprintf(out, 24, "%ld min", seconds / 60);
+    else snprintf(out, 24, "%ld h %ld min", seconds / 3600, seconds / 60 % 60);
+}
+
 /* Geometry */
 
 static int list_top(void)
@@ -973,6 +1066,67 @@ static size_t recent_books(uint32_t out[4], uint32_t *lead, bool *reading)
     return n;
 }
 
+/* Home ends with a line of reading time that opens the Reading page. */
+static constexpr struct ui_box STATS_ROW = { 0, SHELF_Y + LABEL_H + 8 + SHELF_H + 24, UI_W, LABEL_H + 72 };
+
+static void draw_stats_row(void)
+{
+    char today[24], week[24], line[96];
+    stats_read();
+    duration_text(stats.today, today);
+    duration_text(stats.week, week);
+    if (stats.all) snprintf(line, sizeof line, "Today %s  \u00b7  This week %s%s", today, week, stats.streak > 1 ? "  \u00b7  " : "");
+    else snprintf(line, sizeof line, "Your reading time shows here.");
+    if (stats.all && stats.streak > 1) snprintf(line + strlen(line), sizeof line - strlen(line), "%d days in a row", stats.streak);
+    ui_text((struct ui_box){ M, STATS_ROW.y, UI_W - 2 * M, LABEL_H }, "Reading", sz.title, UI_BOLD, UI_LEFT, 0, 1);
+    ui_text((struct ui_box){ M, STATS_ROW.y + LABEL_H, UI_W - 2 * M - 56, 72 }, line, sz.body, UI_REGULAR, UI_LEFT, 0x33, 1);
+    ui_text((struct ui_box){ UI_W - M - 48, STATS_ROW.y + LABEL_H, 48, 72 }, UI_NEXT, sz.title, UI_ICON, UI_RIGHT, 0x77, 1);
+}
+
+/* The Reading page: today large, the last seven days as bars, the totals,
+ * and the books read most this month. It counts any reader app's time. */
+static void draw_stats(void)
+{
+    char text[64];
+    stats_read();
+    draw_title("Reading", "Home");
+    duration_text(stats.today, text);
+    ui_text((struct ui_box){ M, BAR + HEAD, UI_W - 2 * M, 80 }, text, sz.display, UI_REGULAR, UI_LEFT, 0, 1);
+    ui_text((struct ui_box){ M, BAR + HEAD + 80, UI_W - 2 * M, 48 }, "today", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+    long most = 60;
+    for (int d = 0; d < 7; ++d) if (stats.days[d] > most) most = stats.days[d];
+    static const char letters[] = "SMTWTFS";
+    time_t now = time(nullptr);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    int top = BAR + HEAD + 152, height = 200, slot = (UI_W - 2 * M) / 7;
+    for (int d = 0; d < 7; ++d) {
+        int h = (int)(stats.days[d] * height / most), x = M + d * slot + slot / 4;
+        ui_fill((struct ui_box){ x, top + height - 2, slot / 2, 2 }, 0xcc);
+        if (h > 4) ui_round((struct ui_box){ x, top + height - h, slot / 2, h }, 8, d == 6 ? 0 : 0x77);
+        ui_text((struct ui_box){ M + d * slot, top + height + 8, slot, 48 }, (char[2]){ letters[(tm.tm_wday + 1 + d) % 7], 0 },
+                sz.caption, d == 6 ? UI_BOLD : UI_REGULAR, UI_CENTER, d == 6 ? 0 : 0x55, 1);
+    }
+    struct { const char *name; long seconds; } rows[] = { { "This week", stats.week }, { "This month", stats.month }, { "All time", stats.all } };
+    int y = top + height + 72;
+    for (size_t i = 0; i < 3; ++i, y += 96) {
+        duration_text(rows[i].seconds, text);
+        draw_row((struct ui_box){ 0, y, UI_W, 96 }, nullptr, nullptr, rows[i].name, nullptr, text, false);
+    }
+    snprintf(text, sizeof text, "%d %s", stats.streak, stats.streak == 1 ? "day" : "days");
+    draw_row((struct ui_box){ 0, y, UI_W, 96 }, nullptr, nullptr, "Days in a row", nullptr, text, false);
+    y += 96 + 8;
+    if (!stats.top[0].seconds) return;
+    ui_text((struct ui_box){ M, y, 600, LABEL_H }, "MOST READ THIS MONTH", sz.caption, UI_BOLD, UI_LEFT, 0x55, 1);
+    y += LABEL_H;
+    for (int k = 0; k < 3 && stats.top[k].seconds && y + 96 <= NAV; ++k, y += 96) {
+        const char *path = at(stats.top[k].path), *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+        for (size_t i = 0; i < list.count; ++i) if (!strcmp(at(list.items[i].path), path)) { name = at(list.items[i].title); break; }
+        duration_text(stats.top[k].seconds, text);
+        draw_row((struct ui_box){ 0, y, UI_W, 96 }, nullptr, nullptr, name, nullptr, text, false);
+    }
+}
+
 static void draw_home(void)
 {
     draw_title("Home", nullptr);
@@ -1003,6 +1157,7 @@ static void draw_home(void)
     if (!n) return;
     ui_text((struct ui_box){ M, SHELF_Y, w, LABEL_H }, "Recent books", sz.title, UI_BOLD, UI_LEFT, 0, 1);
     for (size_t i = 0; i < n; ++i) draw_book(cover_box(SHELF_Y + LABEL_H + 8, i), &list.items[books[i]]);
+    draw_stats_row();
 }
 
 static const char *app_icon(const struct app *a)
@@ -1321,7 +1476,8 @@ static void draw(struct ui_box area)
 {
     if (*recovered) { draw_recovery(); (void)ui_show(SCREEN, area.h == UI_H ? UI_FLASH : UI_CLEAN); return; }
     ui_fill(typing() ? (struct ui_box){ 0, BAR, UI_W, UI_H - BAR } : BODY_AREA, 255);
-    if (details >= 0) draw_details();
+    if (stats_open) draw_stats();
+    else if (details >= 0) draw_details();
     else if (tab == HOME) draw_home();
     else if (tab == LIBRARY_TAB) draw_library();
     else if (tab == FILES) draw_files();
@@ -1352,6 +1508,7 @@ static void load(void)
     if (fd >= 0) close(fd);
     if (tab == FILES) scan_folder(); else scan_books();
     books_stale = tab == FILES;
+    stats_stale = true;
     refine_for_tab();
 }
 
@@ -1409,8 +1566,12 @@ static void open_book(const struct item *it, const struct app *a)
     if (!a) a = app_for(formats[it->format].mime);
     if (!a) return;
     busy("Opening…");
+    snprintf(session_book.path, sizeof session_book.path, "%s", at(it->path));
+    session_book.started = time(nullptr);
+    clock_gettime(CLOCK_MONOTONIC, &session_book.t0);
     start(a, at(it->path));
 }
+
 
 static int forget(const char *path, const struct stat *, int, struct FTW *) { return remove(path); }
 
@@ -1430,7 +1591,7 @@ static bool press_back(struct ui_touch t) { return press_shape(t, BACK, (struct 
 static bool go_back(void)
 {
     bool nested = tab == FILES && strcmp(folder, LIBRARY);
-    if (!dialog && !sheet && !searching && details < 0 && settings_page == TOP && !nested) return false;
+    if (!dialog && !sheet && !searching && details < 0 && settings_page == TOP && !nested && !stats_open) return false;
     struct ui_box cue = { 0, UI_H / 2 - 56, 72, 112 };
     ui_round((struct ui_box){ 0, cue.y, 72, cue.h }, RADIUS, 0);
     ui_fill((struct ui_box){ 0, cue.y, RADIUS, cue.h }, 0);
@@ -1440,6 +1601,7 @@ static bool go_back(void)
     if (dialog) dialog = NO_DIALOG;
     else if (sheet) sheet = false;
     else if (searching) searching = false, page = 0, refine();
+    else if (stats_open) stats_open = false;
     else if (details >= 0) details = -1;
     else if (settings_page != TOP) settings_page = page_up();
     else { *strrchr(folder, '/') = '\0'; page = 0; load(); }
@@ -1723,6 +1885,7 @@ static void on_sheet(struct ui_touch t)
 
 static void on_home(struct ui_touch t)
 {
+    if (press(t, STATS_ROW)) { stats_open = true; draw(BODY_AREA); return; }
     if (!list.count) return;
     uint32_t books[4], lead;
     bool reading;
@@ -1760,6 +1923,7 @@ static void on_touch(struct ui_touch t)
         tab = (enum tab)next;
         page = 0;
         details = -1;
+        stats_open = false;
         settings_page = TOP;
         snprintf(folder, sizeof folder, LIBRARY);
         load();
@@ -1775,6 +1939,7 @@ static void on_touch(struct ui_touch t)
         draw(BELOW);
         return;
     }
+    if (stats_open) { if (press_back(t)) stats_open = false, draw(BODY_AREA); return; }
     if (details >= 0) on_details(t);
     else if (tab == HOME) on_home(t);
     else if (tab == LIBRARY_TAB) on_library(t);
@@ -1911,7 +2076,8 @@ int ereaderos_home_main(int, char **)
         close(input);
         ui_close();
         (void)ereaderos_app_run(launch_argv);
-        books_stale = true;
+        record_session();
+        books_stale = stats_stale = true;
     }
 }
 
