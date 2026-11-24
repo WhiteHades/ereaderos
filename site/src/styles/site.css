@@ -63,10 +63,19 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
 .viewer, .viewer::backdrop { transition: opacity 260ms var(--ease-out), display 260ms allow-discrete, overlay 260ms allow-discrete; }
 @starting-style { .viewer[open], .viewer[open]::backdrop { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) {
-  .viewer .device { scale: 0.96; transition: scale 260ms var(--ease-out); }
-  .viewer[open] .device { scale: 1; }
+  /* Opening settles with one soft overshoot; closing gets out of the way faster. */
+  .viewer .device { scale: 0.96; transition: scale 200ms var(--ease-out); }
+  .viewer[open] .device { scale: 1; transition: scale 500ms var(--spring); }
   @starting-style { .viewer[open] .device { scale: 0.96; } }
   .close { transition: transform var(--press); }
+}
+
+/* The headline arrives a word at a time, once, as text settles in the reference clip. */
+@keyframes arrive { from { opacity: 0; translate: 0 0.3em; filter: blur(4px); } }
+@keyframes arrive-still { from { opacity: 0; } }
+.arrive span { display: inline-block; animation: arrive-still 300ms var(--ease-out) both; animation-delay: calc(var(--i) * 40ms); }
+@media (prefers-reduced-motion: no-preference) {
+  .arrive span { animation: arrive 520ms var(--ease-out) both; animation-delay: calc(var(--i) * 70ms); }
 }
 
 /* The front page's one bar: a pill of glass, centered, over the page. */

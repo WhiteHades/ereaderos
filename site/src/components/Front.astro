@@ -15,6 +15,7 @@ import settings from '../assets/screens/settings.png';
 import localsend from '../assets/screens/localsend.png';
 import sleep from '../assets/screens/sleep.png';
 const homeAlt = 'ereaderOS Home: the current book, its progress and recent books';
+const headline = 'A quiet system for the books you already own.'.split(' ');
 const screens = [
   { src: library, name: 'Library', text: 'Every book as a cover, with its progress. Sort by recent, title or author.' },
   { src: list, name: 'List', text: 'The same library as a list, with author and progress.' },
@@ -51,7 +52,7 @@ const facts = [
 <div class="front not-content">
   <section class="opening">
     <div class="flow">
-      <h1 id="_top">A quiet system for the books you already own.</h1>
+      <h1 id="_top" class="arrive">{headline.map((w, i) => <><span style={`--i: ${i}`}>{w}</span>{i < headline.length - 1 && ' '}</>)}</h1>
       <p class="lead">ereaderOS is a small, fast, open reading system for e‑readers. It starts on your books and keeps everything on your device.</p>
       <p class="actions">
         <a class="action main" href="/start/install/">Install</a>
@@ -112,7 +113,8 @@ const facts = [
   const device = dialog.querySelector<HTMLElement>('.device')!;
   const glare = dialog.querySelector<HTMLElement>('.glare')!;
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  const TILT = 16, W = (2 * Math.PI) / 0.35;
+  // A spring a little under critical damping, as the reference clip moves: alive, settled in about half a second.
+  const TILT = 16, W = (2 * Math.PI) / 0.35, Z = 0.8;
   let x = 0, y = 0, vx = 0, vy = 0, tx = 0, ty = 0, frame = 0, last = 0;
 
   const draw = () => {
@@ -123,8 +125,8 @@ const facts = [
   const step = (now: number) => {
     const dt = Math.min(0.032, (now - last) / 1000);
     last = now;
-    vx += (W * W * (tx - x) - 2 * W * vx) * dt; x += vx * dt;
-    vy += (W * W * (ty - y) - 2 * W * vy) * dt; y += vy * dt;
+    vx += (W * W * (tx - x) - 2 * Z * W * vx) * dt; x += vx * dt;
+    vy += (W * W * (ty - y) - 2 * Z * W * vy) * dt; y += vy * dt;
     draw();
     const resting = Math.abs(tx - x) + Math.abs(ty - y) < 0.002 && Math.abs(vx) + Math.abs(vy) < 0.02;
     frame = resting ? 0 : requestAnimationFrame(step);
