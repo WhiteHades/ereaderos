@@ -10,18 +10,24 @@
  *   idme NAME                print one field of the factory data
  *   boot-env [--create] FILE apply name=value lines to the U-Boot environment;
  *                            --create starts one when none is saved
- *   screenshot               the visible screen as a PGM image on stdout */
+ *   screenshot               the visible screen as a PGM image on stdout
+ *   time-sync [SERVER]       set the clock and the RTC from network time */
 #include "ereaderos.h"
 #include "ereaderos-frontlight.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <linux/fb.h>
 #include <linux/input.h>
+#include <linux/rtc.h>
+#include <netdb.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 static int touch_device(void)
@@ -105,8 +111,79 @@ static int light(const char *level)
     return 0;
 }
 
+/* NTP counts seconds from 1900 in 32.32 fixed point. */
+enum { NTP_UNIX = 2208988800U };
+static double ntp_time(const uint8_t *p)
+{
+    uint32_t s = (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3], f = (uint32_t)p[4] << 24 | p[5] << 16 | p[6] << 8 | p[7];
+    return (double)s - NTP_UNIX + f / 4294967296.0;
+}
+static double now_real(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return (double)t.tv_sec + t.tv_nsec / 1e9;
+}
+
+/* The PMIC's RTC runs while the Kindle is off; boot reads the clock back from it. */
+static int rtc_write(time_t now)
+{
+    DIR *dir = opendir("/sys/class/rtc");
+    int result = -1;
+    for (struct dirent *e; dir && result && (e = readdir(dir));) {
+        char path[64], name[32] = "";
+        snprintf(path, sizeof path, "/sys/class/rtc/%.16s/name", e->d_name);
+        if (ereaderos_read_file(path, name, sizeof name) <= 0 || strncmp(name, "bd71827", 7)) continue;
+        snprintf(path, sizeof path, "/dev/%.16s", e->d_name);
+        struct tm tm;
+        int fd = open(path, O_WRONLY | O_CLOEXEC);
+        if (fd >= 0 && gmtime_r(&now, &tm)) result = ioctl(fd, RTC_SET_TIME, &(struct rtc_time){
+            .tm_sec = tm.tm_sec, .tm_min = tm.tm_min, .tm_hour = tm.tm_hour,
+            .tm_mday = tm.tm_mday, .tm_mon = tm.tm_mon, .tm_year = tm.tm_year });
+        if (fd >= 0) close(fd);
+    }
+    if (dir) closedir(dir);
+    return result;
+}
+
+/* SNTP (RFC 4330): one request to the network's time server, else the NTP pool.
+ * The answer counts only when it echoes our request, comes from a synchronized
+ * server and lands after this build; then the clock and the RTC move to it. */
+static int time_sync(const char *server)
+{
+    struct addrinfo hints = { .ai_family = AF_INET, .ai_socktype = SOCK_DGRAM }, *found = nullptr;
+    if (getaddrinfo(server && *server ? server : "pool.ntp.org", "123", &hints, &found)) { fputs("ereaderosctl: time server not found\n", stderr); return 1; }
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    struct timeval limit = { 3, 0 };
+    uint8_t request[48] = { 0x23 }, reply[48];  /* version 4, client */
+    if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit) || connect(fd, found->ai_addr, found->ai_addrlen)) {
+        if (fd >= 0) close(fd);
+        freeaddrinfo(found);
+        return 1;
+    }
+    freeaddrinfo(found);
+    /* A random transmit time, as RFC 9109 advises: it identifies the reply
+     * without telling the server our clock. */
+    ereaderos_random(request + 40, 8);
+    double sent = now_real();
+    ssize_t n = send(fd, request, sizeof request, 0) == (ssize_t)sizeof request ? recv(fd, reply, sizeof reply, 0) : -1;
+    double received = now_real();
+    close(fd);
+    if (n != (ssize_t)sizeof reply || memcmp(reply + 24, request + 40, 8) || (reply[0] & 7) != 4 ||
+        reply[0] >> 6 == 3 || !reply[1] || reply[1] > 15) { fputs("ereaderosctl: no valid time answer\n", stderr); return 1; }
+    /* NTP's offset: the server's receive and transmit times against ours. */
+    double offset = ((ntp_time(reply + 32) - sent) + (ntp_time(reply + 40) - received)) / 2, server_now = now_real() + offset;
+    if (server_now < 1793491200) { fputs("ereaderosctl: time answer is too old\n", stderr); return 1; }  /* 2026-11-01 */
+    struct timespec t = { (time_t)server_now, (long)((server_now - (time_t)server_now) * 1e9) };
+    if ((offset > 0.5 || offset < -0.5) && clock_settime(CLOCK_REALTIME, &t)) { perror("ereaderosctl: clock"); return 1; }
+    if (rtc_write(t.tv_sec)) perror("ereaderosctl: rtc");
+    printf("%+.3f s\n", offset);
+    return 0;
+}
+
 int ereaderos_ctl_main(int argc, char **argv)
 {
+    if ((argc == 2 || argc == 3) && !strcmp(argv[1], "time-sync")) return time_sync(argc == 3 ? argv[2] : nullptr);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "light")) return light(argc == 3 ? argv[2] : nullptr);
     if (argc == 2 && !strcmp(argv[1], "screenshot")) return screenshot();
     if (argc == 4 && !strcmp(argv[1], "tap")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 60000);
@@ -129,7 +206,7 @@ int ereaderos_ctl_main(int argc, char **argv)
         return 0;
     }
     if (argc < 2) {
-        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot\n", stderr);
+        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot|time-sync [SERVER]\n", stderr);
         return 2;
     }
     char request[256] = "";
