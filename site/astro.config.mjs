@@ -3,6 +3,8 @@ import starlight from '@astrojs/starlight';
 
 export default defineConfig({
   site: 'https://ereaderos.org',
+  // Styles travel inside each page: one request fewer, and no page can lose them while a new version rolls out.
+  build: { inlineStylesheets: 'always' },
   integrations: [
     starlight({
       title: 'ereaderOS',
