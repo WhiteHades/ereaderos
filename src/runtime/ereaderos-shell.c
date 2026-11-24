@@ -1541,7 +1541,9 @@ static void draw_settings(void)
         struct ui_box b = entry_box(e, n, i);
         if (is_switch(e[i].act)) { draw_row(b, nullptr, nullptr, e[i].name, nullptr, nullptr, false); draw_switch(b, e[i].value[1] == 'n'); continue; }
         if (e[i].act == NETWORK) {
-            draw_row(b, nullptr, nullptr, e[i].name, nullptr, e[i].value, false);
+            struct ui_box text = b; /* the lock stands in its own column */
+            if (nets[e[i].arg].secured) text.w -= 64;
+            draw_row(text, nullptr, nullptr, e[i].name, nullptr, e[i].value, false);
             if (nets[e[i].arg].secured) ui_text((struct ui_box){ UI_W - M - 48, b.y, 48, b.h }, UI_LOCK, sz.body, UI_ICON, UI_RIGHT, 0x55, 1);
             continue;
         }
