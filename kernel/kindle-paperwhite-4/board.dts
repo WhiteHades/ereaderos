@@ -3,7 +3,7 @@
 / {
 	#address-cells = <0x01>;
 	#size-cells = <0x01>;
-	model = "ereaderOS Paperwhite 4 native display development";
+	model = "Kindle Paperwhite 4";
 	compatible = "amzn,imx6sll-rex", "fsl,imx6sll";
 
 	aliases {

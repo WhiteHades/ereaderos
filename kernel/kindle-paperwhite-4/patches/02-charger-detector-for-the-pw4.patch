@@ -172,7 +172,7 @@
  
  	ret = max14656_hw_init(chip);
  	if (ret)
-@@ -277,21 +359,29 @@
+@@ -277,19 +359,27 @@
  		return -EINVAL;
  	}
  
@@ -188,25 +188,22 @@
 -	ret = devm_request_irq(dev, chip->irq, max14656_irq,
 -			       IRQF_TRIGGER_FALLING,
 -			       MAX14656_NAME, chip);
--	if (ret) {
--		dev_err(dev, "request_irq %d failed\n", chip->irq);
+-	if (ret)
 -		return -EINVAL;
+-	enable_irq_wake(chip->irq);
 +	if (chip->irq) {
 +		ret = devm_request_irq(dev, chip->irq, max14656_irq,
 +				       IRQF_TRIGGER_FALLING,
 +				       MAX14656_NAME, chip);
-+		if (ret) {
-+			dev_err(dev, "request_irq %d failed\n", chip->irq);
++		if (ret)
 +			return -EINVAL;
-+		}
 +		ret = enable_irq_wake(chip->irq);
 +		if (ret)
 +			return ret;
 +		ret = devm_add_action_or_reset(dev, max14656_disable_irq_wake, chip);
 +		if (ret)
 +			return ret;
- 	}
--	enable_irq_wake(chip->irq);
++	}
 +
 +	WRITE_ONCE(chip->ready, true);
  
