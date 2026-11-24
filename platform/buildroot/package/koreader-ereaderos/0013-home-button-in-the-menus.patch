@@ -42,7 +42,7 @@
              tab_item_table = self.tab_item_table,
              show_parent = menu_container,
              not_shown = do_not_show,
-+            ereaderos_home_callback = package.loaded["ereaderos/pw4-native-qualified"] == true and function()
++            ereaderos_home_callback = package.loaded["ereaderos"] == true and function()
 +                self:exitOrRestart(function() UIManager:quit(88) end)
 +            end or nil,
          }
@@ -54,7 +54,7 @@
              tab_item_table = self.tab_item_table,
              show_parent = menu_container,
              not_shown = do_not_show,
-+            ereaderos_home_callback = package.loaded["ereaderos/pw4-native-qualified"] == true and function()
++            ereaderos_home_callback = package.loaded["ereaderos"] == true and function()
 +                self:exitOrRestart(function() UIManager:quit(88) end)
 +            end or nil,
          }

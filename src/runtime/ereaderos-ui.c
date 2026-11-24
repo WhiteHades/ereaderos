@@ -3,7 +3,7 @@
  * framebuffer; FBInk (GPL-3.0-or-later, NiLuJe) shapes text and drives the
  * EPDC refreshes. Touch is one contact: a tap, or a swipe in one direction. */
 #include "ereaderos-ui.h"
-#include "ereaderos-device-profile.h"
+#include "ereaderos.h"
 #include "fbink.h"
 
 #include <errno.h>
@@ -29,10 +29,9 @@ int ui_open(void)
     fb = fbink_open();
     if (fb < 0) return fb;
     base = (FBInkConfig){ .is_quiet = true, .no_viewport = true, .no_refresh = true, .is_bgless = true };
-    struct ereaderos_device_mode mode;
     FBInkState state;
     size_t size = 0;
-    if (ereaderos_device_profile_read_mode(fb, &mode) < 0 || !mode.active_y8 || mode.rotate != 3 ||
+    if (ereaderos_panel_portrait(fb) ||
         fbink_init_ereaderos_native_pw4(fb, &base) < 0) goto fail;
     base.is_nightmode = night;
     fbink_get_state(&base, &state);
@@ -212,7 +211,7 @@ int ui_input_open(void)
         snprintf(path, sizeof path, "/dev/input/event%d", i);
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
-        if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && strstr(name, "oodix")) {
+        if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && strstr(name, ereaderos_device()->touch)) {
             struct input_absinfo slot;
             struct { uint32_t code; int32_t value[16]; } x = { .code = ABS_MT_POSITION_X }, y = { .code = ABS_MT_POSITION_Y };
             touch = (typeof(touch)){};
