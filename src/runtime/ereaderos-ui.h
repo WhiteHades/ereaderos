@@ -67,6 +67,8 @@ int ui_open(void);
 void ui_own(void);
 /* Dark mode: the panel inverts every update in hardware, at no drawing cost. */
 void ui_night(bool on);
+/* High contrast: gray text is drawn black. */
+void ui_contrast(bool on);
 void ui_close(void);
 bool ui_inside(struct ui_box box, int x, int y);
 void ui_fill(struct ui_box box, uint8_t gray);

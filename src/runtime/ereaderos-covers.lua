@@ -13,6 +13,28 @@ local function coverPath(file)
     return stem and stem .. ".sdr/ereaderos-cover-fill.gray"
 end
 
+-- Fills the frame and crops the overflow evenly, as a printed cover is.
+function M.write(image, path, W, H)
+    local canvas, scaled = Blitbuffer.new(W, H, Blitbuffer.TYPE_BB8, nil, W)
+    local ok, err = pcall(function()
+        local ratio = math.max(W / image:getWidth(), H / image:getHeight())
+        local w = math.max(W, math.ceil(image:getWidth() * ratio))
+        local h = math.max(H, math.ceil(image:getHeight() * ratio))
+        scaled = require("ui/renderimage"):scaleBlitBuffer(image, w, h, false)
+        canvas:blitFrom(scaled, 0, 0, math.floor((w - W) / 2), math.floor((h - H) / 2), W, H)
+        local temp = path .. ".tmp"
+        local file = assert(io.open(temp, "wb"))
+        file:write(ffi.string(canvas.data, W * H))
+        assert(file:close())
+        assert(os.rename(temp, path))
+    end)
+    if scaled and scaled ~= image then scaled:free() end
+    image:free()
+    canvas:free()
+    if not ok then io.stderr:write("ereaderos cover: ", tostring(err), "\n") end
+    return ok
+end
+
 function M.save(document)
     local path = document and coverPath(document.file)
     if not path or lfs.attributes(path, "mode") or not document.getCoverPageImage then return end
@@ -20,26 +42,8 @@ function M.save(document)
     local function none() lfs.mkdir(path:match("^(.*)/")); local f = io.open(path, "wb"); if f then f:close() end end
     local image = document:getCoverPageImage()
     if not image then return none() end
-    local canvas, scaled = Blitbuffer.new(W, H, Blitbuffer.TYPE_BB8, nil, W)
-    local ok, err = pcall(function()
-        -- Fill the 3:4 frame and crop the overflow evenly, as a printed cover is.
-        local ratio = math.max(W / image:getWidth(), H / image:getHeight())
-        local w = math.max(W, math.ceil(image:getWidth() * ratio))
-        local h = math.max(H, math.ceil(image:getHeight() * ratio))
-        scaled = require("ui/renderimage"):scaleBlitBuffer(image, w, h, false)
-        canvas:blitFrom(scaled, 0, 0, math.floor((w - W) / 2), math.floor((h - H) / 2), W, H)
-        lfs.mkdir(path:match("^(.*)/"))
-        local temp = path .. ".tmp"
-        local file = assert(io.open(temp, "wb"))
-        file:write(ffi.string(canvas.data, W * H))
-        assert(file:close())
-        assert(os.rename(temp, path))
-        os.remove(path:gsub("%-fill%.gray$", ".gray")) -- the earlier letterboxed cover
-    end)
-    if scaled and scaled ~= image then scaled:free() end
-    image:free()
-    canvas:free()
-    if not ok then io.stderr:write("ereaderos cover: ", tostring(err), "\n"); none() end
+    lfs.mkdir(path:match("^(.*)/"))
+    if not M.write(image, path, W, H) then none() end
 end
 
 -- After the first page is shown, so opening a book never waits on its cover.
@@ -88,6 +92,23 @@ function M.all(library)
         end
     end
     walk(library)
+    M.pictures(1072, 1448)
+end
+
+-- The owner's sleep pictures, each once as a raw image of the whole panel.
+function M.pictures(w, h)
+    local from, to = "/mnt/us/screensavers", "/mnt/us/ereaderos/sleep"
+    if lfs.attributes(from, "mode") ~= "directory" then return end
+    lfs.mkdir(to)
+    local RenderImage = require("ui/renderimage")
+    for name in lfs.dir(from) do
+        local path = to .. "/" .. name .. ".gray"
+        if name:match("^[^.].*%.%a+$") and not lfs.attributes(path, "mode") then
+            local ok, image = pcall(RenderImage.renderImageFile, RenderImage, from .. "/" .. name)
+            if ok and image then M.write(image, path, w, h)
+            else local f = io.open(path, "wb"); if f then f:close() end end
+        end
+    end
 end
 
 return M

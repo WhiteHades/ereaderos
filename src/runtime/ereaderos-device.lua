@@ -4,11 +4,15 @@
 -- them. prepare() runs before KOReader picks its device, install() after.
 local M = {}
 local ffi = require("ffi")
+local native
 
 function M.prepare()
     package.loaded["ereaderos"] = true
-    ffi.cdef[[ int ereaderos_light_get(void); int ereaderos_light_set(int level); ]]
-    local native = ffi.load("/usr/lib/ereaderos/libereaderos.so")
+    ffi.cdef[[
+        int ereaderos_light_get(void); int ereaderos_light_set(int level);
+        bool ereaderos_dark(void); int ereaderos_config_set(const char *key, const char *value);
+    ]]
+    native = ffi.load("/usr/lib/ereaderos/libereaderos.so")
     local PowerD = require("device/kindle/powerd")
     PowerD.frontlightIntensityHW = function() return math.max(native.ereaderos_light_get(), 0) end
     PowerD.setIntensityHW = function(self, level)
@@ -50,6 +54,18 @@ function M.install(Device)
         return touch(self, ev)
     end
     input:resetState()
+
+    -- Night mode is one setting: the reader starts as the system is, and
+    -- changing it here changes it there.
+    if G_reader_settings then G_reader_settings:saveSetting("night_mode", native.ereaderos_dark()) end
+    local screen = Device.screen
+    local night = screen.toggleNightMode
+    screen.toggleNightMode = function(self)
+        night(self)
+        if self.night_mode ~= native.ereaderos_dark() then
+            native.ereaderos_config_set("dark", self.night_mode and "1" or "0")
+        end
+    end
 
     local function yes() return true end
     local function no() return false end

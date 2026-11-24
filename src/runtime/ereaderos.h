@@ -32,6 +32,8 @@ int ereaderos_net_up(const char *interface, const char *address, int prefix);
 /* key=value lines in EREADEROS_CONFIG; returns 0 when the key is found. */
 int ereaderos_config_get(const char *key, char *value, size_t size);
 int ereaderos_config_set(const char *key, const char *value);
+/* Night mode now: on, or within its hours when scheduled (dark=2). */
+bool ereaderos_dark(void);
 
 /* The device this runs on: its names in /dev and /sys, as data. */
 enum { EREADEROS_LIGHT_MAX = 24 };
