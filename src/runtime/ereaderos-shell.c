@@ -4,8 +4,6 @@
  * Apps are freedesktop desktop entries: a book opens in the default app for
  * its MIME type, or in any other app that declares the type. */
 #include "ereaderos.h"
-#include "ereaderos-frontlight.h"
-#include "ereaderos-hardware.h"
 #include "ereaderos-ui.h"
 
 #include <dirent.h>
@@ -41,7 +39,7 @@
  * in the Library; the book being read is the one larger cover. Grays are the
  * panel's 16 levels (multiples of 0x11), so nothing dithers. */
 constexpr int M = 48, BAR = 96, NAV = 1312, HEAD = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5, EDGE = 64,
-    TAB = (UI_W - 32) / TABS, MAX_LIGHT = 24, LABEL_H = 64, ROW = 120,
+    TAB = (UI_W - 32) / TABS, LABEL_H = 64, ROW = 120,
     COVER_W = 180, COVER_H = 240, COLUMN = (UI_W - 2 * M - COVER_W) / 3, CAPTION_H = 56, SHELF_H = COVER_H + CAPTION_H,
     RADIUS = 16, CARD_RADIUS = 24, HERO_W = 300, HERO_H = 400, KEYCAP = 112, KEYS_Y = UI_H - 5 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
 static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, UI_W, BAR },
@@ -463,18 +461,6 @@ static void start(const struct app *a, const char *file)
 }
 /* Settings */
 
-static int light_level(void)
-{
-    struct ereaderos_frontlight_result r;
-    return ereaderos_frontlight_pw4_day_get(nullptr, &r) == 0 && r.code == EREAD_FL_OK ? r.level : -1;
-}
-
-static void set_light(int level)
-{
-    struct ereaderos_frontlight_result r;
-    if (level >= 0 && level <= MAX_LIGHT) (void)ereaderos_frontlight_pw4_day_set(nullptr, level, &r);
-}
-
 static int setting(const char *key, int fallback)
 {
     char value[16];
@@ -663,7 +649,7 @@ static void wifi_join(const char *ssid, const char *pass, bool secured)
 
 static void light_text(int level, char out[8])
 {
-    if (level > 0) snprintf(out, 8, "%d%%", level * 100 / MAX_LIGHT);
+    if (level > 0) snprintf(out, 8, "%d%%", level * 100 / EREADEROS_LIGHT_MAX);
     else snprintf(out, 8, "Off");
 }
 
@@ -839,23 +825,21 @@ static void draw_line(int y) { ui_fill((struct ui_box){ M, y, UI_W - 2 * M, 2 },
  * Quick controls are open, charge on the right. A tap or a swipe down on it opens Quick controls. */
 static void draw_status(void)
 {
-    struct ereaderos_pw4_battery b;
-    (void)ereaderos_hardware_read_pw4_battery(nullptr, &b);
-    bool known = b.capacity_error.code == EREAD_HARDWARE_OK;
-    bool charging = b.status_error.code == EREAD_HARDWARE_OK && b.status == EREAD_BATTERY_CHARGING;
+    struct ereaderos_battery b = {};
+    bool known = ereaderos_battery(&b);
     char clock[8] = "", battery[8] = "";
     time_t now = time(nullptr);
     struct tm tm;
     if (localtime_r(&now, &tm) && tm.tm_year >= 124) strftime(clock, sizeof clock, "%H:%M", &tm);
-    if (known) snprintf(battery, sizeof battery, "%d%%", b.capacity_percent);
+    if (known) snprintf(battery, sizeof battery, "%d%%", b.percent);
     static const char *const cells[] = { UI_BATTERY_0, UI_BATTERY_1, UI_BATTERY_2, UI_BATTERY_3 };
-    int level = known ? (b.capacity_percent + 16) / 33 : 0;
-    snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, charging, *wifi_ssid != '\0');
+    int level = known ? (b.percent + 16) / 33 : 0;
+    snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, b.charging, *wifi_ssid != '\0');
     ui_fill(STATUS, 255);
     ui_text((struct ui_box){ M, 0, 240, BAR }, clock, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, sheet ? UI_UP : UI_DOWN, sz.caption, UI_ICON, UI_CENTER, 0x88, 1);
     int x = ui_text((struct ui_box){ UI_W - M - 64, 0, 64, BAR }, cells[level > 3 ? 3 : level], 56, UI_ICON, UI_RIGHT, 0, 1).x;
-    if (charging) x = ui_text((struct ui_box){ x - 44, 0, 40, BAR }, UI_BOLT, sz.body, UI_ICON, UI_RIGHT, 0, 1).x;
+    if (b.charging) x = ui_text((struct ui_box){ x - 44, 0, 40, BAR }, UI_BOLT, sz.body, UI_ICON, UI_RIGHT, 0, 1).x;
     x = ui_text((struct ui_box){ x - 160, 0, 148, BAR }, battery, sz.body, UI_REGULAR, UI_RIGHT, 0, 1).x;
     if (*wifi_ssid) ui_text((struct ui_box){ x - 72, 0, 56, BAR }, UI_WIFI, sz.body, UI_ICON, UI_RIGHT, 0, 1);
 }
@@ -1234,7 +1218,7 @@ static size_t settings_entries(struct entry e[14])
         ROW_OF("Advanced", ADVANCED_PAGE);
         break;
     case DISPLAY_PAGE:
-        light_text(light_level(), text);
+        light_text(ereaderos_light_get(), text);
         ROW_OF("Text size", TEXT_SIZE, "%s", size_names[setting("interface_size", 0) % 3]);
         ROW_OF("Night mode", NIGHT_MODE, "%s", setting("dark", 0) ? "On" : "Off");
         ROW_OF("Front light", LIGHT, "%s", text);
@@ -1279,7 +1263,7 @@ static size_t settings_entries(struct entry e[14])
         break;
     }
     case ABOUT: {
-        struct ereaderos_pw4_battery b;
+        struct ereaderos_battery b;
         struct statvfs fs;
         uint64_t id = ereaderos_device_id();
         ROW_OF("Name", INFO, "Kindle %04X", (unsigned)(id & 0xffff));
@@ -1289,10 +1273,7 @@ static size_t settings_entries(struct entry e[14])
         FILE *f = fopen("/proc/sys/kernel/osrelease", "re");
         if (f) { if (fgets(e[2].value, sizeof e[2].value, f)) e[2].value[strcspn(e[2].value, "-\n")] = '\0'; fclose(f); }
         ROW_OF("Battery", INFO, "Unknown");
-        (void)ereaderos_hardware_read_pw4_battery(nullptr, &b);
-        if (b.capacity_error.code == EREAD_HARDWARE_OK)
-            snprintf(e[3].value, sizeof e[3].value, "%d%%%s", b.capacity_percent,
-                     b.status_error.code == EREAD_HARDWARE_OK && b.status == EREAD_BATTERY_CHARGING ? ", charging" : "");
+        if (ereaderos_battery(&b)) snprintf(e[3].value, sizeof e[3].value, "%d%%%s", b.percent, b.charging ? ", charging" : "");
         ROW_OF("Storage", INFO);
         if (!statvfs("/mnt/us", &fs))
             snprintf(e[4].value, sizeof e[4].value, "%.1f of %.1f GB free", (double)fs.f_bavail * fs.f_frsize / 1e9,
@@ -1316,7 +1297,7 @@ static size_t settings_entries(struct entry e[14])
         ROW_OF("System", INFO, "Running, up %ld h %ld min", si.uptime / 3600, si.uptime / 60 % 60);
         ROW_OF("Memory", INFO, "%lu of %lu MB used", (unsigned long)((si.totalram - si.freeram - si.bufferram) * si.mem_unit >> 20),
                (unsigned long)(si.totalram * si.mem_unit >> 20));
-        light_text(light_level(), text);
+        light_text(ereaderos_light_get(), text);
         ROW_OF("Front light", INFO, "%s", text);
         ROW_OF("Developer", SECTION);
         ROW_OF("USB control", INFO, "Ready at " EREADEROS_USB_NET "%u.2", (unsigned)(id >> 32 & 0xff));
@@ -1409,8 +1390,8 @@ static void draw_settings(void)
 static void draw_sheet(void)
 {
     static const char *const icons[] = { UI_WIFI, UI_MOON, UI_TIMER, UI_POWER, UI_GEAR };
-    int level = light_level(), mid = SLIDER.y + SLIDER.h / 2;
-    int knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / MAX_LIGHT;
+    int level = ereaderos_light_get(), mid = SLIDER.y + SLIDER.h / 2;
+    int knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / EREADEROS_LIGHT_MAX;
     char names[5][24] = { "Wi-Fi", "Night mode", "", "Sleep now", "Settings" };
     snprintf(names[2], sizeof names[2], "%u min", (unsigned)setting("idle_minutes", 10));
     if (!setting("idle_minutes", 10)) snprintf(names[2], sizeof names[2], "No sleep");
@@ -1865,7 +1846,7 @@ static void on_settings(struct ui_touch t)
 static void on_sheet(struct ui_touch t)
 {
     char reply[64];
-    int level = light_level();
+    int level = ereaderos_light_get();
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
     if (t.gesture == UI_UP_SWIPE || (touch && ui_inside(HANDLE, t.x, t.y)) || (touch && !ui_inside(SHEET, t.x, t.y))) {
         sheet = false;
@@ -1884,16 +1865,16 @@ static void on_sheet(struct ui_touch t)
             return;
         }
     if (press_shape(t, DIMMER, shrink(DIMMER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? 0 : level - 1;
-    else if (press_shape(t, BRIGHTER, shrink(BRIGHTER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? MAX_LIGHT : level + 1;
+    else if (press_shape(t, BRIGHTER, shrink(BRIGHTER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? EREADEROS_LIGHT_MAX : level + 1;
     else if (touch && ui_inside(SLIDER, t.x, t.y))
-        level = ((t.x - SLIDER.x - 24) * MAX_LIGHT + (SLIDER.w - 48) / 2) / (SLIDER.w - 48);
+        level = ((t.x - SLIDER.x - 24) * EREADEROS_LIGHT_MAX + (SLIDER.w - 48) / 2) / (SLIDER.w - 48);
     else if (press_shape(t, toggle_box(0), toggle_face(0), 52)) { wifi_toggle(); draw(OPEN_SHEET); return; }
     else if (press_shape(t, toggle_box(1), toggle_face(1), 52)) { flip("dark", 0); apply_settings(); draw(SCREEN); return; }
     else if (press_shape(t, toggle_box(2), toggle_face(2), 52)) { next_sleep(); draw(SHEET); return; }
     else if (press_shape(t, toggle_box(3), toggle_face(3), 52)) { sheet = false; draw(BODY_AREA); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
     else if (press_shape(t, toggle_box(4), toggle_face(4), 52)) { sheet = false; details = -1; tab = SETTINGS; settings_page = TOP; load(); draw(BELOW); return; }
     else return;
-    set_light(level < 0 ? 0 : level > MAX_LIGHT ? MAX_LIGHT : level);
+    (void)ereaderos_light_set(level < 0 ? 0 : level > EREADEROS_LIGHT_MAX ? EREADEROS_LIGHT_MAX : level);
     draw(SHEET);
 }
 

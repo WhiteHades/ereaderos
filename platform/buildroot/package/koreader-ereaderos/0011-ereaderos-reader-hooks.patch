@@ -1,18 +1,17 @@
 --- a/koreader/reader.lua
 +++ b/koreader/reader.lua
-@@ -154,7 +154,11 @@
+@@ -154,7 +154,10 @@
  end
  
  -- Setup device
-+dofile("/usr/share/ereaderos/ereaderos-frontlight.lua").prepare()
++local ereaderos = dofile("/usr/share/ereaderos/ereaderos-device.lua")
++ereaderos.prepare()
  local Device = require("device")
-+local ereaderos_guard, ereaderos_error = dofile("/usr/share/ereaderos/ereaderos-touchguard.lua").install(Device)
-+assert(ereaderos_guard and not ereaderos_error, ereaderos_error)
-+dofile("/usr/share/ereaderos/ereaderos-device.lua").install(Device)
++ereaderos.install(Device)
  
  -- Document renderers canvas
  local CanvasContext = require("document/canvascontext")
-@@ -176,6 +180,7 @@
+@@ -176,6 +179,7 @@
  -- for name, _ in pairs(package.loaded) do print(name) end
  
  -- User fonts override

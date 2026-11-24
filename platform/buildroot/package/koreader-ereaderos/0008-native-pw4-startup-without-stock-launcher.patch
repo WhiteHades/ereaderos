@@ -5,7 +5,7 @@
  
  function Kindle:isStartupScriptUpToDate()
 +    -- Native startup is owned by ereaderOS, not the stock launcher script.
-+    if package.loaded["ereaderos/pw4-native-qualified"] == true then
++    if package.loaded["ereaderos"] == true then
 +        return true
 +    end
      local md5 = require("ffi/MD5")
