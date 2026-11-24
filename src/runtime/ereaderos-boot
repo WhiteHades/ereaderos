@@ -42,7 +42,7 @@ fi
 rmdir $factory
 # A calibration names the board and carries its power tables.
 for key in boardtype sromrev ccode pa2ga0 maxp2ga0; do
-    grep -q "^$key=." $radio 2>/dev/null || { incomplete "no radio calibration"; break; }
+    grep -q "^$key=[^[:space:]]" $radio 2>/dev/null || { incomplete "no radio calibration"; break; }
 done
 
 modprobe -a phy-mxs-usb max14656_charger_detector lm3695-backlight mxc_epdc 2>/dev/kmsg
