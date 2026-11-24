@@ -31,7 +31,7 @@ install: all
 	install -D -m 0755 ereaderos-reader $(DESTDIR)/usr/bin/ereaderos-reader
 	install -D -m 0755 ereaderos-terminal $(DESTDIR)/usr/bin/ereaderos-terminal
 	for app in koreader terminal; do install -D -m 0644 $$app.desktop $(DESTDIR)/usr/share/applications/$$app.desktop; done
-	for lua in covers device font terminal; do \
+	for lua in books covers device font terminal; do \
 		install -D -m 0644 ereaderos-$$lua.lua $(DESTDIR)/usr/share/ereaderos/ereaderos-$$lua.lua; done
 	install -D -m 0644 ereaderos-icons.ttf $(DESTDIR)/usr/share/ereaderos/ereaderos-icons.ttf
 	install -D -m 0644 ereaderos-icons.LICENSE $(DESTDIR)/usr/share/ereaderos/ereaderos-icons.LICENSE
