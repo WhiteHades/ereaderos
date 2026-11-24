@@ -40,10 +40,13 @@ struct child {
     bool off;                   /* not wanted now: Wi-Fi is off */
 };
 
+/* SSH on the USB cable only, with keys only: this Kindle's own host key, made
+ * on first start, and the keys its owner puts in authorized_keys there. */
+#define EREADEROS_SSH "/mnt/us/ereaderos/ssh"
 static char ssh_listen[24];
 static const char *const ssh_argv[] = {
     "/opt/koreader/dropbear", "-F", "-E", "-s", "-j", "-k", "-p", ssh_listen,
-    "-r", EREADEROS_RUN "/host-key", "-D", EREADEROS_RUN, "-I", "0", NULL
+    "-R", "-r", EREADEROS_SSH "/host-key", "-D", EREADEROS_SSH, "-I", "0", NULL
 };
 static const char *const dhcp_argv[] = { "/usr/sbin/udhcpd", "-f", EREADEROS_RUN "/udhcpd.conf", NULL };
 static const char *const share_argv[] = { "/usr/bin/ereaderos-localsend", NULL };
@@ -529,6 +532,11 @@ static void on_control(void)
         else if (!strcmp(request, "restart-ui")) { d.child[UI].failures = 0; stop_ui(); }
         else if (!strcmp(request, "boot-confirm")) snprintf(reply, sizeof reply, "%s",
                      ereaderos_boot_confirm() ? "boot-confirm failed" : "confirmed");
+        else if (!strcmp(request, "kindle-software")) {
+            /* The Kindle software starts from now on; KUAL's Start ereaderOS comes back. */
+            if (ereaderos_boot_env_update("bootcmd=run loadfailed\n", false)) snprintf(reply, sizeof reply, "failed");
+            else { (void)!write(client, "ok", 2); close(client); power_down(false); return; }
+        }
         else if (!strcmp(request, "reboot") || !strcmp(request, "poweroff")) {
             (void)!write(client, "ok", 2);
             close(client);
@@ -582,13 +590,14 @@ int ereaderos_daemon_main(int argc, char **argv)
         watch(d.key, TAG_KEY);
     } else log_line("ereaderosd: power key missing");
     control_open();
+    (void)mkdir(EREADEROS_SSH, 0700);
     /* A normal boot that still finds a trial recorded follows a failed update:
      * Home says the previous system was restored, once. */
     char tried[64];
     if (!ereaderos_boot_is_trial() && !ereaderos_boot_env_get("ereaderos_trying", tried, sizeof tried) && *tried) {
         log_line("ereaderosd: trial %s failed; the previous system runs", tried);
         (void)ereaderos_write_file(EREADEROS_RECOVERED, tried);
-        (void)ereaderos_boot_env_update("ereaderos_trying=\n");
+        (void)ereaderos_boot_env_update("ereaderos_trying=\n", false);
     }
     char value[16];
     if (ereaderos_config_get("idle_minutes", value, sizeof value) == 0)

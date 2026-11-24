@@ -97,6 +97,28 @@ bool ereaderos_boot_is_trial(void)
     return trial_slot(slot);
 }
 
+/* Reads one field of IDME, the factory data, without writing it: entries of a
+ * 16-byte name, then size, export flag and permissions, then the value. */
+int ereaderos_idme_get(const char *name, char *value, size_t size)
+{
+    uint8_t data[4096];
+    int fd = open("/dev/mmcblk1boot1", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t n = pread(fd, data, sizeof data, 0);
+    close(fd);
+    for (size_t at = 16; n > 0 && at + 28 < (size_t)n;) {
+        uint32_t length;
+        memcpy(&length, data + at + 16, 4);
+        if (!data[at] || length > (size_t)n - at - 28) break;
+        if (!strncmp((const char *)data + at, name, 16)) {
+            snprintf(value, size, "%.*s", (int)strnlen((const char *)data + at + 28, length), (const char *)data + at + 28);
+            return 0;
+        }
+        at += 28 + length;
+    }
+    return -1;
+}
+
 /* Copies the value of one variable of the stored environment; 0 when found. */
 int ereaderos_boot_env_get(const char *name, char *value, size_t size)
 {
@@ -120,7 +142,7 @@ int ereaderos_boot_env_get(const char *name, char *value, size_t size)
 
 /* Applies "name=value" lines (an empty value deletes) to the stored
  * environment and writes it back only when it changed. */
-int ereaderos_boot_env_update(const char *assignments)
+int ereaderos_boot_env_update(const char *assignments, bool create)
 {
     uint8_t env[ENV_SIZE], next[ENV_SIZE] = {};
     int fd = open(env_device, O_RDWR | O_CLOEXEC | O_SYNC);
@@ -129,7 +151,12 @@ int ereaderos_boot_env_update(const char *assignments)
     uint32_t stored;
     if (pread(fd, env, sizeof env, ENV_OFFSET) != (ssize_t)sizeof env) goto done;
     memcpy(&stored, env, 4);
-    if (crc32_bytes(env + 4, ENV_SIZE - 4) != stored) goto done;
+    /* No saved environment yet (a Kindle as it left the factory): only a
+     * caller that supplies the whole environment may start one. */
+    if (crc32_bytes(env + 4, ENV_SIZE - 4) != stored) {
+        if (!create) goto done;
+        memset(env, 0, sizeof env);
+    }
     size_t used = 4;
     /* Keep every entry that no assignment names, in its stored order. */
     for (size_t at = 4; at < ENV_SIZE && env[at];) {
@@ -171,7 +198,7 @@ int ereaderos_boot_confirm(void)
     char slot[64], line[96];
     if (!trial_slot(slot)) return -1;
     snprintf(line, sizeof line, "bootcmd=run %s\nereaderos_trying=\n", slot);
-    return ereaderos_boot_env_update(line);
+    return ereaderos_boot_env_update(line, false);
 }
 
 /* ---- apps ---------------------------------------------------------------- */

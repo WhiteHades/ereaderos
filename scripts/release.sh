@@ -97,7 +97,7 @@ echo "$brkey" > "$br/key"
 [ -z "$kernel_job" ] || wait "$kernel_job" || { tail -30 "$work/kernel.log" >&2; exit 1; }
 
 fakeroot -- bash -euo pipefail -c '
-work=$1 br=$2 root=$3 kernel=$4 release=$5 access=$6
+work=$1 br=$2 root=$3 kernel=$4 release=$5
 tree=$work/system
 mkdir "$tree" && tar -xpf "$br/images/rootfs.tar" -C "$tree"
 # Board drivers and the panel waveform; the PMIC drivers load from the initramfs.
@@ -122,19 +122,18 @@ mke2fs -q -t ext4 -O ^has_journal,^metadata_csum_seed -b 4096 -L ereaderos \
     -d "$tree" "$work/system.ext4" "${size}M"
 e2fsck -fn "$work/system.ext4" >/dev/null
 
-# Initramfs: BusyBox, glibc and fsck.fat from the same build, the PMIC drivers and the keys.
+# Initramfs: BusyBox, glibc and fsck.fat from the same build and the PMIC drivers.
 ird=$work/initramfs
-mkdir -p "$ird"/{bin,lib,dev,proc,sys,run,newroot,mnt/us,modules,etc/ereaderos}
+mkdir -p "$ird"/{bin,lib,dev,proc,sys,run,newroot,mnt/us,modules}
 cp -a "$tree/bin/busybox" "$tree/sbin/fsck.fat" "$ird/bin/"
 cp -a "$tree"/lib/{ld-2.20.so,ld-linux-armhf.so.3,libc-2.20.so,libc.so.6,libresolv-2.20.so,libresolv.so.2} "$ird/lib/"
 install -m 0644 "$kernel"/modules/{bd71827,bd71827-regulator,rtc-bd71827}.ko "$ird/modules/"
 install -m 0755 "$root/kernel/kindle-paperwhite-4/init" "$ird/init"
-install -m 0600 "$access/host-key" "$access/authorized_keys" "$ird/etc/ereaderos/"
 mknod -m 600 "$ird/dev/console" c 5 1
 chown -R 0:0 "$ird"
 find "$ird" -exec touch -h -d @0 {} +
 ( cd "$ird" && find . -mindepth 1 | sort | cpio -o -H newc -R 0:0 --quiet --reproducible ) | zstd -19 -q > "$work/initramfs.cpio.zst"
-' _ "$work" "$br" "$root" "$kernel" "$release" "$root/private/access/kindle-paperwhite-4"
+' _ "$work" "$br" "$root" "$kernel" "$release"
 
 hash=$(sha256sum "$work/system.ext4" | cut -d" " -f1)
 image=system-$hash.ext4
