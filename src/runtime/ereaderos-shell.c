@@ -2095,6 +2095,60 @@ int ereaderos_home_main(int, char **)
     }
 }
 
+static void draw_note(int y, const char *icon, const char *title, const char *note)
+{
+    ui_text((struct ui_box){ 0, y, UI_W, 88 }, icon, 64, UI_ICON, UI_CENTER, 0x33, 1);
+    ui_text((struct ui_box){ 0, y + 96, UI_W, 72 }, title, sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
+    ui_text((struct ui_box){ 0, UI_H - 200, UI_W, 72 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 1);
+}
+
+int ereaderos_off_screen(bool empty)
+{
+    apply_settings();
+    int result = ui_open();
+    if (result < 0) return result;
+    ui_fill(SCREEN, 255);
+    if (empty) draw_note(560, UI_BATTERY_0, "Battery empty", "Charge it, then press power to start");
+    else draw_note(560, UI_POWER, "Powered off", "Press power to start");
+    result = ui_show(SCREEN, UI_FLASH);
+    ui_close();
+    return result;
+}
+
+/* A notice over whatever app is on screen. It goes away by itself, and the
+ * pixels under it return only if the app has not drawn there since. */
+int ereaderos_notice(const char *text)
+{
+    static constexpr struct ui_box box = { 96, BAR + 16, UI_W - 192, 136 };
+    static uint8_t under[box.w * box.h], shown[box.w * box.h];
+    static bool up;
+    if (!text && !up) return 0;
+    apply_settings();
+    int result = ui_open();
+    if (result < 0) return result;
+    size_t bytes, stride;
+    uint8_t *pixels = ui_pixels(&bytes);
+    stride = bytes / UI_H;
+    pixels += (size_t)box.y * stride + box.x;
+    if (text) {
+        for (size_t y = 0; !up && y < (size_t)box.h; ++y) memcpy(under + y * box.w, pixels + y * stride, (size_t)box.w);
+        ui_round(box, RADIUS, 0);
+        ui_round((struct ui_box){ box.x + 3, box.y + 3, box.w - 6, box.h - 6 }, RADIUS - 3, 255);
+        ui_text((struct ui_box){ box.x + 24, box.y, 72, box.h }, UI_BATTERY_0, 56, UI_ICON, UI_CENTER, 0, 1);
+        ui_text((struct ui_box){ box.x + 120, box.y, box.w - 144, box.h }, text, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
+        for (size_t y = 0; y < (size_t)box.h; ++y) memcpy(shown + y * box.w, pixels + y * stride, (size_t)box.w);
+    } else {
+        bool same = true;
+        for (size_t y = 0; same && y < (size_t)box.h; ++y) same = !memcmp(shown + y * box.w, pixels + y * stride, (size_t)box.w);
+        for (size_t y = 0; same && y < (size_t)box.h; ++y) memcpy(pixels + y * stride, under + y * box.w, (size_t)box.w);
+        if (!same) { up = false; ui_close(); return 0; }
+    }
+    up = text;
+    result = ui_show(box, text ? UI_CLEAN : UI_FLASH);
+    ui_close();
+    return result;
+}
+
 /* The sleep screen: the cover of the book being read, or a plain page, a
  * moon and how to wake; the saved screen returns on wake. */
 int ereaderos_sleep_screen(bool show)
@@ -2120,9 +2174,7 @@ int ereaderos_sleep_screen(bool show)
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
             draw_cover(c, at(list.items[list.view[0]].path), at(list.items[list.view[0]].title));
         }
-        ui_text((struct ui_box){ 0, y, UI_W, 88 }, UI_MOON, 64, UI_ICON, UI_CENTER, 0x33, 1);
-        ui_text((struct ui_box){ 0, y + 96, UI_W, 72 }, "Sleeping", sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
-        ui_text((struct ui_box){ 0, UI_H - 200, UI_W, 72 }, "Press power to wake", sz.body, UI_REGULAR, UI_CENTER, 0x55, 1);
+        draw_note(y, UI_MOON, "Sleeping", "Press power to wake");
     } else {
         memcpy(pixels, saved, bytes);
         free(saved);

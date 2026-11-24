@@ -17,6 +17,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/ioctl.h>
+#include <linux/netlink.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/signalfd.h>
@@ -30,7 +31,7 @@
 
 enum { WATCHDOG_TIMEOUT_S = 16, WATCHDOG_PING_S = 4, TRIAL_CONFIRM_S = 30 };
 enum { SSH, DHCP, SHARE, UI, WPA, DHCPC, CHILDREN };
-enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM, TAG_WPA, TAG_ATTACH };
+enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM, TAG_WPA, TAG_ATTACH, TAG_POWER, TAG_NOTICE };
 
 struct child {
     const char *const *argv;
@@ -58,12 +59,12 @@ static const char *const dhcpc_argv[] = { "/sbin/udhcpc", "-f", "-i", "wlan0", "
 static const char *const ui_argv[] = { "/usr/bin/ereaderos-home", NULL };
 
 static struct {
-    int epoll, signal, watchdog, ping, idle, respawn, key, control, confirm, wpa, attach;
+    int epoll, signal, watchdog, ping, idle, respawn, key, control, confirm, wpa, attach, power, notice;
     struct child child[CHILDREN];
     unsigned idle_minutes;
     unsigned long touch_irqs;
     uint64_t key_ignore_until_ms, key_down_ms;
-    bool stopping, wifi;
+    bool stopping, wifi, empty;
 } d = { .epoll = -1, .watchdog = -1, .key = -1, .control = -1, .confirm = -1, .wpa = -1,
         .child = { { .argv = ssh_argv }, { .argv = dhcp_argv }, { .argv = share_argv }, { .argv = ui_argv },
                    { .argv = wpa_argv, .off = true }, { .argv = dhcpc_argv, .off = true } },
@@ -384,6 +385,62 @@ static void restore_display(void)
     if (fd >= 0) close(fd);
 }
 
+#define BATTERY "/sys/class/power_supply/bd71827_bat/"
+enum { BATTERY_LOW = 10, BATTERY_VERY_LOW = 5, BATTERY_EMPTY = 2, LOW_SLEEP_S = 3600 };
+
+/* Percent left while the battery drains, 100 while it charges. The gauge rests
+ * in sleep and starts from zero, so the cell's live voltage has to agree: 3.8 V
+ * is not low, 3.6 V not empty, and 3.4 V is empty whatever the gauge says. */
+static int battery_left(void)
+{
+    char status[16], volts[16], percent[8];
+    if (ereaderos_read_file(BATTERY "status", status, sizeof status) <= 0 || strncmp(status, "Discharging", 11) ||
+        ereaderos_read_file(BATTERY "voltage_now", volts, sizeof volts) <= 0 ||
+        ereaderos_read_file(BATTERY "capacity", percent, sizeof percent) <= 0) return 100;
+    long uv = atol(volts);
+    int left = atoi(percent);
+    if (uv > 3800000) return 100;
+    if (uv <= 3400000) return 0;
+    return left <= BATTERY_EMPTY && uv > 3600000 ? BATTERY_EMPTY + 1 : left;
+}
+
+static void power_down(bool off);
+static void battery_empty(void)
+{
+    log_line("ereaderosd: battery empty");
+    d.empty = true;
+    power_down(true);
+}
+
+/* The kernel reports every percent and every change of the charger. */
+static void on_power(void)
+{
+    static int told = 100;
+    char event[2048];
+    bool battery = false;
+    for (ssize_t n; (n = recv(d.power, event, sizeof event - 1, MSG_DONTWAIT)) > 0;)
+        battery |= memmem(event, (size_t)n, "bd71827", 7) != NULL;
+    int left = battery ? battery_left() : told;
+    if (left <= BATTERY_EMPTY) { battery_empty(); return; }
+    int level = left <= BATTERY_VERY_LOW ? BATTERY_VERY_LOW : left <= BATTERY_LOW ? BATTERY_LOW : 100;
+    if (level < told) {
+        char text[64];
+        snprintf(text, sizeof text, "Battery at %d%%. Charge your Kindle soon.", left);
+        if (ereaderos_notice(text) == 0) arm(d.notice, 8000, 0);
+    }
+    told = level;
+}
+
+static void power_open(void)
+{
+    d.power = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
+    struct sockaddr_nl address = { .nl_family = AF_NETLINK, .nl_groups = 1 };
+    if (d.power < 0 || bind(d.power, (struct sockaddr *)&address, sizeof address)) log_line("ereaderosd: no battery events: %m");
+    else watch(d.power, TAG_POWER);
+    d.notice = timer();
+    watch(d.notice, TAG_NOTICE);
+}
+
 /* Blocks until the device wakes. The e-ink panel keeps the last frame, the
  * kernel freezes every task, and the PMIC driver leaves only the power key
  * and the RTC as wake sources. */
@@ -396,20 +453,28 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     if (ereaderos_sleep_screen(true) < 0) log_line("ereaderosd: sleep screen failed");
     if (d.wifi) wifi_power(false);
     sync();
-    if (wake_after_s) {
-        char when[16];
-        snprintf(when, sizeof when, "+%u", wake_after_s);
-        (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
-        (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", when);
-    }
-    long before = rtc_seconds();
+    /* A low battery is checked each hour, so an empty one ends in a clean power off. */
+    long before = rtc_seconds(), started;
+    bool check;
     int result = -1;
-    for (int attempt = 0; attempt < 3 && result; ++attempt) {
+    do {
+        check = !wake_after_s && battery_left() <= BATTERY_LOW;
+        if (wake_after_s || check) {
+            char when[16];
+            snprintf(when, sizeof when, "+%u", check ? LOW_SLEEP_S : wake_after_s);
+            (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
+            (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", when);
+        }
+        started = rtc_seconds();
+        for (int attempt = 0; attempt < 3 && (result = ereaderos_write_file("/sys/power/state", "mem")); ++attempt) {
+            ping();
+            struct timespec pause = { 0, 300000000 };
+            nanosleep(&pause, NULL);
+        }
         ping();
-        result = ereaderos_write_file("/sys/power/state", "mem");
-        if (result) { struct timespec pause = { 0, 300000000 }; nanosleep(&pause, NULL); }
-    }
-    ping();
+        check = check && !result && rtc_seconds() - started >= LOW_SLEEP_S - 1;
+    } while (check && battery_left() > BATTERY_EMPTY);
+    if (check) { restore_display(); battery_empty(); return 0; }
     /* Light first: the e-ink refresh that restores the screen takes ~0.4 s. */
     (void)ereaderos_write_file(backlight, light);
     restore_display();
@@ -472,8 +537,8 @@ static void control_open(void)
 static void status(char *out, size_t size)
 {
     char capacity[8] = "?", charging[16] = "?";
-    (void)ereaderos_read_file("/sys/class/power_supply/bd71827_bat/capacity", capacity, sizeof capacity);
-    (void)ereaderos_read_file("/sys/class/power_supply/bd71827_bat/status", charging, sizeof charging);
+    (void)ereaderos_read_file(BATTERY "capacity", capacity, sizeof capacity);
+    (void)ereaderos_read_file(BATTERY "status", charging, sizeof charging);
     capacity[strcspn(capacity, "\n")] = 0;
     charging[strcspn(charging, "\n")] = 0;
     snprintf(out, size, "battery=%s%% %s ui=%d ssh=%d idle_minutes=%u watchdog=%s wifi=%s",
@@ -503,6 +568,7 @@ static void power_down(bool off)
         while ((pid = waitpid(-1, NULL, WNOHANG)) > 0)
             for (int i = 0; i < CHILDREN; ++i) if (d.child[i].pid == pid) d.child[i].pid = 0;
     }
+    if (off) (void)ereaderos_off_screen(d.empty);
     sync();
     if (mount(NULL, "/mnt/us", NULL, MS_REMOUNT | MS_RDONLY, NULL))
         log_line("ereaderosd: /mnt/us stays writable: %m");
@@ -590,6 +656,7 @@ int ereaderos_daemon_main(int argc, char **argv)
         watch(d.key, TAG_KEY);
     } else log_line("ereaderosd: power key missing");
     control_open();
+    power_open();
     (void)mkdir(EREADEROS_SSH, 0700);
     /* A normal boot that still finds a trial recorded follows a failed update:
      * Home says the previous system was restored, once. */
@@ -631,6 +698,8 @@ int ereaderos_daemon_main(int argc, char **argv)
             case TAG_CONFIRM: on_confirm(); break;
             case TAG_WPA: on_wpa(); break;
             case TAG_ATTACH: drain(d.attach); wpa_attach(); break;
+            case TAG_POWER: on_power(); break;
+            case TAG_NOTICE: drain(d.notice); (void)ereaderos_notice(NULL); break;
             }
         }
     }
