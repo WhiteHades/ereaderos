@@ -1200,13 +1200,20 @@ static const char *app_icon(const struct app *a)
     return a->terminal ? UI_TERMINAL : UI_APP;
 }
 
+/* Apps fill pages like the library; one page keeps the hint where the pager would be. */
+static size_t app_page;
+static size_t app_rows(void) { int n = (list_bottom() - list_top()) / sz.row; return n > 0 ? (size_t)n : 1; }
+static size_t app_pages(void) { return (app_count + app_rows() - 1) / app_rows(); }
+
 static void draw_apps(void)
 {
     draw_title("Apps", nullptr);
-    for (size_t i = 0; i < app_count && (int)i < (list_bottom() - list_top()) / sz.row; ++i)
-        draw_row(row((int)i), app_icon(&apps[i]), nullptr, apps[i].name, apps[i].comment, nullptr, true);
-    ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, "Add an app: copy its folder with a .desktop file into apps",
-            sz.caption, UI_REGULAR, UI_CENTER, 0x77, 2);
+    if (app_page >= app_pages()) app_page = 0;
+    for (size_t k = 0, i = app_page * app_rows(); k < app_rows() && i < app_count; ++k, ++i)
+        draw_row(row((int)k), app_icon(&apps[i]), nullptr, apps[i].name, apps[i].comment, nullptr, true);
+    if (app_pages() > 1) draw_pages(app_page, app_pages());
+    else ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, "Add an app: copy its folder with a .desktop file into apps",
+                 sz.caption, UI_REGULAR, UI_CENTER, 0x77, 2);
 }
 
 static const char *const tab_names[] = { "Home", "Library", "Files", "Apps", "Settings" };
@@ -2061,8 +2068,9 @@ static void on_files(struct ui_touch t)
 
 static void on_apps(struct ui_touch t)
 {
-    for (size_t i = 0; i < app_count && (int)i < (list_bottom() - list_top()) / sz.row; ++i)
-        if (press(t, row((int)i))) { busy("Opening…"); start(&apps[i], nullptr); return; }
+    if (turn(t, &app_page, app_pages())) return;
+    for (size_t k = 0, i = app_page * app_rows(); k < app_rows() && i < app_count; ++k, ++i)
+        if (press(t, row((int)k))) { busy("Opening…"); start(&apps[i], nullptr); return; }
 }
 
 static void open_terminal(void)
@@ -2387,6 +2395,7 @@ int ereaderos_home_main(int, char **)
                 continue;
             }
             if (!ready) {
+                if (*recovered) continue; /* the recovery screen has no status bar to keep current */
                 char before[sizeof status_text];
                 memcpy(before, status_text, sizeof before);
                 draw_status();
