@@ -9,6 +9,7 @@
 #include "ereaderos-ui.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
 #include <poll.h>
@@ -20,6 +21,7 @@
 #include <sys/mman.h>
 #include <sys/inotify.h>
 #include <sys/signalfd.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysinfo.h>
@@ -73,8 +75,8 @@ enum tab : uint8_t { HOME, LIBRARY_TAB, FILES, APPS, SETTINGS };
 enum kind : uint8_t { FOLDER, BOOK, OTHER };
 enum shelf : uint8_t { ALL, READING, NEW, FINISHED };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
-enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE };
-enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE };
+enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE };
+enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET };
 struct item { uint32_t path, title, detail; int16_t progress; enum kind kind; uint8_t format; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
 
@@ -98,6 +100,13 @@ static bool launching;
 static size_t coverless;
 static int cover_job = -1;
 static char launch_text[4352];
+/* Wi-Fi as wpa_supplicant reports it, read again whenever one of its events arrives. */
+struct network { char ssid[33]; int signal, id; bool secured, current; };
+static struct network nets[8];
+static size_t net_count;
+static char wifi_ssid[33], wifi_note[80], join_ssid[33], password[64];
+static int wpa_events = -1, forget_id = -1;
+static bool join_secured, show_password;
 static char *launch_argv[16];
 
 static const char *at(uint32_t offset) { return list.text + offset; }
@@ -512,6 +521,133 @@ static void zone_text(char out[48])
     else snprintf(out, 48, "UTC");
 }
 
+/* Wi-Fi */
+
+static bool wifi_on(void) { return setting("wifi", 0); }
+
+/* wpa_supplicant writes an SSID with \\, \" and \xNN escapes; this undoes them. */
+static void unescape(const char *in, char out[33])
+{
+    size_t n = 0;
+    for (; *in && n < 32; ++in) {
+        if (*in != '\\' || !in[1]) { out[n++] = *in; continue; }
+        if (*++in == 'x' && in[1] && in[2]) { out[n++] = (char)strtol((char[3]){ in[1], in[2], 0 }, nullptr, 16); in += 2; }
+        else out[n++] = *in == 'n' ? '\n' : *in;
+    }
+    out[n] = '\0';
+}
+
+/* Splits a tab-separated line of a wpa_supplicant reply into at most `max` fields. */
+static int fields(char *line, char *f[], int max)
+{
+    int k = 0;
+    f[k++] = line;
+    for (char *p = line; *p && k < max; ++p) if (*p == '\t') *p = '\0', f[k++] = p + 1;
+    return k;
+}
+
+static void wifi_refresh(void)
+{
+    char reply[4096], saved[2048] = "";
+    net_count = 0;
+    *wifi_ssid = '\0';
+    if (!wifi_on() || ereaderos_wpa("STATUS", reply, sizeof reply) <= 0) return;
+    const char *state = strstr(reply, "wpa_state="), *ssid = strstr(reply, "\nssid=");
+    if (state && !strncmp(state + 10, "COMPLETED", 9) && ssid) {
+        char raw[140];
+        snprintf(raw, sizeof raw, "%.*s", (int)strcspn(ssid + 6, "\n"), ssid + 6);
+        unescape(raw, wifi_ssid);
+    }
+    (void)ereaderos_wpa("LIST_NETWORKS", saved, sizeof saved);
+    if (ereaderos_wpa("SCAN_RESULTS", reply, sizeof reply) <= 0) return;
+    for (char *line = strchr(reply, '\n'), *next; line && *++line; line = next) {
+        if ((next = strchr(line, '\n'))) *next = '\0';
+        char *f[5];
+        if (fields(line, f, 5) < 5 || !*f[4]) continue;
+        struct network w = { .signal = atoi(f[2]), .id = -1, .secured = strstr(f[3], "WPA") || strstr(f[3], "SAE") || strstr(f[3], "WEP") };
+        unescape(f[4], w.ssid);
+        w.current = !strcmp(w.ssid, wifi_ssid);
+        size_t at = net_count;
+        for (size_t i = 0; i < net_count && at == net_count; ++i) if (!strcmp(nets[i].ssid, w.ssid)) at = i;
+        if (at < net_count) { if (w.signal > nets[at].signal) nets[at].signal = w.signal; continue; }
+        if (net_count < sizeof nets / sizeof *nets) nets[net_count++] = w;
+        else for (size_t i = 0; i < net_count; ++i) if (nets[i].signal < w.signal && !nets[i].current) { nets[i] = w; break; }
+        if (!next) break;
+    }
+    /* Saved networks know their id; the connected one leads, then the strongest. */
+    for (char *line = strchr(saved, '\n'), *next; line && *++line; line = next) {
+        if ((next = strchr(line, '\n'))) *next = '\0';
+        char *f[2], ssid_text[33];
+        if (fields(line, f, 2) < 2) continue;
+        unescape(f[1], ssid_text);
+        for (size_t i = 0; i < net_count; ++i) if (!strcmp(nets[i].ssid, ssid_text)) nets[i].id = atoi(f[0]);
+        if (!next) break;
+    }
+    for (size_t i = 1; i < net_count; ++i)
+        for (size_t j = i; j > 0 && (nets[j].current > nets[j - 1].current ||
+                                     (nets[j].current == nets[j - 1].current && nets[j].signal > nets[j - 1].signal)); --j) {
+            struct network t = nets[j]; nets[j] = nets[j - 1]; nets[j - 1] = t;
+        }
+}
+
+/* Listens to wpa_supplicant's events while Wi-Fi is on, then asks it to scan. */
+static void wifi_listen(void)
+{
+    if (wpa_events >= 0 || !wifi_on()) return;
+    char reply[8];
+    int fd = ereaderos_wpa_open("ui");
+    struct timeval limit = { 1, 0 };
+    if (fd >= 0) (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    if (fd >= 0 && send(fd, "ATTACH", 6, 0) == 6 && recv(fd, reply, sizeof reply, 0) >= 2) {
+        wpa_events = fd;
+        (void)ereaderos_wpa("SCAN", reply, sizeof reply);
+        wifi_refresh();
+        return;
+    }
+    if (fd >= 0) close(fd);
+}
+
+static void wifi_forget_events(void) { if (wpa_events >= 0) close(wpa_events), wpa_events = -1; }
+
+static void wifi_set(const char *ssid_text, const char *key, const char *value)
+{
+    char command[200], reply[16];
+    snprintf(command, sizeof command, "SET_NETWORK %s %s %s", ssid_text, key, value);
+    (void)ereaderos_wpa(command, reply, sizeof reply);
+}
+
+/* Adds a network and joins it. Each network sees this Kindle under its own
+ * stable private address, made from the device id and the network's name. */
+static void wifi_join(const char *ssid, const char *pass, bool secured)
+{
+    char reply[16], id[8], hex[70], value[80];
+    if (ereaderos_wpa("ADD_NETWORK", reply, sizeof reply) <= 0) return;
+    snprintf(id, sizeof id, "%d", atoi(reply));
+    uint64_t h = ereaderos_device_id();
+    size_t n = 0;
+    for (const char *c = ssid; *c && n < 64; ++c, n += 2) {
+        sprintf(hex + n, "%02x", (uint8_t)*c);
+        h = (h ^ (uint8_t)*c) * 0x100000001b3ULL;
+    }
+    hex[n] = '\0';
+    wifi_set(id, "ssid", hex);
+    if (secured) {
+        wifi_set(id, "key_mgmt", "WPA-PSK WPA-PSK-SHA256 SAE");
+        wifi_set(id, "ieee80211w", "1");
+        snprintf(value, sizeof value, "\"%s\"", pass);
+        wifi_set(id, "psk", value);
+        wifi_set(id, "sae_password", value);
+    } else wifi_set(id, "key_mgmt", "NONE");
+    wifi_set(id, "mac_addr", "3");
+    snprintf(value, sizeof value, "%02x:%02x:%02x:%02x:%02x:%02x", (unsigned)((h >> 40 & 0xfc) | 0x02), (unsigned)(h >> 32 & 0xff),
+             (unsigned)(h >> 24 & 0xff), (unsigned)(h >> 16 & 0xff), (unsigned)(h >> 8 & 0xff), (unsigned)(h & 0xff));
+    wifi_set(id, "mac_value", value);
+    snprintf(value, sizeof value, "SELECT_NETWORK %s", id);
+    (void)ereaderos_wpa(value, reply, sizeof reply);
+    (void)ereaderos_wpa("SAVE_CONFIG", reply, sizeof reply);
+    snprintf(wifi_note, sizeof wifi_note, "Joining %s…", ssid);
+}
+
 static void light_text(int level, char out[8])
 {
     if (level > 0) snprintf(out, 8, "%d%%", level * 100 / MAX_LIGHT);
@@ -549,7 +685,7 @@ static struct ui_box cell(size_t i) { return cover_box(LIST_Y + 32 + (int)(i / 4
 static struct ui_box tab_box(int i) { return (struct ui_box){ 16 + i * TAB, NAV + 8, TAB, UI_H - NAV - 24 }; }
 static struct ui_box tab_tile(int i) { struct ui_box t = tab_box(i); return (struct ui_box){ t.x + t.w / 2 - 72, t.y + 12, 144, t.h - 24 }; }
 /* Quick controls: four round toggles under the light slider. */
-static struct ui_box toggle_box(int i) { return (struct ui_box){ M + i * (UI_W - 2 * M) / 4, BAR + 16, (UI_W - 2 * M) / 4, 184 }; }
+static struct ui_box toggle_box(int i) { return (struct ui_box){ M + i * (UI_W - 2 * M) / 5, BAR + 16, (UI_W - 2 * M) / 5, 184 }; }
 static struct ui_box toggle_face(int i) { struct ui_box b = toggle_box(i); return (struct ui_box){ b.x + b.w / 2 - 52, b.y + 8, 104, 104 }; }
 
 /* Drawing */
@@ -608,13 +744,14 @@ static void draw_status(void)
     if (known) snprintf(battery, sizeof battery, "%d%%", b.capacity_percent);
     static const char *const cells[] = { UI_BATTERY_0, UI_BATTERY_1, UI_BATTERY_2, UI_BATTERY_3 };
     int level = known ? (b.capacity_percent + 16) / 33 : 0;
-    snprintf(status_text, sizeof status_text, "%s %s %d", clock, battery, charging);
+    snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, charging, *wifi_ssid != '\0');
     ui_fill(STATUS, 255);
     ui_text((struct ui_box){ M, 0, 240, BAR }, clock, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, UI_DOWN, sz.caption, UI_ICON, UI_CENTER, 0x88, 1);
     int x = ui_text((struct ui_box){ UI_W - M - 64, 0, 64, BAR }, cells[level > 3 ? 3 : level], 56, UI_ICON, UI_RIGHT, 0, 1).x;
     if (charging) x = ui_text((struct ui_box){ x - 44, 0, 40, BAR }, UI_BOLT, sz.body, UI_ICON, UI_RIGHT, 0, 1).x;
-    ui_text((struct ui_box){ x - 160, 0, 148, BAR }, battery, sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
+    x = ui_text((struct ui_box){ x - 160, 0, 148, BAR }, battery, sz.body, UI_REGULAR, UI_RIGHT, 0, 1).x;
+    if (*wifi_ssid) ui_text((struct ui_box){ x - 72, 0, 56, BAR }, UI_WIFI, sz.body, UI_ICON, UI_RIGHT, 0, 1);
 }
 
 /* A floating bar of five icons; the current tab's icon sits on a pill. */
@@ -901,24 +1038,25 @@ static void draw_details(void)
 
 /* Settings pages are data: sections and rows, each row with what it does. */
 enum act : uint8_t {
-    SECTION, INFO, TEXT_SIZE, NIGHT_MODE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN,
-    SLEEP_STEP, SLEEP_SCREEN, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL, REFRESH, RESTART, POWER_OFF,
+    SECTION, INFO, TEXT_SIZE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN,
+    WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
+    REFRESH, RESTART, POWER_OFF, NIGHT_MODE, WIFI_SWITCH, RECEIVE_SWITCH, /* the last three are switches */
 };
-struct entry { const char *name; enum act act; char value[48]; };
+struct entry { const char *name; enum act act; uint8_t arg; char value[48]; };
+static bool is_switch(enum act a) { return a >= NIGHT_MODE; }
 
-static size_t settings_entries(struct entry e[10])
+static size_t settings_entries(struct entry e[14])
 {
     size_t n = 0;
     char text[48];
-#define ROW_OF(label, what, ...) (e[n] = (struct entry){ label, what, "" } __VA_OPT__(, snprintf(e[n].value, sizeof e[n].value, __VA_ARGS__)), ++n)
+#define ROW_OF(label, what, ...) (e[n] = (struct entry){ label, what, 0, "" } __VA_OPT__(, snprintf(e[n].value, sizeof e[n].value, __VA_ARGS__)), ++n)
     switch (settings_page) {
     case TOP:
-        light_text(light_level(), text);
-        ROW_OF("Reading", SECTION);
-        ROW_OF("Text size", TEXT_SIZE, "%s", size_names[setting("interface_size", 0) % 3]);
-        ROW_OF("Night mode", NIGHT_MODE, "%s", setting("dark", 0) ? "On" : "Off");
+        ROW_OF("Connections", SECTION);
+        ROW_OF("Wi-Fi", WIFI_OPEN, "%s", !wifi_on() ? "Off" : *wifi_ssid ? wifi_ssid : "Not connected");
+        ROW_OF("LocalSend", LOCALSEND_OPEN, "%s", setting("localsend", 1) ? "On" : "Off");
         ROW_OF("Device", SECTION);
-        ROW_OF("Front light", LIGHT, "%s", text);
+        ROW_OF("Display", DISPLAY_OPEN, "%s", size_names[setting("interface_size", 0) % 3]);
         sleep_text(text);
         ROW_OF("Sleep", SLEEP_PAGE, "%s", text);
         zone_text(text);
@@ -926,6 +1064,34 @@ static size_t settings_entries(struct entry e[10])
         ROW_OF("System", SECTION);
         ROW_OF("About ereaderOS", ABOUT_PAGE, "0.0.1");
         ROW_OF("Advanced", ADVANCED_PAGE);
+        break;
+    case DISPLAY_PAGE:
+        light_text(light_level(), text);
+        ROW_OF("Text size", TEXT_SIZE, "%s", size_names[setting("interface_size", 0) % 3]);
+        ROW_OF("Night mode", NIGHT_MODE, "%s", setting("dark", 0) ? "On" : "Off");
+        ROW_OF("Front light", LIGHT, "%s", text);
+        break;
+    case WIFI_PAGE:
+        ROW_OF("Wi-Fi", WIFI_SWITCH, "%s", wifi_on() ? "On" : "Off");
+        if (!wifi_on()) break;
+        if (*wifi_note) ROW_OF(wifi_note, INFO);
+        ROW_OF("Networks", SECTION);
+        for (size_t i = 0; i < net_count && n < 12; ++i) {
+            ROW_OF(nets[i].ssid, NETWORK, "%s", nets[i].current ? "Connected" : nets[i].id >= 0 ? "Saved" : "");
+            e[n - 1].arg = (uint8_t)i;
+        }
+        if (!net_count) ROW_OF("Looking for networks…", INFO);
+        break;
+    case LOCALSEND_PAGE: {
+        uint64_t id = ereaderos_device_id();
+        ROW_OF("Receive books", RECEIVE_SWITCH, "%s", setting("localsend", 1) ? "On" : "Off");
+        ROW_OF("Name", INFO, "Kindle %04X", (unsigned)(id & 0xffff));
+        if (!ereaderos_config_get("device_name", text, sizeof text)) snprintf(e[1].value, sizeof e[1].value, "%s", text);
+        ROW_OF("Over the USB cable", INFO, "Saves at once");
+        ROW_OF("Over Wi-Fi", INFO, "Asks first");
+        break;
+    }
+    case JOIN_PAGE:
         break;
     case SLEEP:
         sleep_text(text);
@@ -1004,16 +1170,62 @@ static struct ui_box entry_box(const struct entry *e, size_t n, size_t i)
     return (struct ui_box){ 0, y, UI_W, e[i].act == SECTION ? LABEL_H : h };
 }
 
-static const char *page_parent(void) { return settings_page == TOP ? nullptr : settings_page == STATUS_PAGE ? "Advanced" : "Settings"; }
+/* The page above this one; leaving the join page forgets what was typed there. */
+static enum page_id page_up(void)
+{
+    if (settings_page == JOIN_PAGE) memset(password, 0, sizeof password);
+    return settings_page == STATUS_PAGE ? ADVANCED : settings_page == JOIN_PAGE ? WIFI_PAGE : TOP;
+}
+static const char *page_parent(void)
+{
+    return settings_page == TOP ? nullptr : settings_page == STATUS_PAGE ? "Advanced" : settings_page == JOIN_PAGE ? "Wi-Fi" : "Settings";
+}
+
+/* An outline switch: filled with the knob on the right when on. */
+static void draw_switch(struct ui_box r, bool on)
+{
+    struct ui_box s = { UI_W - M - 104, r.y + r.h / 2 - 28, 104, 56 };
+    ui_round(s, 28, on ? 0 : 0x99);
+    if (!on) ui_round((struct ui_box){ s.x + 3, s.y + 3, s.w - 6, s.h - 6 }, 25, 255);
+    ui_round((struct ui_box){ on ? s.x + s.w - 50 : s.x + 6, s.y + 6, 44, 44 }, 22, on ? 255 : 0x99);
+}
+
+/* The keyboard is up: the search field or a password. */
+static bool typing(void) { return searching || (tab == SETTINGS && settings_page == JOIN_PAGE && details < 0); }
+
+static constexpr struct ui_box SECRET = { M, BAR + HEAD + 136, UI_W - 2 * M, 96 }, SHOW = { UI_W - M - 160, BAR + HEAD + 136, 160, 96 };
+
+static void draw_join(void)
+{
+    char shown[64];
+    size_t n = strlen(password);
+    if (show_password) snprintf(shown, sizeof shown, "%s", password);
+    else { for (size_t i = 0; i < n && i < 21; ++i) memcpy(shown + 3 * i, "\u2022", 3); shown[3 * (n < 21 ? n : 21)] = '\0'; }
+    ui_text((struct ui_box){ M, BAR + HEAD, UI_W - 2 * M, 64 }, join_ssid, sz.title, UI_BOLD, UI_LEFT, 0, 1);
+    ui_text((struct ui_box){ M, BAR + HEAD + 72, UI_W - 2 * M, 56 }, "Password", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+    ui_round(SECRET, RADIUS, 0xee);
+    ui_text((struct ui_box){ SECRET.x + 24, SECRET.y, SECRET.w - SHOW.w - 24, SECRET.h }, n ? shown : "", sz.body, UI_REGULAR, UI_LEFT, 0, 1);
+    ui_text(SHOW, show_password ? "Hide" : "Show", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
+    if (*wifi_note) ui_text((struct ui_box){ M, SECRET.y + SECRET.h + 16, UI_W - 2 * M, 56 }, wifi_note, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1);
+    draw_keys("Join");
+}
 
 static void draw_settings(void)
 {
-    static const char *const titles[] = { "Settings", "Sleep", "Date and time", "About ereaderOS", "Advanced", "Device status" };
-    struct entry e[10];
+    static const char *const titles[] = { "Settings", "Sleep", "Date and time", "About ereaderOS", "Advanced", "Device status",
+                                          "Display", "Wi-Fi", "LocalSend", "Join network" };
+    struct entry e[14];
     size_t n = settings_entries(e);
     draw_title(titles[settings_page], page_parent());
+    if (settings_page == JOIN_PAGE) { draw_join(); return; }
     for (size_t i = 0; i < n; ++i) {
         struct ui_box b = entry_box(e, n, i);
+        if (is_switch(e[i].act)) { draw_row(b, nullptr, nullptr, e[i].name, nullptr, nullptr, false); draw_switch(b, e[i].value[1] == 'n'); continue; }
+        if (e[i].act == NETWORK) {
+            draw_row(b, nullptr, nullptr, e[i].name, nullptr, e[i].value, false);
+            if (nets[e[i].arg].secured) ui_text((struct ui_box){ UI_W - M - 48, b.y, 48, b.h }, UI_LOCK, sz.body, UI_ICON, UI_RIGHT, 0x55, 1);
+            continue;
+        }
         if (e[i].act != SECTION) { draw_row(b, nullptr, nullptr, e[i].name, nullptr, e[i].value, e[i].act > INFO); continue; }
         char label[24];
         size_t k = 0;
@@ -1027,12 +1239,12 @@ static void draw_settings(void)
  * night mode, the sleep timer, sleep now and settings, then the light. */
 static void draw_sheet(void)
 {
-    static const char *const icons[] = { UI_MOON, UI_TIMER, UI_POWER, UI_GEAR };
+    static const char *const icons[] = { UI_WIFI, UI_MOON, UI_TIMER, UI_POWER, UI_GEAR };
     int level = light_level(), mid = SLIDER.y + SLIDER.h / 2;
     int knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / MAX_LIGHT;
-    char names[4][24] = { "Night mode", "", "Sleep now", "Settings" };
-    snprintf(names[1], sizeof names[1], "%u min", (unsigned)setting("idle_minutes", 10));
-    if (!setting("idle_minutes", 10)) snprintf(names[1], sizeof names[1], "No sleep");
+    char names[5][24] = { "Wi-Fi", "Night mode", "", "Sleep now", "Settings" };
+    snprintf(names[2], sizeof names[2], "%u min", (unsigned)setting("idle_minutes", 10));
+    if (!setting("idle_minutes", 10)) snprintf(names[2], sizeof names[2], "No sleep");
     ui_fill(SHEET, 255);
     ui_fill((struct ui_box){ 0, SHEET.y + SHEET.h - 2, UI_W, 2 }, 0x99);
     ui_text(DIMMER, UI_SUN_DIM, sz.title, UI_ICON, UI_CENTER, 0x33, 1);
@@ -1041,9 +1253,9 @@ static void draw_sheet(void)
     ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, knob - SLIDER.x - 24 + 4, 8 }, 4, 0);
     ui_round((struct ui_box){ knob - 22, mid - 22, 44, 44 }, 22, 0);
     ui_round((struct ui_box){ knob - 18, mid - 18, 36, 36 }, 18, 255);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         struct ui_box b = toggle_box(i), f = toggle_face(i);
-        bool on = i == 0 && setting("dark", 0);
+        bool on = (i == 0 && wifi_on()) || (i == 1 && setting("dark", 0));
         ui_round(f, f.w / 2, on ? 0 : 0xcc);
         if (!on) ui_round((struct ui_box){ f.x + 2, f.y + 2, f.w - 4, f.h - 4 }, f.w / 2 - 2, 255);
         ui_text(f, icons[i], 44, UI_ICON, UI_CENTER, on ? 255 : 0, 1);
@@ -1055,10 +1267,10 @@ static void draw_sheet(void)
 /* A question before anything that cannot be undone. */
 static void draw_dialog(void)
 {
-    static const char *const titles[] = { "", "Restart ereaderOS?", "Power off?", "Delete this book?" },
+    static const char *const titles[] = { "", "Restart ereaderOS?", "Power off?", "Delete this book?", "Forget this network?" },
         *const notes[] = { "", "Your reading position is saved.", "Press the power button to turn it on again.",
-                           "Its notes, highlights and reading position go with it." },
-        *const verbs[] = { "", "Restart", "Power off", "Delete" };
+                           "Its notes, highlights and reading position go with it.", "You will need its password to join it again." },
+        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget" };
     ui_round(DIALOG, CARD_RADIUS, 0x88);
     ui_round((struct ui_box){ DIALOG.x + 2, DIALOG.y + 2, DIALOG.w - 4, DIALOG.h - 4 }, CARD_RADIUS - 2, 255);
     ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 40, DIALOG.w - 80, 64 }, titles[dialog], sz.title, UI_BOLD, UI_CENTER, 0, 1);
@@ -1073,7 +1285,7 @@ static void draw_dialog(void)
  * the whole screen or every eighth update flashes to clear ghosting. */
 static void draw(struct ui_box area)
 {
-    ui_fill(searching ? (struct ui_box){ 0, BAR, UI_W, UI_H - BAR } : BODY_AREA, 255);
+    ui_fill(typing() ? (struct ui_box){ 0, BAR, UI_W, UI_H - BAR } : BODY_AREA, 255);
     if (details >= 0) draw_details();
     else if (tab == HOME) draw_home();
     else if (tab == LIBRARY_TAB) draw_library();
@@ -1083,7 +1295,7 @@ static void draw(struct ui_box area)
     if (sheet) draw_sheet();
     if (dialog) draw_dialog();
     if (area.y < BAR) draw_status();
-    if (area.y + area.h > NAV && !searching) draw_nav();
+    if (area.y + area.h > NAV && !typing()) draw_nav();
     (void)ui_show(area, area.h == UI_H || ++refreshes % 8 == 0 ? UI_FLASH : UI_CLEAN);
 }
 
@@ -1179,7 +1391,7 @@ static bool go_back(void)
     else if (sheet) sheet = false;
     else if (searching) searching = false, page = 0, refine();
     else if (details >= 0) details = -1;
-    else if (settings_page != TOP) settings_page = settings_page == STATUS_PAGE ? ADVANCED : TOP;
+    else if (settings_page != TOP) settings_page = page_up();
     else { *strrchr(folder, '/') = '\0'; page = 0; load(); }
     draw(BELOW);
     return true;
@@ -1190,6 +1402,13 @@ static void on_dialog(struct ui_touch t)
     char reply[64];
     if (press_icon(t, CONFIRM)) {
         if (dialog == ASK_DELETE) { delete_book(&list.items[details]); details = -1; load(); }
+        else if (dialog == ASK_FORGET) {
+            char command[32];
+            snprintf(command, sizeof command, "REMOVE_NETWORK %d", forget_id);
+            (void)ereaderos_wpa(command, reply, sizeof reply);
+            (void)ereaderos_wpa("SAVE_CONFIG", reply, sizeof reply);
+            wifi_refresh();
+        }
         else {
             busy(dialog == ASK_RESTART ? "Restarting…" : "Powering off…");
             if (!ereaderos_request(dialog == ASK_RESTART ? "reboot" : "poweroff", reply, sizeof reply)) return;
@@ -1300,17 +1519,69 @@ static void on_apps(struct ui_touch t)
         if (press(t, row((int)i))) { busy("Opening…"); start(&apps[i], nullptr); return; }
 }
 
+static void wifi_toggle(void)
+{
+    char reply[16];
+    bool on = !wifi_on();
+    (void)ereaderos_request(on ? "wifi on" : "wifi off", reply, sizeof reply);
+    if (!on) wifi_forget_events(), net_count = 0, *wifi_ssid = '\0';
+    *wifi_note = '\0';
+}
+
+static void on_join(struct ui_touch t)
+{
+    if (press_icon(t, SHOW)) { show_password = !show_password; draw(BELOW); return; }
+    int k = key_hit(t, password, sizeof password);
+    if (k == 2) {
+        if (strlen(password) < 8) { snprintf(wifi_note, sizeof wifi_note, "A Wi-Fi password has at least 8 characters."); draw(BELOW); return; }
+        wifi_join(join_ssid, password, join_secured);
+        memset(password, 0, sizeof password);
+        settings_page = WIFI_PAGE;
+    }
+    if (k) draw(BELOW);
+}
+
 static void on_settings(struct ui_touch t)
 {
     char reply[64];
-    struct entry e[10];
+    struct entry e[14];
     size_t n = settings_entries(e);
-    if (settings_page != TOP && press_back(t)) { settings_page = settings_page == STATUS_PAGE ? ADVANCED : TOP; draw(BODY_AREA); return; }
+    if (settings_page != TOP && press_back(t)) { settings_page = page_up(); draw(BELOW); return; }
+    if (settings_page == JOIN_PAGE) { on_join(t); return; }
     for (size_t i = 0; i < n; ++i) {
         if (e[i].act <= INFO || !press(t, entry_box(e, n, i))) continue;
         switch (e[i].act) {
         case TEXT_SIZE: set_setting("interface_size", (setting("interface_size", 0) + 1) % 3); apply_settings(); page = 0; draw(SCREEN); return;
         case NIGHT_MODE: flip("dark", 0); apply_settings(); draw(SCREEN); return;
+        case DISPLAY_OPEN: settings_page = DISPLAY_PAGE; break;
+        case LOCALSEND_OPEN: settings_page = LOCALSEND_PAGE; break;
+        case WIFI_OPEN: settings_page = WIFI_PAGE; *wifi_note = '\0'; wifi_refresh(); (void)ereaderos_wpa("SCAN", reply, sizeof reply); break;
+        case WIFI_SWITCH: wifi_toggle(); break;
+        case RECEIVE_SWITCH:
+            flip("localsend", 1);
+            (void)ereaderos_request(setting("localsend", 1) ? "localsend on" : "localsend off", reply, sizeof reply);
+            break;
+        case NETWORK: {
+            const struct network *w = &nets[e[i].arg];
+            char command[32];
+            if (w->current) { forget_id = w->id; dialog = ASK_FORGET; break; }
+            if (w->id >= 0) {
+                snprintf(command, sizeof command, "SELECT_NETWORK %d", w->id);
+                (void)ereaderos_wpa(command, reply, sizeof reply);
+                snprintf(wifi_note, sizeof wifi_note, "Joining %s…", w->ssid);
+                break;
+            }
+            snprintf(join_ssid, sizeof join_ssid, "%s", w->ssid);
+            join_secured = w->secured;
+            if (!w->secured) { wifi_join(join_ssid, "", false); break; }
+            *password = '\0';
+            *wifi_note = '\0';
+            show_password = false;
+            key_layer = 0;
+            settings_page = JOIN_PAGE;
+            draw(BELOW);
+            return;
+        }
         case LIGHT: sheet = true; draw(OPEN_SHEET); return;
         case SLEEP_PAGE: settings_page = SLEEP; break;
         case TIME_PAGE: settings_page = TIME; break;
@@ -1354,10 +1625,11 @@ static void on_sheet(struct ui_touch t)
     else if (press_shape(t, BRIGHTER, shrink(BRIGHTER, 0, 12), RADIUS)) level += 1;
     else if (t.gesture == UI_TAP && ui_inside(SLIDER, t.x, t.y))
         level = ((t.x - SLIDER.x - 24) * MAX_LIGHT + (SLIDER.w - 48) / 2) / (SLIDER.w - 48);
-    else if (press_shape(t, toggle_box(0), toggle_face(0), 52)) { flip("dark", 0); apply_settings(); draw(SCREEN); return; }
-    else if (press_shape(t, toggle_box(1), toggle_face(1), 52)) { next_sleep(); draw(SHEET); return; }
-    else if (press_shape(t, toggle_box(2), toggle_face(2), 52)) { sheet = false; draw(BODY_AREA); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
-    else if (press_shape(t, toggle_box(3), toggle_face(3), 52)) { sheet = false; details = -1; tab = SETTINGS; settings_page = TOP; load(); draw(BELOW); return; }
+    else if (press_shape(t, toggle_box(0), toggle_face(0), 52)) { wifi_toggle(); draw(OPEN_SHEET); return; }
+    else if (press_shape(t, toggle_box(1), toggle_face(1), 52)) { flip("dark", 0); apply_settings(); draw(SCREEN); return; }
+    else if (press_shape(t, toggle_box(2), toggle_face(2), 52)) { next_sleep(); draw(SHEET); return; }
+    else if (press_shape(t, toggle_box(3), toggle_face(3), 52)) { sheet = false; draw(BODY_AREA); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
+    else if (press_shape(t, toggle_box(4), toggle_face(4), 52)) { sheet = false; details = -1; tab = SETTINGS; settings_page = TOP; load(); draw(BELOW); return; }
     else return;
     set_light(level < 0 ? 0 : level > MAX_LIGHT ? MAX_LIGHT : level);
     draw(SHEET);
@@ -1383,12 +1655,12 @@ static void on_touch(struct ui_touch t)
     if (dialog) { on_dialog(t); return; }
     if (sheet) { on_sheet(t); return; }
     if (t.gesture == UI_RIGHT_SWIPE && t.x < EDGE && go_back()) return;
-    if (!searching && ((t.gesture == UI_TAP && ui_inside(STATUS, t.x, t.y)) || (t.gesture == UI_DOWN_SWIPE && t.y < 300))) {
+    if (!typing() && ((t.gesture == UI_TAP && ui_inside(STATUS, t.x, t.y)) || (t.gesture == UI_DOWN_SWIPE && t.y < 300))) {
         sheet = true;
         draw(OPEN_SHEET);
         return;
     }
-    if (!searching && t.gesture == UI_TAP && ui_inside(NAVBAR, t.x, t.y)) {
+    if (!typing() && t.gesture == UI_TAP && ui_inside(NAVBAR, t.x, t.y)) {
         int next = (t.x - 16) / TAB;
         next = next < 0 ? 0 : next >= TABS ? TABS - 1 : next;
         (void)press_shape(t, NAVBAR, tab_tile(next), RADIUS);
@@ -1462,8 +1734,12 @@ int ereaderos_home_main(int, char **)
         start_covers();
         while (!launching) {
             /* poll() skips a negative descriptor: no cover job, no entry. */
-            struct pollfd p[] = { { input, POLLIN, 0 }, { signals, POLLIN, 0 }, { cover_job, POLLIN, 0 }, { library_watch, POLLIN, 0 } };
-            int ready = poll(p, 4, next_minute());
+            wifi_listen();
+            struct pollfd p[] = { { input, POLLIN, 0 }, { signals, POLLIN, 0 }, { cover_job, POLLIN, 0 }, { library_watch, POLLIN, 0 },
+                                  { wpa_events, POLLIN, 0 } };
+            /* Until wpa_supplicant answers after Wi-Fi turns on, look again each second. */
+            int wait = wifi_on() && wpa_events < 0 && next_minute() > 1000 ? 1000 : next_minute();
+            int ready = poll(p, 5, wait);
             if (ready < 0) continue;
             if (p[1].revents) { ui_close(); return 0; }
             if (cover_job >= 0 && p[2].revents) {
@@ -1471,6 +1747,24 @@ int ereaderos_home_main(int, char **)
                 close(cover_job);
                 cover_job = -1;
                 if (lists_books()) { load(); draw(BODY_AREA); }
+                continue;
+            }
+            if (wpa_events >= 0 && p[4].revents) {
+                char event[512];
+                bool changed = false;
+                ssize_t got;
+                while ((got = recv(wpa_events, event, sizeof event - 1, MSG_DONTWAIT)) > 0) {
+                    event[got] = '\0';
+                    changed |= strstr(event, "CTRL-EVENT-") != nullptr;
+                    if (strstr(event, "WRONG_KEY")) snprintf(wifi_note, sizeof wifi_note, "Wrong password for %s.", join_ssid);
+                    else if (strstr(event, "CTRL-EVENT-CONNECTED")) *wifi_note = '\0';
+                }
+                if (got == 0 || (got < 0 && errno != EAGAIN)) wifi_forget_events();
+                if (changed) {
+                    wifi_refresh();
+                    if (tab == SETTINGS && (settings_page == WIFI_PAGE || settings_page == TOP) && !sheet && !dialog && details < 0) draw(BODY_AREA);
+                    else draw_status(), (void)ui_show(STATUS, UI_CLEAN);
+                }
                 continue;
             }
             if (p[3].revents) {
