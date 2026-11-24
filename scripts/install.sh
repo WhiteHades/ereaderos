@@ -9,8 +9,8 @@ slot=${1:?usage: scripts/install.sh SLOT}
 root=$(cd "$(dirname "$0")/.." && pwd)
 rel=$root/build/kindle-paperwhite-4/release/$slot
 k() { "$root/scripts/kindle.py" "$@"; }
-image=$(cd "$rel" && ls system-*.ext4)
-hash=${image#system-}; hash=${hash%.ext4}
+image=$(cd "$rel" && ls system-*)
+hash=${image#system-}; hash=${hash%.*}
 
 env_read='dd if=/dev/mmcblk1 bs=8192 skip=64 count=1 2>/dev/null | tail -c +5 | tr "\000" "\n"'
 prev=$(k "$env_read | sed -n 's/^bootcmd=run \([a-z0-9_]*\)$/\1/p'")
@@ -19,12 +19,12 @@ prev=$(k "$env_read | sed -n 's/^bootcmd=run \([a-z0-9_]*\)$/\1/p'")
 first_load=$([ "$prev" = persistentboot ] && echo load0 || echo "${prev}_l0")
 keep=$(k "$env_read | sed -n 's|^$first_load=.*/root/ereaderos-boot/\([^/]*\)/.*|\1|p'")
 [ -n "$keep" ] || { echo "install: cannot find the running slot's boot files" >&2; exit 1; }
-keep_image=$(k "cat /sys/block/loop1/loop/backing_file")
-echo "running slot $prev ($keep, ${keep_image##*/}); installing $slot"
+keep_image=$(k "sed 's/.*ereaderos.root=\([^ ]*\).*/\1/' /proc/cmdline")
+echo "running slot $prev ($keep, $keep_image); installing $slot"
 
 k "cat > /tmp/ereaderos && chmod 755 /tmp/ereaderos && ln -sf ereaderos /tmp/ereaderosctl" \
-    < <(debugfs -R "cat /usr/bin/ereaderos" "$rel/$image" 2>/dev/null)
-k "cd /mnt/us/.ereaderos && for f in system-*.ext4 system.*; do [ -e \"\$f\" ] || continue; case \"/mnt/us/.ereaderos/\$f\" in '$keep_image') ;; *) rm -f \"\$f\";; esac; done; rm -rf home-* progress-*"
+    < "$rel/ereaderosctl"
+k "cd /mnt/us/.ereaderos && for f in system-*; do [ \"\$f\" = '$keep_image' ] || rm -f \"\$f\"; done"
 k "cat > /mnt/us/.ereaderos/$image.part" < "$rel/$image"
 k "cd /mnt/us/.ereaderos && [ \"\$(sha256sum $image.part | cut -d' ' -f1)\" = $hash ] && mv $image.part $image && sync"
 
