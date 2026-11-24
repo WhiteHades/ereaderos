@@ -39,12 +39,12 @@ struct child {
     unsigned failures;
 };
 
+static char ssh_listen[24];
 static const char *const ssh_argv[] = {
-    "/opt/koreader/dropbear", "-F", "-E", "-s", "-j", "-k", "-p", "192.168.7.2:2233",
+    "/opt/koreader/dropbear", "-F", "-E", "-s", "-j", "-k", "-p", ssh_listen,
     "-r", EREADEROS_RUN "/host-key", "-D", EREADEROS_RUN, "-I", "0", NULL
 };
-/* The computer on the USB cable gets its address here, with no route or DNS. */
-static const char *const dhcp_argv[] = { "/usr/sbin/udhcpd", "-f", "/etc/udhcpd.conf", NULL };
+static const char *const dhcp_argv[] = { "/usr/sbin/udhcpd", "-f", EREADEROS_RUN "/udhcpd.conf", NULL };
 static const char *const share_argv[] = { "/usr/bin/ereaderos-localsend", NULL };
 static const char *const ui_argv[] = { "/usr/bin/ereaderos-home", NULL };
 
@@ -185,14 +185,35 @@ static void usb_start(void)
     (void)ereaderos_write_file(GADGET "/idProduct", "0xa4a1");
     (void)ereaderos_write_file(GADGET "/strings/0x409/manufacturer", "ereaderOS");
     (void)ereaderos_write_file(GADGET "/strings/0x409/product", "ereaderOS");
-    (void)ereaderos_write_file(GADGET "/strings/0x409/serialnumber", "ereaderos");
+    /* Every identifier comes from this Kindle's own ID, so two Kindles on one
+     * computer get their own serial, MAC addresses and subnet 10.47.N.0/24. */
+    uint64_t id = ereaderos_device_id();
+    unsigned b[5];
+    for (int i = 0; i < 5; ++i) b[i] = (unsigned)(id >> 8 * i & 0xff);
+    char text[256];
+    snprintf(text, sizeof text, "%016llx", (unsigned long long)id);
+    (void)ereaderos_write_file(GADGET "/strings/0x409/serialnumber", text);
+    snprintf(text, sizeof text, "kindle-%02x%02x", b[1], b[0]);
+    (void)sethostname(text, strlen(text));
     (void)ereaderos_write_file(GADGET "/configs/c.1/strings/0x409/configuration", "NCM");
     (void)ereaderos_write_file(GADGET "/configs/c.1/MaxPower", "500");
-    (void)ereaderos_write_file(GADGET "/functions/ncm.usb0/host_addr", "ee:49:00:00:00:00");
-    (void)ereaderos_write_file(GADGET "/functions/ncm.usb0/dev_addr", "ee:19:00:00:00:00");
+    snprintf(text, sizeof text, "ee:49:%02x:%02x:%02x:%02x", b[3], b[2], b[1], b[0]);
+    (void)ereaderos_write_file(GADGET "/functions/ncm.usb0/host_addr", text);
+    text[3] = '1';
+    (void)ereaderos_write_file(GADGET "/functions/ncm.usb0/dev_addr", text);
     (void)symlink(GADGET "/functions/ncm.usb0", GADGET "/configs/c.1/ncm.usb0");
     if (ereaderos_write_file(GADGET "/UDC", "ci_hdrc.0")) log_line("ereaderosd: USB gadget bind failed: %m");
-    if (ereaderos_net_up("usb0", "192.168.7.2", 24)) log_line("ereaderosd: usb0 address failed: %m");
+    /* The computer gets one address, with no router or DNS, so its own internet
+     * route stays untouched. The lease lives in RAM. */
+    (void)mkdir(EREADEROS_RUN, 0700);
+    (void)unlink(EREADEROS_RUN "/udhcpd.conf");
+    snprintf(text, sizeof text, "interface usb0\nstart 10.47.%u.1\nend 10.47.%u.1\nmax_leases 1\nauto_time 0\n"
+             "lease_file " EREADEROS_RUN "/udhcpd.leases\noption subnet 255.255.255.0\noption lease 864000\n", b[4], b[4]);
+    (void)ereaderos_write_file(EREADEROS_RUN "/udhcpd.conf", text);
+    char address[16];
+    snprintf(address, sizeof address, "10.47.%u.2", b[4]);
+    snprintf(ssh_listen, sizeof ssh_listen, "%s:2233", address);
+    if (ereaderos_net_up("usb0", address, 24)) log_line("ereaderosd: usb0 address failed: %m");
 }
 
 /* ---- power key, idle and sleep ----------------------------------------- */

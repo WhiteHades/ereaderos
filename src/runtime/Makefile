@@ -31,7 +31,6 @@ install: all
 		install -D -m 0644 ereaderos-$$lua.lua $(DESTDIR)/usr/share/ereaderos/ereaderos-$$lua.lua; done
 	install -D -m 0644 ereaderos-terminal.profile $(DESTDIR)/etc/ereaderos-terminal.profile
 	install -D -m 0755 ereaderos-boot $(DESTDIR)/usr/bin/ereaderos-boot
-	install -D -m 0644 udhcpd.conf $(DESTDIR)/etc/udhcpd.conf
 	mkdir -p $(DESTDIR)/mnt/us
 
 clean:

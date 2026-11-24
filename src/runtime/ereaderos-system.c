@@ -25,6 +25,17 @@ uint64_t ereaderos_now_ms(void)
     return (uint64_t)now.tv_sec * 1000U + (uint64_t)now.tv_nsec / 1000000U;
 }
 
+uint64_t ereaderos_device_id(void)
+{
+    static uint64_t id;
+    char serial[64] = "";
+    if (id) return id;
+    (void)ereaderos_read_file("/sys/devices/soc0/serial_number", serial, sizeof serial);
+    id = 0xcbf29ce484222325ULL;
+    for (const char *c = serial; *c > ' '; ++c) id = (id ^ (uint8_t)*c) * 0x100000001b3ULL;
+    return id;
+}
+
 int ereaderos_net_up(const char *interface, const char *address, int prefix)
 {
     int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
