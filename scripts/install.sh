@@ -45,7 +45,8 @@ stale=$(k "$env_read" | sed -n 's/^\([a-z0-9_]*\)=.*/\1/p' | while read -r name;
         eos[0-9]*) [ "$owner" = "$prev" ] || [ "$owner" = "$slot" ] || echo "$name=" ;;
     esac
 done)
-{ cat "$rel/uboot.env"; echo "$stale"; echo "ereaderos_back=setenv bootcmd run $prev"; echo "bootcmd=run ereaderos_back savefallback ${slot}_try"; } |
+{ cat "$rel/uboot.env"; echo "$stale"; echo "ereaderos_back=setenv bootcmd run $prev"; echo "ereaderos_trying=$slot"
+  echo "bootcmd=run ereaderos_back savefallback ${slot}_try"; } |
     k "cat > /tmp/slot.env && /tmp/ereaderosctl boot-env /tmp/slot.env"
 k "$env_read | grep -qx 'bootcmd=run ereaderos_back savefallback ${slot}_try'"
 echo "installed $slot as a trial; rebooting"
