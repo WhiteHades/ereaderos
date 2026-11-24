@@ -106,7 +106,7 @@ for module in "$kernel"/modules/*.ko; do
 done
 install -D -m 0644 "$root/private/assets/kindle-paperwhite-4/firmware/epdc_ED060KC4.fw" \
     "$tree/lib/firmware/imx/epdc/epdc_ED060KC4.fw"
-# The module index, so the kernel can load a driver's vendor parts on demand.
+# The module index, so the kernel can load the vendor parts of a driver on demand.
 depmod -b "$tree" "$release"
 # The Wi-Fi radio calibration for this board, kept from the stock system.
 install -D -m 0644 "$root/private/assets/kindle-paperwhite-4/firmware/brcmfmac43430-sdio.txt" \

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* ereaderosd: the one system supervisor. It owns the hardware watchdog, the
- * power key, sleep and wake, USB access, SSH and the foreground app, all from
- * one epoll loop with timerfd and signalfd. Nothing polls. */
+ * power key, sleep and wake, USB access, SSH, Wi-Fi and the foreground app,
+ * all from one epoll loop with timerfd and signalfd. Nothing polls. */
 #include "ereaderos.h"
 #include "ereaderos-device-profile.h"
 
@@ -29,14 +29,15 @@
 #include <unistd.h>
 
 enum { WATCHDOG_TIMEOUT_S = 16, WATCHDOG_PING_S = 4, TRIAL_CONFIRM_S = 30 };
-enum { SSH, DHCP, SHARE, UI, CHILDREN };
-enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM };
+enum { SSH, DHCP, SHARE, UI, WPA, DHCPC, CHILDREN };
+enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM, TAG_WPA, TAG_ATTACH };
 
 struct child {
     const char *const *argv;
     pid_t pid;
     uint64_t started_ms;
     unsigned failures;
+    bool off;                   /* not wanted now: Wi-Fi is off */
 };
 
 static char ssh_listen[24];
@@ -46,17 +47,23 @@ static const char *const ssh_argv[] = {
 };
 static const char *const dhcp_argv[] = { "/usr/sbin/udhcpd", "-f", EREADEROS_RUN "/udhcpd.conf", NULL };
 static const char *const share_argv[] = { "/usr/bin/ereaderos-localsend", NULL };
+#define WIFI_CONFIG "/mnt/us/ereaderos/wifi.conf"
+static const char *const wpa_argv[] = { "/usr/sbin/wpa_supplicant", "-i", "wlan0", "-D", "nl80211", "-c", WIFI_CONFIG, NULL };
+/* The network's DHCP lease; a wait of 60 s between failed rounds, cut short
+ * by SIGUSR1 the moment wpa_supplicant reports a connection. */
+static const char *const dhcpc_argv[] = { "/sbin/udhcpc", "-f", "-i", "wlan0", "-A", "60", NULL };
 static const char *const ui_argv[] = { "/usr/bin/ereaderos-home", NULL };
 
 static struct {
-    int epoll, signal, watchdog, ping, idle, respawn, key, control, confirm;
+    int epoll, signal, watchdog, ping, idle, respawn, key, control, confirm, wpa, attach;
     struct child child[CHILDREN];
     unsigned idle_minutes;
     unsigned long touch_irqs;
     uint64_t key_ignore_until_ms, key_down_ms;
-    bool stopping;
-} d = { .epoll = -1, .watchdog = -1, .key = -1, .control = -1, .confirm = -1,
-        .child = { { .argv = ssh_argv }, { .argv = dhcp_argv }, { .argv = share_argv }, { .argv = ui_argv } },
+    bool stopping, wifi;
+} d = { .epoll = -1, .watchdog = -1, .key = -1, .control = -1, .confirm = -1, .wpa = -1,
+        .child = { { .argv = ssh_argv }, { .argv = dhcp_argv }, { .argv = share_argv }, { .argv = ui_argv },
+                   { .argv = wpa_argv, .off = true }, { .argv = dhcpc_argv, .off = true } },
         .idle_minutes = 10 };
 
 static void log_line(const char *format, ...)
@@ -140,7 +147,7 @@ static void respawn_due(void)
     uint64_t now = ereaderos_now_ms(), next = 0;
     for (int i = 0; i < CHILDREN; ++i) {
         struct child *c = &d.child[i];
-        if (c->pid || d.stopping) continue;
+        if (c->pid || c->off || d.stopping) continue;
         uint64_t delay = 1000ULL << (c->failures < 5 ? c->failures : 5);
         uint64_t due = c->started_ms + delay;
         if (now >= due) spawn(c);
@@ -216,6 +223,91 @@ static void usb_start(void)
     if (ereaderos_net_up("usb0", address, 24)) log_line("ereaderosd: usb0 address failed: %m");
 }
 
+/* ---- Wi-Fi --------------------------------------------------------------- */
+
+#define WIFI_HOST "2190000.mmc"
+#define SDHCI "/sys/bus/platform/drivers/sdhci-esdhc-imx/"
+
+/* Runs a short helper to its end, such as modprobe. */
+static void run(const char *const argv[])
+{
+    pid_t pid = fork();
+    if (pid == 0) { execv(argv[0], (char *const *)argv); _exit(127); }
+    if (pid > 0) (void)waitpid(pid, NULL, 0);
+}
+
+/* wpa_supplicant's events: a connection renews the DHCP lease at once. */
+static void wpa_attach(void)
+{
+    char reply[16];
+    if (d.wpa < 0 && (d.wpa = ereaderos_wpa_open("events")) >= 0 &&
+        (send(d.wpa, "ATTACH", 6, 0) != 6 || recv(d.wpa, reply, sizeof reply, 0) < 2)) { close(d.wpa); d.wpa = -1; }
+    if (d.wpa >= 0) watch(d.wpa, TAG_WPA);
+    else if (d.wifi) arm(d.attach, 1000, 0);
+}
+
+static void on_wpa(void)
+{
+    char event[512];
+    ssize_t n;
+    while ((n = recv(d.wpa, event, sizeof event - 1, MSG_DONTWAIT)) > 0) {
+        event[n] = '\0';
+        if (strstr(event, "CTRL-EVENT-CONNECTED") && d.child[DHCPC].pid) kill(d.child[DHCPC].pid, SIGUSR1);
+    }
+    if (n == 0 || (n < 0 && errno != EAGAIN)) {
+        (void)epoll_ctl(d.epoll, EPOLL_CTL_DEL, d.wpa, NULL);
+        close(d.wpa);
+        d.wpa = -1;
+        if (d.wifi) arm(d.attach, 1000, 0);
+    }
+}
+
+/* On: the SDIO host powers the chip, the driver loads its vendor part, then
+ * wpa_supplicant and the DHCP client run. Off: they stop and the chip loses
+ * power. The radio also rests while the Kindle sleeps. */
+static void wifi_power(bool on)
+{
+    struct stat bound;
+    bool powered = !stat(SDHCI WIFI_HOST, &bound);
+    d.child[WPA].off = d.child[DHCPC].off = !on;
+    if (on) {
+        if (!powered) (void)ereaderos_write_file(SDHCI "bind", WIFI_HOST);
+        run((const char *const[]){ "/sbin/modprobe", "brcmfmac", NULL });
+        if (access(WIFI_CONFIG, F_OK))
+            (void)ereaderos_write_file(WIFI_CONFIG, "ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n"
+                                       "preassoc_mac_addr=1\npmf=1\nsae_pwe=2\n");
+        d.child[WPA].failures = d.child[DHCPC].failures = 0;
+        respawn_due();
+        arm(d.attach, 1000, 0);
+        return;
+    }
+    if (d.wpa >= 0) { (void)epoll_ctl(d.epoll, EPOLL_CTL_DEL, d.wpa, NULL); close(d.wpa); d.wpa = -1; }
+    for (int i = WPA; i <= DHCPC; ++i)
+        if (d.child[i].pid) kill(-d.child[i].pid, SIGTERM);
+    if (powered) (void)ereaderos_write_file(SDHCI "unbind", WIFI_HOST);
+}
+
+static void wifi_set(bool on)
+{
+    d.wifi = on;
+    (void)ereaderos_config_set("wifi", on ? "1" : "0");
+    wifi_power(on);
+}
+
+/* Network hardening, as the usual baselines set it: no redirects or source
+ * routes, reverse path checks, SYN cookies and no replies to broadcast pings. */
+static void harden(void)
+{
+    static const char *const off[] = { "conf/all/accept_redirects", "conf/default/accept_redirects", "conf/all/send_redirects",
+        "conf/default/send_redirects", "conf/all/accept_source_route", "conf/default/accept_source_route" };
+    static const char *const on[] = { "conf/all/rp_filter", "conf/default/rp_filter", "tcp_syncookies", "icmp_echo_ignore_broadcasts" };
+    char path[96];
+    for (size_t i = 0; i < sizeof off / sizeof *off; ++i)
+        snprintf(path, sizeof path, "/proc/sys/net/ipv4/%s", off[i]), (void)ereaderos_write_file(path, "0");
+    for (size_t i = 0; i < sizeof on / sizeof *on; ++i)
+        snprintf(path, sizeof path, "/proc/sys/net/ipv4/%s", on[i]), (void)ereaderos_write_file(path, "1");
+}
+
 /* ---- power key, idle and sleep ----------------------------------------- */
 
 static int open_named_input(const char *wanted)
@@ -289,6 +381,7 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     (void)ereaderos_read_file(backlight, light, sizeof light);
     (void)ereaderos_write_file(backlight, "0");
     if (ereaderos_sleep_screen(true) < 0) log_line("ereaderosd: sleep screen failed");
+    if (d.wifi) wifi_power(false);
     sync();
     if (wake_after_s) {
         char when[16];
@@ -307,6 +400,7 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     /* Light first: the e-ink refresh that restores the screen takes ~0.4 s. */
     (void)ereaderos_write_file(backlight, light);
     restore_display();
+    if (d.wifi) wifi_power(true);
     if (ereaderos_sleep_screen(false) < 0) log_line("ereaderosd: screen restore failed");
     long after = rtc_seconds();
     (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
@@ -369,9 +463,9 @@ static void status(char *out, size_t size)
     (void)ereaderos_read_file("/sys/class/power_supply/bd71827_bat/status", charging, sizeof charging);
     capacity[strcspn(capacity, "\n")] = 0;
     charging[strcspn(charging, "\n")] = 0;
-    snprintf(out, size, "battery=%s%% %s ui=%d ssh=%d idle_minutes=%u watchdog=%s",
+    snprintf(out, size, "battery=%s%% %s ui=%d ssh=%d idle_minutes=%u watchdog=%s wifi=%s",
              capacity, charging, d.child[UI].pid, d.child[SSH].pid, d.idle_minutes,
-             d.watchdog >= 0 ? "owned" : "none");
+             d.watchdog >= 0 ? "owned" : "none", d.wifi ? "on" : "off");
 }
 
 static void stop_ui(void)
@@ -420,6 +514,7 @@ static void on_control(void)
         else if (!strcmp(request, "sleep")) (void)sleep_now(0, reply, sizeof reply);
         else if (sscanf(request, "sleep %u", &value) == 1) (void)sleep_now(value, reply, sizeof reply);
         else if (sscanf(request, "idle %u", &value) == 1) { d.idle_minutes = value; idle_rearm(); }
+        else if (!strcmp(request, "wifi on") || !strcmp(request, "wifi off")) wifi_set(request[6] == 'n');
         else if (!strcmp(request, "restart-ui")) { d.child[UI].failures = 0; stop_ui(); }
         else if (!strcmp(request, "boot-confirm")) snprintf(reply, sizeof reply, "%s",
                      ereaderos_boot_confirm() ? "boot-confirm failed" : "confirmed");
@@ -479,7 +574,12 @@ int ereaderos_daemon_main(int argc, char **argv)
     char value[16];
     if (ereaderos_config_get("idle_minutes", value, sizeof value) == 0)
         d.idle_minutes = (unsigned)strtoul(value, NULL, 10);
-    for (int i = 0; i < CHILDREN; ++i) spawn(&d.child[i]);
+    harden();
+    d.attach = timer();
+    watch(d.attach, TAG_ATTACH);
+    for (int i = 0; i < CHILDREN; ++i) if (!d.child[i].off) spawn(&d.child[i]);
+    d.wifi = ereaderos_config_get("wifi", value, sizeof value) == 0 && value[0] == '1';
+    wifi_power(d.wifi);
     idle_rearm();
     if (ereaderos_boot_is_trial()) {
         d.confirm = timer();
@@ -498,6 +598,8 @@ int ereaderos_daemon_main(int argc, char **argv)
             case TAG_KEY: on_key(); break;
             case TAG_CONTROL: on_control(); break;
             case TAG_CONFIRM: on_confirm(); break;
+            case TAG_WPA: on_wpa(); break;
+            case TAG_ATTACH: drain(d.attach); wpa_attach(); break;
             }
         }
     }
