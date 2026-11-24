@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* ereaderosctl: drive the device from a shell, locally or over SSH.
- *   status | sleep [SECONDS] | idle MINUTES | restart-ui | boot-confirm
+ *   status | sleep [SECONDS] | idle MINUTES | wifi on|off | restart-ui | boot-confirm
  *   reboot | poweroff        go to ereaderosd
  *   tap X Y                  one touch at screen pixels, sent to every reader
  *   hold X Y                 one touch held still for 0.8 s
@@ -119,7 +119,7 @@ int ereaderos_ctl_main(int argc, char **argv)
         return 0;
     }
     if (argc < 2) {
-        fputs("usage: ereaderosctl status|sleep [S]|idle M|restart-ui|boot-confirm|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|boot-env FILE|screenshot\n", stderr);
+        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|restart-ui|boot-confirm|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|boot-env FILE|screenshot\n", stderr);
         return 2;
     }
     char request[256] = "";
