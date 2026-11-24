@@ -191,7 +191,7 @@ int ui_show(struct ui_box b, enum ui_wave wave)
     c.wfm_mode = wave == UI_FAST ? WFM_DU : WFM_GC16;
     c.is_flashing = wave == UI_FLASH;
     int r = fbink_refresh(fb, (uint32_t)b.y, (uint32_t)b.x, (uint32_t)b.w, (uint32_t)b.h, &c);
-    return r < 0 || wave == UI_FAST ? r : fbink_wait_for_complete(fb, LAST_MARKER);
+    return r < 0 || wave < UI_CLEAN ? r : fbink_wait_for_complete(fb, LAST_MARKER);
 }
 
 uint8_t *ui_pixels(size_t *bytes)

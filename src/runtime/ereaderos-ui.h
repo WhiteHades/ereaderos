@@ -13,8 +13,8 @@ constexpr int UI_W = 1072, UI_H = 1448;
 struct ui_box { int x, y, w, h; };
 enum ui_font : uint8_t { UI_REGULAR, UI_BOLD, UI_ICON };
 enum ui_align : uint8_t { UI_LEFT, UI_CENTER, UI_RIGHT };
-/* FAST: black and white, not awaited. CLEAN: grayscale, awaited. FLASH: clears ghosts. */
-enum ui_wave : uint8_t { UI_FAST, UI_CLEAN, UI_FLASH };
+/* FAST: black and white, not awaited. CLEAN: grayscale, awaited. SETTLE: CLEAN, not awaited. FLASH: clears ghosts. */
+enum ui_wave : uint8_t { UI_FAST, UI_SETTLE, UI_CLEAN, UI_FLASH };
 /* HOLD: a contact kept still for half a second, reported on release. */
 enum ui_gesture : uint8_t { UI_NONE, UI_TAP, UI_HOLD, UI_LEFT_SWIPE, UI_RIGHT_SWIPE, UI_DOWN_SWIPE, UI_UP_SWIPE };
 struct ui_touch { enum ui_gesture gesture; int x, y; };
