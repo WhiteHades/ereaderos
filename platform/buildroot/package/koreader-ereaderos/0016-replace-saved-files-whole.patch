@@ -1,0 +1,31 @@
+--- a/koreader/frontend/util.lua
++++ b/koreader/frontend/util.lua
+@@ -1144,7 +1144,9 @@
+         local t = { "-- ", filepath, "\nreturn ", data, "\n" }
+         data = table.concat(t)
+     end
+-    local file, err = io.open(filepath, "wb")
++    -- What must last is written beside the file and takes its place whole.
++    local target = force_flush and filepath .. ".new" or filepath
++    local file, err = io.open(target, "wb")
+     if not file then
+         return nil, err
+     end
+@@ -1155,10 +1157,15 @@
+     end
+     -- Close exactly once, even after a write or sync error. Keep the first error.
+     local closed, close_err = file:close()
++    if ok and not closed then
++        ok, err = closed, close_err
++    end
++    if ok and force_flush then
++        ok, err = os.rename(target, filepath)
++    end
+     if not ok then
++        if force_flush then os.remove(target) end
+         return nil, err
+-    elseif not closed then
+-        return nil, close_err
+     end
+     -- A new file name must also be durable, even when backup() did not rename.
+     if force_flush or directory_updated then

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ereaderos-books.h"
 
-#include <ctype.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,18 +34,16 @@ bool books_lua_number(const char *from, const char *end, const char *key, double
     return rest != digits;
 }
 
-/* Beside the book, or where KOReader keeps them when the owner chose one folder. */
+/* Beside the book or in KOReader's own folder; the newer of two, as KOReader takes. */
 void books_sidecar(const char *book, char *out, size_t size)
 {
     const char *dot = strrchr(book, '.');
-    char ext[8];
     int stem = dot ? (int)(dot - book) : (int)strlen(book);
-    snprintf(ext, sizeof ext, "%s", dot ? dot + 1 : "");
-    for (char *c = ext; *c; ++c) *c = (char)tolower(*c);
-    snprintf(out, size, "%.*s.sdr/metadata.%s.lua", stem, book, ext);
-    if (!access(out, F_OK)) return;
-    snprintf(out, size, DOCSETTINGS "%.*s.sdr/metadata.%s.lua", stem, book, ext);
-    if (access(out, F_OK)) snprintf(out, size, "%.*s.sdr/metadata.%s.lua", stem, book, ext);
+    char other[4200];
+    struct stat beside, central;
+    snprintf(out, size, "%.*s.sdr/metadata.%s.lua", stem, book, dot ? dot + 1 : "");
+    snprintf(other, sizeof other, DOCSETTINGS "%.*s.sdr/metadata.%s.lua", stem, book, dot ? dot + 1 : "");
+    if (!stat(other, &central) && (stat(out, &beside) || central.st_mtime > beside.st_mtime)) snprintf(out, size, "%s", other);
 }
 
 /* KOReader's own code makes every change: ereaderos-books.lua. */
@@ -104,6 +101,8 @@ void collections_load(void)
 }
 
 size_t collections_count(void) { return colls; }
+const char *collections_key(size_t i) { return coll[i].name; }
+/* The name on screen; only KOReader's own list of favorites reads differently. */
 const char *collections_name(size_t i) { return strcmp(coll[i].name, "favorites") ? coll[i].name : "Favorites"; }
 
 /* The next file entry of collection i from p; its path in out, or nullptr. */
@@ -131,15 +130,14 @@ bool collections_has(size_t i, const char *book)
 }
 
 static int changed(int result) { collections_load(); return result; }
-int collections_put(const char *name, const char *book, bool in)
-{
-    return changed(change("collect", strcmp(name, "Favorites") ? name : "favorites", book, in ? "yes" : "no"));
-}
+int collections_put(const char *key, const char *book, bool in) { return changed(change("collect", key, book, in ? "yes" : "no")); }
 int collections_remove(size_t i) { return changed(change("remove", coll[i].name, nullptr, nullptr)); }
-int collections_add(const char *name)
+int collections_add(const char *name, const char *book)
 {
-    for (size_t i = 0; i < colls; ++i) if (!strcasecmp(collections_name(i), name)) return -1;
-    return *name ? changed(change("add", name, nullptr, nullptr)) : -1;
+    for (size_t i = 0; i < colls; ++i) if (!strcasecmp(coll[i].name, name)) return -1;
+    if (!strcasecmp(name, "favorites")) name = "favorites";
+    if (!*name || changed(change("add", name, nullptr, nullptr))) return -1;
+    return book ? collections_put(name, book, true) : 0;
 }
 
 /* ---- highlights and notes --------------------------------------------------- */
@@ -186,7 +184,7 @@ int notes_load(const char *book)
         if (!memmem(from, (size_t)(close - from), drawer, sizeof drawer - 1)) continue;
         if (note_count == cap) {
             struct note *more = realloc(notes, (cap = cap ? cap * 2 : 16) * sizeof *notes);
-            if (!more) break;
+            if (!more) { note_count = 0, free(text); return -1; } /* never a part of them as if it were all */
             notes = more;
         }
         struct note *n = &notes[note_count];
@@ -208,12 +206,16 @@ int notes_load(const char *book)
 
 size_t notes_list(const struct note **out) { *out = notes; return note_count; }
 
-/* Named after the book's own place, which no other book shares. */
+/* Named after the book's file, with a mark of its whole path, which no other book shares. */
 int notes_save(const char *book, const char *title, const char *author)
 {
     char path[512], next[520], name[200];
-    static const char library[] = "/mnt/us/documents/";
-    snprintf(name, sizeof name, "%.180s", strncmp(book, library, sizeof library - 1) ? book + 1 : book + sizeof library - 1);
+    const char *file = strrchr(book, '/') ? strrchr(book, '/') + 1 : book;
+    uint32_t mark = 2166136261u;
+    for (const char *c = book; *c; ++c) mark = (mark ^ (uint8_t)*c) * 16777619u;
+    int keep = 150; /* whole characters of a long name */
+    while (keep && (file[strnlen(file, (size_t)keep)] & 0xc0) == 0x80) --keep;
+    snprintf(name, sizeof name, "%.*s %08x", keep, file, mark);
     for (char *c = name; *c; ++c) if (strchr("/\\:*?\"<>|", *c)) *c = '-';
     (void)mkdir("/mnt/us/ereaderos", 0755);
     (void)mkdir(NOTES_DIR, 0755);

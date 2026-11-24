@@ -18,7 +18,7 @@ if verb == "mark" then
     local settings = DocSettings:open(name)
     local summary = settings:readSetting("summary", {})
     summary.status, summary.modified = file, os.date("%Y-%m-%d")
-    check(settings:flush())
+    check(settings:flush(nil, true)) -- only the mark: custom covers stay where they are
     os.exit(0)
 end
 local path = DataStorage:getSettingsDir() .. "/collection.lua"
@@ -39,8 +39,10 @@ else
         place(books[i])
         if books[i].file == file then table.remove(books, i) end
     end
-    if want == "yes" then table.insert(books, { file = file, order = last + 1 }) end
+    -- A collection that KOReader sorts by itself keeps no order of its own.
+    local sorted = books.settings and books.settings.collate
+    if want == "yes" then table.insert(books, { file = file, order = not sorted and last + 1 or nil }) end
 end
-collections:flush()
+check(collections:flush())
 check(require("util").tableEquals(dofile(path), data))
 os.exit(0)

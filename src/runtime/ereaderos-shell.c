@@ -95,7 +95,7 @@ static enum order order;
 static enum page_id settings_page;
 static enum dialog dialog;
 static enum panel panel;
-static char shelf_name[64], new_name[40], panel_note[64];
+static char shelf_name[128], new_name[40], panel_note[64];
 static size_t asked_collection, panel_page;
 static size_t page;
 static bool grid, sheet, searching;
@@ -268,8 +268,10 @@ static int compare(const void *a, const void *b)
     if (x->kind != y->kind) return x->kind - y->kind;
     if (order == BY_RECENT && x->when != y->when) return (x->when < y->when) - (x->when > y->when);
     int by = order == BY_AUTHOR ? strcasecmp(at(x->detail), at(y->detail)) : 0;
-    if (!by && order == BY_AUTHOR && x->series && y->series && !(by = strcasecmp(at(x->series), at(y->series))))
-        by = (x->part > y->part) - (x->part < y->part);
+    if (!by && order == BY_AUTHOR && x->series && y->series && !(by = strcasecmp(at(x->series), at(y->series)))) {
+        float a_part = isnan(x->part) ? -INFINITY : x->part, b_part = isnan(y->part) ? -INFINITY : y->part;
+        by = (a_part > b_part) - (a_part < b_part);
+    }
     return by ? by : strcasecmp(at(x->title), at(y->title));
 }
 
@@ -284,7 +286,7 @@ static bool matches(const struct item *it)
 static void refine(void)
 {
     size_t c = 0;
-    while (shelf == COLLECTION && c < collections_count() && strcmp(collections_name(c), shelf_name)) ++c;
+    while (shelf == COLLECTION && c < collections_count() && strcmp(collections_key(c), shelf_name)) ++c;
     if (shelf == COLLECTION && c == collections_count()) shelf = ALL;
     list.shown = 0;
     for (uint32_t i = 0; i < list.count; ++i) {
@@ -1611,7 +1613,7 @@ static void draw_panel(void)
         bool collection = i >= fixed && i + 1 < n, shelves = panel == PICK_SHELF, last = i + 1 == n;
         char count[16] = "";
         if (collection && shelves) snprintf(count, sizeof count, "%zu", collections_size(i - fixed));
-        bool on = shelves ? (collection ? shelf == COLLECTION && !strcmp(shelf_name, collections_name(i - fixed)) : i < fixed && shelf == (enum shelf)i)
+        bool on = shelves ? (collection ? shelf == COLLECTION && !strcmp(shelf_name, collections_key(i - fixed)) : i < fixed && shelf == (enum shelf)i)
                           : collection && collections_has(i, at(list.items[details].path));
         /* A mark stands in its own column, so no name runs under it. */
         struct ui_box text = b;
@@ -1719,7 +1721,8 @@ static void refine_for_tab(void)
 {
     enum shelf saved = shelf;
     enum order kept = order;
-    if (tab == HOME) shelf = ALL, order = BY_RECENT;
+    if (tab != HOME) { refine(); return; }
+    shelf = ALL, order = BY_RECENT;
     refine();
     shelf = saved, order = kept;
 }
@@ -1798,6 +1801,15 @@ static void leave_details(void)
 
 /* A change KOReader could not save is said, never shown as done. */
 static void unsaved(void) { busy("Could not save"); }
+
+/* The open book's facts, as they are now. */
+static void details_facts(void)
+{
+    char path[4096], *slash;
+    snprintf(path, sizeof path, "%s", at(list.items[details].path)); /* facts() may move the text it reads */
+    slash = strrchr(path, '/');
+    facts((size_t)details, path, slash ? slash + 1 : path);
+}
 
 static bool press_back(struct ui_touch t) { return press_shape(t, BACK, (struct ui_box){ M - 24, BAR + 24, 300, HEAD - 48 }, RADIUS); }
 
@@ -1886,7 +1898,7 @@ static void on_details(struct ui_touch t)
     else if (press(t, action((int)n + 1))) {
         struct item *marked = &list.items[details];
         if (books_mark(at(marked->path), !marked->finished)) unsaved();
-        else marked->finished = !marked->finished, books_stale = true;
+        else details_facts(), books_stale = true;
         draw(BODY_AREA);
     } else if (it->notes && press(t, action((int)n + 2))) {
         if (notes_load(at(it->path))) unsaved();
@@ -1906,7 +1918,7 @@ static void on_panel(struct ui_touch t)
     if (panel == NAME_COLLECTION) {
         int k = key_hit(t, new_name, sizeof new_name);
         if (k == 2 || press_icon(t, DONE)) {
-            if (*new_name && (collections_add(new_name) || (details >= 0 && collections_put(new_name, at(list.items[details].path), true)))) unsaved();
+            if (*new_name && collections_add(new_name, details >= 0 ? at(list.items[details].path) : nullptr)) unsaved();
             panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF;
             draw(BELOW);
         } else if (k) draw(BELOW);
@@ -1935,10 +1947,10 @@ static void on_panel(struct ui_touch t)
         if (i + 1 == n) { panel = NAME_COLLECTION; *new_name = '\0'; key_layer = 1; draw(BELOW); return; }
         if (panel == PICK_COLLECTIONS) {
             const char *book = at(list.items[details].path);
-            if (collections_put(collections_name(i), book, !collections_has(i, book))) unsaved();
+            if (collections_put(collections_key(i), book, !collections_has(i, book))) unsaved();
         } else {
             shelf = collection ? COLLECTION : (enum shelf)i;
-            if (collection) snprintf(shelf_name, sizeof shelf_name, "%s", collections_name(i - fixed));
+            if (collection) snprintf(shelf_name, sizeof shelf_name, "%s", collections_key(i - fixed));
             panel = NO_PANEL;
             page = 0;
             refine();
@@ -1952,13 +1964,8 @@ static void show_details(uint32_t index)
 {
     struct item *it = &list.items[index];
     if (it->kind != BOOK) return;
-    if (tab == FILES) {
-        char path[4096], *slash;
-        snprintf(path, sizeof path, "%s", at(it->path)); /* facts() may move the text it reads */
-        slash = strrchr(path, '/');
-        facts(index, path, slash ? slash + 1 : path);
-    }
     details = (int)index;
+    if (tab == FILES) details_facts();
     draw(BODY_AREA);
 }
 

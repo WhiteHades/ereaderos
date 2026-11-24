@@ -16,11 +16,13 @@ int books_mark(const char *book, bool finished);
 /* Collections, as they are in the file; load again after an app ran. */
 void collections_load(void);
 size_t collections_count(void);
+const char *collections_key(size_t i);
 const char *collections_name(size_t i);
 size_t collections_size(size_t i);
 bool collections_has(size_t i, const char *book);
-int collections_put(const char *name, const char *book, bool in);
-int collections_add(const char *name);
+int collections_put(const char *key, const char *book, bool in);
+/* A new one, with a first book when there is one. */
+int collections_add(const char *name, const char *book);
 int collections_remove(size_t i);
 
 /* A book's highlights and notes, in the book's order: counted in a metadata
