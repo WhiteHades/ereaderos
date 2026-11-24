@@ -52,27 +52,16 @@ local function nativeBackend()
 end
 
 local function sourceIsSupported(input)
-    -- These exact methods and cached-field names are the v2026.07.1 API this
-    -- adapter wraps. Refuse unknown implementations rather than leave a partial hook.
+    -- The v2026.07.1 Input this adapter wraps; the build pins the release by
+    -- hash, and KOReader ships as bytecode, so the version is the check.
     local info = debug.getinfo(input.resetState, "S")
-    if not info or not info.source or info.source:sub(1, 1) ~= "@" then return false end
-    local input_path = info.source:sub(2)
-    local root = input_path:match("^(.*)/frontend/device/input%.lua$")
-    if not root and input_path == "frontend/device/input.lua" then root = "." end
+    local root = info and info.source and info.source:match("^@(.-)/?frontend/device/input%.lua$")
     if not root then return false end
-    local revision_file = io.open(root .. "/git-rev", "r")
+    local revision_file = io.open((root == "" and "." or root) .. "/git-rev", "r")
     if not revision_file then return false end
     local revision = revision_file:read("*line")
     revision_file:close()
-    if revision ~= SOURCE_VERSION then return false end
-    local f = io.open(input_path, "r")
-    if not f then return false end
-    local source = f:read("*a")
-    f:close()
-    return source:find("function Input:resetState()", 1, true) ~= nil
-        and source:find("function Input:inhibitInput(toggle)", 1, true) ~= nil
-        and source:find("self.gesture_detector:feedEvent(self.MTSlots)", 1, true) ~= nil
-        and source:find("self.handleTouchEv = self.voidEv", 1, true) ~= nil
+    return revision == SOURCE_VERSION
 end
 
 local Guard = {}
