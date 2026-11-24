@@ -3355,7 +3355,7 @@ static void bd_work_callback(struct work_struct *work)
 	struct delayed_work *delayed_work;
 	int vbus_status, bat_status, charge_status;
 	int changed = 0, vbus_changed = 0;
-	static int cap_counter = 0;
+	static u32 told_soc = ~0U;
 	static int chk_udc_counter = 0;
 #ifdef CONFIG_AMAZON_METRICS_LOG
 	static int power_metric_counter = 0;
@@ -3460,10 +3460,10 @@ static void bd_work_callback(struct work_struct *work)
 		bd71827_reg_write(pwr->mfd, BD71827_REG_REX_CTRL_2, 0);
         }
 
-	if (changed /*|| cap_counter++ > JITTER_REPORT_CAP / JITTER_DEFAULT*/) {
+	if (changed || told_soc != pwr->clamp_soc) {
 		power_supply_changed(pwr->ac);
 		power_supply_changed(pwr->bat);
-		cap_counter = 0;
+		told_soc = pwr->clamp_soc;
 	}
 
 	if (pwr->calib_current == CALIB_NORM) {
