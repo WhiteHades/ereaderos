@@ -1693,8 +1693,8 @@ static void show(struct ui_box area, bool turned)
 static void draw(struct ui_box area)
 {
     if (*recovered) { draw_recovery(); (void)ui_show(SCREEN, area.h == UI_H ? UI_FLASH : UI_CLEAN); return; }
-    static size_t was[14];
-    const size_t now[] = { sheet, tab, settings_page, dialog, searching, stats_open, grid, shelf, order, page, (size_t)details, strlen(folder), panel, panel_page };
+    static size_t was[15];
+    const size_t now[] = { sheet, tab, settings_page, dialog, searching, stats_open, grid, shelf, order, page, (size_t)details, strlen(folder), panel, panel_page, app_page };
     bool turned = memcmp(was, now, sizeof now);
     if (was[0] != sheet) area = (struct ui_box){ 0, 0, UI_W, area.y + area.h };  /* the status bar's arrow turns */
     memcpy(was, now, sizeof now);
@@ -2380,7 +2380,7 @@ int ereaderos_home_main(int, char **)
                 if (changed) {
                     wifi_refresh();
                     if (tab == SETTINGS && (settings_page == WIFI_PAGE || settings_page == TOP) && !sheet && !dialog && details < 0) draw(BODY_AREA);
-                    else draw_status(), show(STATUS, false);
+                    else if (!*recovered) draw_status(), show(STATUS, false);
                 }
                 continue;
             }
@@ -2496,7 +2496,9 @@ int ereaderos_sleep_screen(bool show)
         if (cover) {
             struct ui_box c = { UI_W / 2 - 270, 220, 540, 720 };
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
-            draw_cover(c, at(list.items[list.view[0]].path), at(list.items[list.view[0]].title));
+            uint32_t shelf_books[4], lead;
+            (void)recent_books(shelf_books, &lead); /* the book Home leads with */
+            draw_cover(c, at(list.items[lead].path), at(list.items[lead].title));
         }
         draw_note(y, UI_MOON, "Sleeping", "Press power to wake");
     } else {
