@@ -39,6 +39,13 @@ int ereaderos_boot_env_update(const char *assignments);
 /* Sends one request to ereaderosd and reads its reply; returns 0 on a reply. */
 int ereaderos_request(const char *request, char *reply, size_t size);
 
+/* wpa_supplicant's control socket for wlan0. ereaderos_wpa_open connects a
+ * socket of the caller's own (named by `tag`); ereaderos_wpa sends one command
+ * and reads its reply, skipping event lines; it returns the reply length or -1. */
+#define EREADEROS_WPA "/run/wpa_supplicant/wlan0"
+int ereaderos_wpa_open(const char *tag);
+ssize_t ereaderos_wpa(const char *command, char *reply, size_t size);
+
 /* ereaderosd only: the current book's sleep screen, then the saved screen on wake. */
 int ereaderos_sleep_screen(bool show);
 
