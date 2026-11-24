@@ -30,7 +30,7 @@
   --space-xl: clamp(4rem, 3rem + 5vw, 8rem);
   --text-lead: clamp(1.1rem, 1.04rem + 0.35vw, 1.35rem);
   --text-title: clamp(1.5rem, 1.3rem + 1vw, 2.2rem);
-  --text-display: clamp(2.4rem, 1.7rem + 3.4vw, 4.6rem);
+  --text-display: clamp(2.4rem, min(1.7rem + 3.4vw, 0.8rem + 8svh), 4.6rem);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   /* A spring with one soft overshoot (25%), settled near 500 ms: sampled from a reference clip with ffmpeg. */
   --spring: linear(0, 0.031, 0.114, 0.235, 0.379, 0.534, 0.687, 0.831, 0.958, 1.064, 1.146, 1.204, 1.239, 1.253, 1.25, 1.232, 1.203, 1.168, 1.129, 1.09, 1.052, 1.019, 0.99, 0.968, 0.952, 0.941, 0.936, 0.936, 0.94, 0.946, 0.955, 0.965, 1);

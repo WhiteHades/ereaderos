@@ -28,14 +28,14 @@
   .front .action.main:hover { background: color-mix(in oklch, var(--ink), var(--paper) 18%); }
 }
 /* The device on the front page opens a closer look. */
-.reader { justify-self: center; inline-size: min(100%, 25rem); padding: 5.5% 5.5% 13%; border-radius: 1.6rem; background: var(--bezel); border: 1px solid var(--bezel-edge); cursor: zoom-in; touch-action: manipulation; }
+.reader { justify-self: center; inline-size: min(100%, 25rem, max(13rem, 62svh)); padding: 5.5% 5.5% 13%; border-radius: 1.6rem; background: var(--bezel); border: 1px solid var(--bezel-edge); cursor: zoom-in; touch-action: manipulation; }
 .reader:active { transform: scale(0.98); }
 @media (prefers-reduced-motion: no-preference) { .reader { transition: transform var(--press); } }
 .reader img, .viewer .face img { display: block; inline-size: 100%; block-size: auto; aspect-ratio: 1072 / 1448; border-radius: 0.2rem; margin: 0; }
 .formats { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; list-style: none; }
 .formats li { margin: 0; padding: 0.35rem 0.85rem; border: 1px solid var(--line); border-radius: 999px; font-weight: 560; font-variant-numeric: tabular-nums; }
 .front .aside { color: var(--ink-soft); }
-.screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: var(--space-l) var(--space-m); padding: 0; list-style: none; }
+.screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(8rem, 5rem + 12vw, 13rem)), 1fr)); gap: var(--space-l) var(--space-m); padding: 0; list-style: none; }
 .screens li { display: grid; gap: var(--space-s); align-content: start; margin: 0; }
 .screens img { inline-size: 100%; block-size: auto; aspect-ratio: 1072 / 1448; border: 1px solid var(--line); border-radius: 0.5rem; margin: 0; }
 .screens strong { display: block; font-weight: 560; }
@@ -95,19 +95,23 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
   .arrive span { animation: arrive 520ms var(--ease-out) both; animation-delay: calc(var(--i) * 70ms); }
 }
 
-/* The front page's one bar: a pill of glass, centered, over the page. */
-[data-has-hero] .page > .header { background: transparent; border: 0; padding-inline: 1rem; }
-.pill { display: flex; align-items: center; gap: 0.25rem; inline-size: fit-content; max-inline-size: 100%; margin-inline: auto; padding: 0.3rem; border-radius: 999px;
+/* The front page's one bar: a pill of glass, centered, over the page. It fits the room it has: spacing and text
+   flex, the name steps aside (it stays the link's name for a screen reader), and the narrowest bar swipes. */
+[data-has-hero] .page > .header { container-type: inline-size; background: transparent; border: 0; padding-inline: 1rem; }
+.pill { display: flex; align-items: center; justify-content: safe center; gap: clamp(0rem, 1cqi - 0.1rem, 0.25rem); inline-size: fit-content; max-inline-size: 100%; margin-inline: auto; padding: 0.2rem; border-radius: 999px;
   background: color-mix(in oklch, var(--paper) 72%, transparent); border: 1px solid color-mix(in oklch, var(--ink) 10%, transparent);
   box-shadow: inset 0 1px 0 light-dark(oklch(1 0 none / 0.9), oklch(1 0 none / 0.12)), 0 0.5rem 1.5rem -0.5rem oklch(0 0 none / 0.18);
   backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4); }
-.pill a { display: inline-flex; align-items: center; gap: 0.45rem; min-block-size: 2.5rem; padding-inline: 0.85rem; border-radius: 999px; color: var(--ink); font-weight: 520; text-decoration: none; white-space: nowrap; touch-action: manipulation; }
-.pill .brand { font-weight: 620; padding-inline-start: 0.7rem; }
+.pill a { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-inline-size: 2.75rem; min-block-size: 2.75rem; padding-inline: clamp(0.35rem, 4.8cqi - 0.55rem, 0.95rem); border-radius: 999px; color: var(--ink); font-size: clamp(0.875rem, 0.62rem + 1.4cqi, 1rem); font-weight: 520; text-decoration: none; white-space: nowrap; touch-action: manipulation; }
+.pill .brand { font-weight: 620; }
+.pill a:focus-visible { outline-offset: -3px; }
 .pill a:active { transform: scale(0.97); }
 @media (hover: hover) and (pointer: fine) { .pill a:hover { background: color-mix(in oklch, var(--ink) 7%, transparent); } }
 @media (prefers-reduced-motion: no-preference) { .pill a { transition: transform var(--press), background-color 150ms ease; } }
-/* Narrow: the name leaves the eye but stays the link's name for a screen reader. */
-@media (max-width: 26rem) { .pill .brand span { position: absolute; inline-size: 1px; block-size: 1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; } .pill a { padding-inline: 0.7rem; } }
+@media (prefers-reduced-transparency: reduce) { .pill { background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; } }
+@media (prefers-contrast: more) { .pill { background: var(--paper); border-color: var(--ink); } }
+@container (width < 29.5rem) { .pill .brand span { position: absolute; inline-size: 1px; block-size: 1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; } }
+@container (width < 18rem) { .pill { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } }
 
 /* Docs: headings step up gently, and notices stay in the gray scale. */
 .sl-markdown-content { --sl-text-h2: 1.5rem; --sl-text-h3: 1.2rem; }
