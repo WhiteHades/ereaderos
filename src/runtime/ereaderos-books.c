@@ -178,7 +178,7 @@ int notes_load(const char *book)
     note_text = room ? malloc(room) : nullptr;
     while (note_text && (p = memmem(p + 1, (size_t)(end - p - 1), "\n        [", 10))) {
         const char *close = memmem(p, (size_t)(end - p), "\n        }", 10);
-        if (!close) break;
+        if (!close) goto broken;
         const char *from = p;
         p = close;
         if (!memmem(from, (size_t)(close - from), drawer, sizeof drawer - 1)) continue;
@@ -194,7 +194,7 @@ int notes_load(const char *book)
             *fields[k] = note_text + used;
             used += books_lua_string(from, close, keys[k], note_text + used, room - used) + 1;
         }
-        if (used >= room) break;
+        if (used >= room) goto broken;
         double page;
         n->page = books_lua_number(from, close, "[\"pageno\"] = ", &page) ? (int)page : 0;
         ++note_count;
@@ -202,24 +202,26 @@ int notes_load(const char *book)
     int result = text && (!room || note_text) ? 0 : -1;
     free(text);
     return result;
+broken: /* a damaged list is never shown as if its first part were all of it */
+    note_count = 0;
+    free(text);
+    return -1;
 }
 
 size_t notes_list(const struct note **out) { *out = notes; return note_count; }
 
-/* Named after the book's file, with a mark of its whole path, which no other book shares. */
+/* Saved where the book is, under the notes folder: documents/a/Book.epub keeps
+ * its notes in notes/documents/a/Book.epub.md, so no two books share a file. */
 int notes_save(const char *book, const char *title, const char *author)
 {
-    char path[512], next[520], name[200];
-    const char *file = strrchr(book, '/') ? strrchr(book, '/') + 1 : book;
-    uint32_t mark = 2166136261u;
-    for (const char *c = book; *c; ++c) mark = (mark ^ (uint8_t)*c) * 16777619u;
-    int keep = 150; /* whole characters of a long name */
-    while (keep && (file[strnlen(file, (size_t)keep)] & 0xc0) == 0x80) --keep;
-    snprintf(name, sizeof name, "%.*s %08x", keep, file, mark);
-    for (char *c = name; *c; ++c) if (strchr("/\\:*?\"<>|", *c)) *c = '-';
-    (void)mkdir("/mnt/us/ereaderos", 0755);
-    (void)mkdir(NOTES_DIR, 0755);
-    snprintf(path, sizeof path, NOTES_DIR "/%s.md", name);
+    char path[4200], next[4210];
+    const char *own = strncmp(book, "/mnt/us/", 8) ? book + (*book == '/') : book + 8;
+    if (snprintf(path, sizeof path, NOTES_DIR "/%s.md", own) >= (int)sizeof path || strstr(own, "..")) return -1;
+    for (char *slash = strchr(path + 1, '/'); slash; slash = strchr(slash + 1, '/')) {
+        *slash = 0;
+        (void)mkdir(path, 0755);
+        *slash = '/';
+    }
     snprintf(next, sizeof next, "%s.new", path);
     FILE *f = note_count ? fopen(next, "we") : nullptr;
     if (!f) return -1;
@@ -233,7 +235,8 @@ int notes_save(const char *book, const char *title, const char *author)
     }
     bool ok = !fflush(f) && !ferror(f) && !fsync(fileno(f));
     ok = !fclose(f) && ok && !rename(next, path);
-    int dir = open(NOTES_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    *strrchr(path, '/') = 0;
+    int dir = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (dir >= 0) ok = !fsync(dir) && ok, close(dir);
     return ok ? 0 : -1;
 }

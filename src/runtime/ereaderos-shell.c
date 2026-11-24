@@ -267,8 +267,9 @@ static int compare(const void *a, const void *b)
     const struct item *x = &list.items[*(const uint32_t *)a], *y = &list.items[*(const uint32_t *)b];
     if (x->kind != y->kind) return x->kind - y->kind;
     if (order == BY_RECENT && x->when != y->when) return (x->when < y->when) - (x->when > y->when);
+    /* By author: one key for every book, author, series (none sorts first), number, title. */
     int by = order == BY_AUTHOR ? strcasecmp(at(x->detail), at(y->detail)) : 0;
-    if (!by && order == BY_AUTHOR && x->series && y->series && !(by = strcasecmp(at(x->series), at(y->series)))) {
+    if (!by && order == BY_AUTHOR && !(by = strcasecmp(x->series ? at(x->series) : "", y->series ? at(y->series) : ""))) {
         float a_part = isnan(x->part) ? -INFINITY : x->part, b_part = isnan(y->part) ? -INFINITY : y->part;
         by = (a_part > b_part) - (a_part < b_part);
     }
@@ -992,6 +993,13 @@ static void draw_keys(const char *enter)
 }
 
 static const char *const shelf_names[] = { "All books", "Reading", "New", "Finished", "With notes" };
+/* A collection shows its own name; Favorites is stored under KOReader's key. */
+static const char *shelf_label(void)
+{
+    if (shelf != COLLECTION) return shelf_names[shelf];
+    for (size_t i = 0; i < collections_count(); ++i) if (!strcmp(collections_key(i), shelf_name)) return collections_name(i);
+    return shelf_name;
+}
 
 static void draw_library(void)
 {
@@ -1009,7 +1017,7 @@ static void draw_library(void)
         ui_round(FIELD, RADIUS, 0xee);
         ui_text((struct ui_box){ FIELD.x + 24, FIELD.y, 48, FIELD.h }, UI_SEARCH, sz.body, UI_ICON, UI_LEFT, 0x55, 1);
         ui_text((struct ui_box){ FIELD.x + 88, FIELD.y, FIELD.w - 112, FIELD.h }, "Search books", sz.body, UI_REGULAR, UI_LEFT, 0x77, 1);
-        int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M - 56, FILTER.h }, shelf == COLLECTION ? shelf_name : shelf_names[shelf], sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
+        int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M - 56, FILTER.h }, shelf_label(), sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
         ui_text((struct ui_box){ M + w + 12, FILTER.y, 40, FILTER.h }, UI_DOWN, sz.body, UI_ICON, UI_LEFT, 0, 1);
         ui_text((struct ui_box){ SORT.x, SORT.y, SORT.w - M - 52, SORT.h }, orders[order], sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
         ui_text((struct ui_box){ UI_W - M - 40, SORT.y, 40, SORT.h }, UI_DOWN, sz.body, UI_ICON, UI_RIGHT, 0, 1);
@@ -1942,7 +1950,8 @@ static void on_panel(struct ui_touch t)
         size_t i = panel_page * shown + k;
         struct ui_box b = panel_row(k);
         bool collection = i >= fixed && i + 1 < n;
-        if (collection && hold(t, b)) { asked_collection = i - fixed; dialog = ASK_COLLECTION; draw(BODY_AREA); return; }
+        /* KOReader makes Favorites again on every start, so it is never offered for deletion. */
+        if (collection && strcmp(collections_key(i - fixed), "favorites") && hold(t, b)) { asked_collection = i - fixed; dialog = ASK_COLLECTION; draw(BODY_AREA); return; }
         if (!press(t, b)) continue;
         if (i + 1 == n) { panel = NAME_COLLECTION; *new_name = '\0'; key_layer = 1; draw(BELOW); return; }
         if (panel == PICK_COLLECTIONS) {
