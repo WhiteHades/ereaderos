@@ -55,6 +55,10 @@ ssize_t ereaderos_wpa(const char *command, char *reply, size_t size);
 
 /* ereaderosd only: the current book's sleep screen, then the saved screen on wake. */
 int ereaderos_sleep_screen(bool show);
+/* ereaderosd only: the screen that stays while the Kindle is off. */
+int ereaderos_off_screen(bool empty);
+/* ereaderosd only: a short notice over any app; NULL takes it away again. */
+int ereaderos_notice(const char *text);
 
 /* Launches an app in the foreground and waits; returns its exit status. */
 int ereaderos_app_run(char *const argv[]);
