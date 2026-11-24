@@ -21,8 +21,9 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 
 /* Outline icons from Lucide (ISC), one 12 KB font of only these glyphs:
  *   pyftsubset lucide.ttf --unicodes=<these code points> --drop-tables+=GSUB,GPOS,GDEF --no-hinting
- * with hhea and OS/2 ascent 1257 and descent 105: the line box of Noto Sans,
- * so an icon sits on the visual centre of the text beside it. */
+ * then every outline moved down 170 units and the line metrics of Noto Sans:
+ * FBInk sets one baseline for all its fonts, so this centres an icon on the
+ * digits and letters beside it, as measured on the panel. */
 #define UI_HOME "\ue0f5"
 #define UI_BOOKS "\ue54e"
 #define UI_BOOK "\ue05f"
