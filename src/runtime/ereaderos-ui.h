@@ -46,6 +46,7 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 #define UI_TRASH "\ue18e"
 #define UI_TERMINAL "\ue20a"
 #define UI_ERASE "\ue0ae"
+#define UI_SHIFT "\ue1e4"
 /* Empty, low, medium and full. */
 #define UI_BATTERY_0 "\ue053"
 #define UI_BATTERY_1 "\ue056"

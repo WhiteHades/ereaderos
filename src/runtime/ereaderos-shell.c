@@ -41,7 +41,7 @@
 constexpr int M = 48, BAR = 96, NAV = 1312, HEAD = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5, EDGE = 64,
     TAB = (UI_W - 32) / TABS, MAX_LIGHT = 24, LABEL_H = 64, ROW = 120,
     COVER_W = 180, COVER_H = 240, COLUMN = (UI_W - 2 * M - COVER_W) / 3, CAPTION_H = 56, SHELF_H = COVER_H + CAPTION_H,
-    RADIUS = 16, CARD_RADIUS = 24, COVER_RADIUS = 8, HERO_W = 300, HERO_H = 400, KEYCAP = 112, KEYS_Y = UI_H - 4 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
+    RADIUS = 16, CARD_RADIUS = 24, COVER_RADIUS = 8, HERO_W = 300, HERO_H = 400, KEYCAP = 112, KEYS_Y = UI_H - 5 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
 static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, UI_W, BAR },
     BODY_AREA = { 0, BAR, UI_W, NAV - BAR }, BELOW = { 0, BAR, UI_W, UI_H - BAR }, NAVBAR = { 0, NAV, UI_W, UI_H - NAV },
     BACK = { 0, BAR, 400, HEAD }, PREVIOUS = { 296, NAV - FOOT, 120, FOOT }, NEXT = { 656, NAV - FOOT, 120, FOOT },
@@ -49,8 +49,8 @@ static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, U
     FILTER = { 0, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS }, SORT = { UI_W / 2, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS },
     DONE = { UI_W - 200, BAR, 200, HEAD }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
     SHEET = { 0, BAR, UI_W, 392 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 392 }, HANDLE = { 0, BAR + 344, UI_W, 48 },
-    DIMMER = { M - 16, BAR + 16, 96, 120 }, SLIDER = { M + 80, BAR + 16, UI_W - 2 * M - 160, 120 },
-    BRIGHTER = { UI_W - M - 80, BAR + 16, 96, 120 },
+    DIMMER = { M - 16, BAR + 216, 96, 120 }, SLIDER = { M + 80, BAR + 216, UI_W - 2 * M - 160, 120 },
+    BRIGHTER = { UI_W - M - 80, BAR + 216, 96, 120 },
     DIALOG = { 136, 520, 800, 352 }, CANCEL = { 136, 752, 400, 120 }, CONFIRM = { 536, 752, 400, 120 };
 
 /* The interface size scales type and rows together; covers and bars keep
@@ -549,7 +549,7 @@ static struct ui_box cell(size_t i) { return cover_box(LIST_Y + 32 + (int)(i / 4
 static struct ui_box tab_box(int i) { return (struct ui_box){ 16 + i * TAB, NAV + 8, TAB, UI_H - NAV - 24 }; }
 static struct ui_box tab_tile(int i) { struct ui_box t = tab_box(i); return (struct ui_box){ t.x + t.w / 2 - 72, t.y + 12, 144, t.h - 24 }; }
 /* Quick controls: four round toggles under the light slider. */
-static struct ui_box toggle_box(int i) { return (struct ui_box){ M + i * (UI_W - 2 * M) / 4, BAR + 152, (UI_W - 2 * M) / 4, 184 }; }
+static struct ui_box toggle_box(int i) { return (struct ui_box){ M + i * (UI_W - 2 * M) / 4, BAR + 16, (UI_W - 2 * M) / 4, 184 }; }
 static struct ui_box toggle_face(int i) { struct ui_box b = toggle_box(i); return (struct ui_box){ b.x + b.w / 2 - 52, b.y + 8, 104, 104 }; }
 
 /* Drawing */
@@ -593,7 +593,8 @@ static void draw_book(struct ui_box b, const struct item *it)
 
 static void draw_line(int y) { ui_fill((struct ui_box){ M, y, UI_W - 2 * M, 2 }, 0xdd); }
 
-/* Time on the left; charge on the right. A tap anywhere on it opens Quick controls. */
+/* Time on the left, a small arrow that says the bar pulls down, charge on
+ * the right. A tap or a swipe down on it opens Quick controls. */
 static void draw_status(void)
 {
     struct ereaderos_pw4_battery b;
@@ -610,6 +611,7 @@ static void draw_status(void)
     snprintf(status_text, sizeof status_text, "%s %s %d", clock, battery, charging);
     ui_fill(STATUS, 255);
     ui_text((struct ui_box){ M, 0, 240, BAR }, clock, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
+    ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, UI_DOWN, sz.caption, UI_ICON, UI_CENTER, 0x88, 1);
     int x = ui_text((struct ui_box){ UI_W - M - 64, 0, 64, BAR }, cells[level > 3 ? 3 : level], 56, UI_ICON, UI_RIGHT, 0, 1).x;
     if (charging) x = ui_text((struct ui_box){ x - 44, 0, 40, BAR }, UI_BOLT, sz.body, UI_ICON, UI_RIGHT, 0, 1).x;
     ui_text((struct ui_box){ x - 160, 0, 148, BAR }, battery, sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
@@ -685,28 +687,42 @@ static void draw_pager(void)
     ui_text(NEXT, UI_NEXT, sz.title, UI_ICON, UI_CENTER, page + 1 < pages() ? 0 : 0xcc, 1);
 }
 
-/* The keyboard for search: lower case, a space, delete and done. */
-static const char *const key_rows[] = { "qwertyuiop", "asdfghjkl", "zxcvbnm" };
+/* One keyboard for every text field: digits, letters with a one-shot shift,
+ * a symbols layer, space, delete and the field's own action. */
+static const char *const key_layers[3][4] = {
+    { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm" },
+    { "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" },
+    { "1234567890", "-/:;()$&@\"", "._,?!'+=#", "%*<>[]~" },
+};
+static uint8_t key_layer;
 
 static struct ui_box key_box(int r, int i)
 {
-    int n = (int)strlen(key_rows[r]), w = UI_W / 10, x = (UI_W - n * w) / 2 - (r == 2 ? w / 2 : 0);
-    return (struct ui_box){ x + i * w, KEYS_Y + r * KEYCAP, w, KEYCAP };
+    int n = (int)strlen(key_layers[key_layer][r]), w = UI_W / 10;
+    return (struct ui_box){ (UI_W - n * w) / 2 + i * w, KEYS_Y + r * KEYCAP, w, KEYCAP };
 }
-static constexpr struct ui_box ERASE = { 856, KEYS_Y + 2 * KEYCAP, 216, KEYCAP }, SPACE = { 0, KEYS_Y + 3 * KEYCAP, UI_W, KEYCAP };
+static constexpr struct ui_box SHIFT = { 0, KEYS_Y + 3 * KEYCAP, 160, KEYCAP }, ERASE = { UI_W - 160, KEYS_Y + 3 * KEYCAP, 160, KEYCAP },
+    MODE = { 0, KEYS_Y + 4 * KEYCAP, 216, KEYCAP }, SPACE = { 216, KEYS_Y + 4 * KEYCAP, UI_W - 432, KEYCAP },
+    ENTER = { UI_W - 216, KEYS_Y + 4 * KEYCAP, 216, KEYCAP };
+static struct ui_box key_face(struct ui_box k) { return (struct ui_box){ k.x + 6, k.y + 8, k.w - 12, k.h - 16 }; }
 
-static void draw_keys(void)
+static void draw_key(struct ui_box k, const char *label, enum ui_font font, bool dark)
 {
-    ui_fill((struct ui_box){ 0, KEYS_Y, UI_W, UI_H - KEYS_Y }, 0xee);
-    for (int r = 0; r < 3; ++r)
-        for (int i = 0; key_rows[r][i]; ++i) {
-            struct ui_box k = key_box(r, i);
-            ui_round((struct ui_box){ k.x + 6, k.y + 8, k.w - 12, k.h - 16 }, 12, 255);
-            ui_text(k, (char[2]){ key_rows[r][i], 0 }, sz.title, UI_REGULAR, UI_CENTER, 0, 1);
-        }
-    ui_round((struct ui_box){ ERASE.x + 6, ERASE.y + 8, ERASE.w - 12, ERASE.h - 16 }, 12, 255);
-    ui_text(ERASE, UI_ERASE, sz.title, UI_ICON, UI_CENTER, 0, 1);
-    ui_round((struct ui_box){ 160, SPACE.y + 8, UI_W - 320, SPACE.h - 24 }, 12, 255);
+    ui_round(key_face(k), 12, dark ? 0x33 : 255);
+    ui_text(k, label, font == UI_ICON ? sz.title : sz.body, font, UI_CENTER, dark ? 255 : 0, 1);
+}
+
+static void draw_keys(const char *enter)
+{
+    ui_fill((struct ui_box){ 0, KEYS_Y, UI_W, UI_H - KEYS_Y }, 0xdd);
+    for (int r = 0; r < 4; ++r)
+        for (int i = 0; key_layers[key_layer][r][i]; ++i)
+            draw_key(key_box(r, i), (char[2]){ key_layers[key_layer][r][i], 0 }, UI_REGULAR, false);
+    if (key_layer < 2) draw_key(SHIFT, UI_SHIFT, UI_ICON, key_layer == 1);
+    draw_key(ERASE, UI_ERASE, UI_ICON, false);
+    draw_key(MODE, key_layer == 2 ? "abc" : "#+=", UI_REGULAR, false);
+    draw_key(SPACE, "space", UI_REGULAR, false);
+    draw_key(ENTER, enter, UI_BOLD, true);
 }
 
 static void draw_library(void)
@@ -744,7 +760,7 @@ static void draw_library(void)
                 searching ? "No books match." : list.count ? "No books on this shelf." :
                 "No books yet. Send one with LocalSend or copy it into the documents folder.",
                 sz.body, UI_REGULAR, UI_CENTER, 0x55, 3);
-    if (searching) draw_keys();
+    if (searching) draw_keys("Search");
     else draw_pager();
 }
 
@@ -1007,16 +1023,16 @@ static void draw_settings(void)
     }
 }
 
-/* Quick controls hang from the status bar, as on a Kindle: the light, then
- * round toggles for night mode, the sleep timer, sleep now and settings. */
+/* Quick controls hang from the status bar, as on a Kindle: round toggles for
+ * night mode, the sleep timer, sleep now and settings, then the light. */
 static void draw_sheet(void)
 {
     static const char *const icons[] = { UI_MOON, UI_TIMER, UI_POWER, UI_GEAR };
     int level = light_level(), mid = SLIDER.y + SLIDER.h / 2;
     int knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / MAX_LIGHT;
-    char sleep_after[24], names[4][24] = { "Night mode", "", "Sleep now", "Settings" };
-    sleep_text(sleep_after);
-    snprintf(names[1], sizeof names[1], "%s", setting("idle_minutes", 10) ? sleep_after : "No sleep");
+    char names[4][24] = { "Night mode", "", "Sleep now", "Settings" };
+    snprintf(names[1], sizeof names[1], "%u min", (unsigned)setting("idle_minutes", 10));
+    if (!setting("idle_minutes", 10)) snprintf(names[1], sizeof names[1], "No sleep");
     ui_fill(SHEET, 255);
     ui_fill((struct ui_box){ 0, SHEET.y + SHEET.h - 2, UI_W, 2 }, 0x99);
     ui_text(DIMMER, UI_SUN_DIM, sz.title, UI_ICON, UI_CENTER, 0x33, 1);
@@ -1114,7 +1130,7 @@ static bool press_cover(struct ui_touch t, struct ui_box hit, int x, int y, int 
 {
     return press_shape(t, hit, (struct ui_box){ x - 8, y - 8, w + 16, h + 16 }, COVER_RADIUS + 8);
 }
-static bool press_key(struct ui_touch t, struct ui_box k) { return press_shape(t, k, (struct ui_box){ k.x + 6, k.y + 8, k.w - 12, k.h - 16 }, 12); }
+static bool press_key(struct ui_touch t, struct ui_box k) { return press_shape(t, k, key_face(k), 12); }
 
 static bool hold(struct ui_touch t, struct ui_box b) { return t.gesture == UI_HOLD && ui_inside(b, t.x, t.y); }
 
@@ -1201,26 +1217,36 @@ static void show_details(uint32_t index)
     draw(BODY_AREA);
 }
 
+/* A tap on the keyboard edits `text`: 1 when it changed, 2 for the action key, 0 otherwise. */
+static int key_hit(struct ui_touch t, char *text, size_t size)
+{
+    size_t n = strlen(text);
+    if (press_key(t, ENTER)) return 2;
+    if (press_key(t, ERASE)) { if (n) text[n - 1] = '\0'; return 1; }
+    if (key_layer < 2 && press_key(t, SHIFT)) { key_layer ^= 1; return 1; }
+    if (press_key(t, MODE)) { key_layer = key_layer == 2 ? 0 : 2; return 1; }
+    char c = press_key(t, SPACE) ? ' ' : '\0';
+    for (int r = 0; r < 4 && !c; ++r)
+        for (int i = 0; key_layers[key_layer][r][i] && !c; ++i)
+            if (press_key(t, key_box(r, i))) c = key_layers[key_layer][r][i];
+    if (!c) return 0;
+    if (n + 1 < size) text[n] = c, text[n + 1] = '\0';
+    if (key_layer == 1) key_layer = 0;
+    return 1;
+}
+
 static void on_keys(struct ui_touch t)
 {
-    size_t n = strlen(query);
-    if (press_icon(t, DONE)) { searching = false; page = 0; refine(); draw(BELOW); return; }
-    if (press_key(t, ERASE)) { if (n) query[n - 1] = '\0'; }
-    else if (press_shape(t, SPACE, (struct ui_box){ 160, SPACE.y + 8, UI_W - 320, SPACE.h - 24 }, 12)) { if (n + 1 < sizeof query) strcat(query, " "); }
-    else {
-        bool hit = false;
-        for (int r = 0; r < 3 && !hit; ++r)
-            for (int i = 0; key_rows[r][i] && !hit; ++i)
-                if ((hit = press_key(t, key_box(r, i))) && n + 1 < sizeof query) query[n] = key_rows[r][i], query[n + 1] = '\0';
-        if (!hit) {
-            for (size_t i = 0; i < list.shown && (int)i < (KEYS_Y - list_top()) / row_h(); ++i)
-                if (press(t, row((int)i))) { open_book(&list.items[list.view[i]], nullptr); return; }
-                else if (hold(t, row((int)i))) { show_details(list.view[i]); return; }
-            return;
-        }
+    int k = key_hit(t, query, sizeof query);
+    if (k == 2 || press_icon(t, DONE)) { searching = false; page = 0; refine(); draw(BELOW); return; }
+    if (!k) {
+        for (size_t i = 0; i < list.shown && (int)i < (KEYS_Y - list_top()) / row_h(); ++i)
+            if (press(t, row((int)i))) { open_book(&list.items[list.view[i]], nullptr); return; }
+            else if (hold(t, row((int)i))) { show_details(list.view[i]); return; }
+        return;
     }
     refine();
-    draw((struct ui_box){ 0, BAR, UI_W, KEYS_Y - BAR });
+    draw(BELOW);
 }
 
 /* Swipes and the pager turn pages; returns true when the touch was one. */
