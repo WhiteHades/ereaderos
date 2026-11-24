@@ -4,7 +4,7 @@
  Test if a kindle device is flagged as a Special Offers device (i.e., ad supported) (FW >= 5.x)
  --]]
  local function isSpecialOffers()
-+    if package.loaded["ereaderos/pw4-native-qualified"] == true then
++    if package.loaded["ereaderos"] == true then
 +        return false
 +    end
      -- Look at the current blanket modules to see if the SO screensavers are enabled...
@@ -13,7 +13,7 @@
 @@ -2106,6 +2109,13 @@
  
  
- if package.loaded["ereaderos/pw4-native-qualified"] == true then
+ if package.loaded["ereaderos"] == true then
 +    function KindlePaperWhite4:exit()
 +        if self.framework_lipc_handle then
 +            self.framework_lipc_handle:close()

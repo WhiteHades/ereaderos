@@ -6,7 +6,7 @@
          return require("device/android/device")
 +    end
 +
-+    if package.loaded["ereaderos/pw4-native-qualified"] == true then
++    if package.loaded["ereaderos"] == true then
 +        return require("device/kindle/device")
      end
  
@@ -17,7 +17,7 @@
  end
  
  
-+if package.loaded["ereaderos/pw4-native-qualified"] == true then
++if package.loaded["ereaderos"] == true then
 +    return KindlePaperWhite4
 +end
 +

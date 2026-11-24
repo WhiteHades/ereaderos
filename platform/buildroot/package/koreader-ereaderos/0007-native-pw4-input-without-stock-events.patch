@@ -6,7 +6,7 @@
  
 -    self.input:open("fake_events")
 +    -- The stock event helper requires LIPC, which is absent in native mode.
-+    if package.loaded["ereaderos/pw4-native-qualified"] ~= true then
++    if package.loaded["ereaderos"] ~= true then
 +        self.input:open("fake_events")
 +    end
  end

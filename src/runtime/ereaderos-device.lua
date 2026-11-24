@@ -1,49 +1,78 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
--- Native PW4 capabilities for KOReader: battery reads through the kernel paths
--- KOReader already knows, no Wi-Fi yet, and power actions through ereaderosd,
--- which also owns the power key and sleep.
+-- KOReader on ereaderOS: the light through ereaderOS's own level table, touch
+-- positions from the kernel, and power and Wi-Fi through ereaderosd, which owns
+-- them. prepare() runs before KOReader picks its device, install() after.
 local M = {}
+local ffi = require("ffi")
+
+function M.prepare()
+    package.loaded["ereaderos"] = true
+    ffi.cdef[[ int ereaderos_light_get(void); int ereaderos_light_set(int level); ]]
+    local native = ffi.load("/usr/lib/ereaderos/libereaderos.so")
+    local PowerD = require("device/kindle/powerd")
+    PowerD.frontlightIntensityHW = function() return math.max(native.ereaderos_light_get(), 0) end
+    PowerD.setIntensityHW = function(self, level)
+        native.ereaderos_light_set(level)
+        self:_decideFrontlightState()
+    end
+    -- Amazon's powerd is absent, and ereaderosd owns idle sleep.
+    PowerD.resetT1Timeout = function() end
+end
+
+-- The kernel reports only what changed, so a tap where the last one ended has
+-- no coordinates. The kernel's own copy of every slot fills them in.
+local function seed(input)
+    local C = ffi.C
+    local slots = ffi.new("int[17]")
+    for path, fd in pairs(input.opened_devices) do
+        for key, code in pairs{ x = C.ABS_MT_POSITION_X, y = C.ABS_MT_POSITION_Y } do
+            slots[0] = code
+            -- EVIOCGMTSLOTS: the code, then one value for each slot.
+            local bytes = C.ioctl(fd, ffi.cast("unsigned long", 0x8044450a), slots)
+            for slot = 0, bytes >= 0 and 15 or -1 do
+                input.ev_slots[slot] = input.ev_slots[slot] or { slot = slot, id = -1 }
+                input.ev_slots[slot][key] = slots[slot + 1]
+            end
+        end
+    end
+end
 
 function M.install(Device)
-    assert(require("version"):getCurrentRevision() == "v2026.07.1",
-        "unsupported KOReader battery source version")
-    assert(Device.model == "KindlePaperWhite4", "unsupported battery device")
-    local powerd = assert(Device.powerd, "missing battery interface")
-    local root = "/sys/class/power_supply/bd71827_bat/"
-    assert(powerd.batt_capacity_file == root .. "capacity"
-        and powerd.is_charging_file == root .. "charging"
-        and powerd.batt_status_file == root .. "status",
-        "PW4 battery interface paths changed")
-    assert(type(powerd.read_int_file) == "function"
-        and type(powerd.read_str_file) == "function"
-        and type(powerd.invalidateCapacityCache) == "function",
-        "KOReader battery reader contract changed")
+    local input, C = Device.input, ffi.C
+    local reset, touch = input.resetState, input.handleTouchEv
+    input.resetState = function(self)
+        reset(self)
+        seed(self)
+    end
+    input.handleTouchEv = function(self, ev)
+        -- After lost events the contacts are unknown.
+        if ev.type == C.EV_SYN and ev.code == C.SYN_DROPPED then return self:resetState() end
+        return touch(self, ev)
+    end
+    input:resetState()
 
-    -- Preserve KOReader's sysfs fallback conventions: unreadable/malformed
-    -- numbers become zero; only 1 is charging and only "Full" is charged.
-    powerd.getCapacityHW = function(self)
-        return self:read_int_file(self.batt_capacity_file)
-    end
-    powerd.isChargingHW = function(self)
-        return self:read_int_file(self.is_charging_file) == 1
-    end
-    powerd.isChargedHW = function(self)
-        return self:read_str_file(self.batt_status_file) == "Full"
-    end
-    powerd:invalidateCapacityCache()
-    -- Amazon's powerd is absent: ereaderosd owns idle sleep. Without this,
-    -- each reset forks a shell to run a missing lipc-set-prop.
-    powerd.resetT1Timeout = function() end
-
-    local function no() return false end
     local function yes() return true end
-    Device.hasWifiToggle = no
-    Device.hasWifiManager = no
-    Device.canPowerOff = yes
-    Device.canReboot = yes
-    Device.powerOff = function() os.execute("/usr/bin/ereaderosctl poweroff") end
-    Device.reboot = function() os.execute("/usr/bin/ereaderosctl reboot") end
-    return powerd
+    local function no() return false end
+    local function ctl(request) os.execute("/usr/bin/ereaderosctl " .. request .. " >/dev/null") end
+    Device.canPowerOff, Device.canReboot = yes, yes
+    Device.powerOff = function() ctl("poweroff") end
+    Device.reboot = function() ctl("reboot") end
+    -- A failed connection must not turn the radio off: that is the owner's switch.
+    Device.hasWifiToggle, Device.hasSeamlessWifiToggle = yes, no
+    Device.hasWifiManager, Device.hasWifiRestore = no, no
+    Device.initNetworkManager = function(_, manager)
+        manager.getNetworkInterfaceName = function() return "wlan0" end
+        manager.turnOnWifi = function(_, done) ctl("wifi on") if done then done() end end
+        manager.turnOffWifi = function(_, done) ctl("wifi off") if done then done() end end
+        manager.isWifiOn = manager.sysfsWifiOn
+        manager.isConnected = manager.ifHasAnAddress
+        -- Wi-Fi that is already on joins by itself: wait for it without asking.
+        local before = manager.beforeWifiAction
+        manager.beforeWifiAction = function(self, done)
+            if self:isWifiOn() then return self:doNothingAndWaitForConnection(done) end
+            return before(self, done)
+        end
+    end
 end
 
 return M

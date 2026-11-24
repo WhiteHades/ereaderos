@@ -11,12 +11,14 @@
  *   boot-env [--create] FILE apply name=value lines to the U-Boot environment;
  *                            --create starts one when none is saved
  *   screenshot               the visible screen as a PGM image on stdout
- *   time-sync [SERVER]       set the clock and the RTC from network time */
+ *   time-sync [SERVER]       set the clock and the RTC from network time
+ *   panel                    at boot: turn the panel to portrait, light as remembered
+ *   probe                    what a new device's entry in ereaderos-device.c needs */
 #include "ereaderos.h"
-#include "ereaderos-frontlight.h"
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <linux/fb.h>
 #include <linux/input.h>
 #include <linux/rtc.h>
@@ -37,7 +39,7 @@ static int touch_device(void)
         snprintf(path, sizeof path, "/dev/input/event%d", i);
         int fd = open(path, O_WRONLY | O_CLOEXEC);
         if (fd < 0) continue;
-        if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && strstr(name, "Goodix")) return fd;
+        if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && strstr(name, ereaderos_device()->touch)) return fd;
         close(fd);
     }
     return -1;
@@ -96,18 +98,43 @@ static int screenshot(void)
     return fflush(stdout) ? 1 : 0;
 }
 
-/* Sets the light when a level is given, then reports the verified level. */
+/* Sets the light when a level is given, then reports it. */
 static int light(const char *level)
 {
-    struct ereaderos_frontlight_result r;
-    char *end = nullptr;
-    long value = level ? strtol(level, &end, 10) : 0;
-    if (level && (*end || value < 0 || value > 24)) return 2;
-    if (level ? ereaderos_frontlight_pw4_day_set(nullptr, (int)value, &r) : ereaderos_frontlight_pw4_day_get(nullptr, &r)) {
-        fprintf(stderr, "ereaderosctl: light failed (code %d)\n", r.code);
-        return 1;
+    if (level && ereaderos_light_set(atoi(level))) { perror("ereaderosctl: light"); return 1; }
+    return printf("%d\n", ereaderos_light_get()) < 0;
+}
+
+static int panel(void)
+{
+    char level[8];
+    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0 || ereaderos_panel_portrait(fd)) { perror("ereaderosctl: panel"); return 1; }
+    if (!ereaderos_config_get("frontlight", level, sizeof level)) (void)ereaderos_light_set(atoi(level));
+    return 0;
+}
+
+/* Names only, no serial numbers, so an owner can post the output as it is. */
+static int probe(void)
+{
+    static const char *const files[] = {
+        "/sys/firmware/devicetree/base/model", "/sys/firmware/devicetree/base/compatible", "/proc/version",
+        "/sys/class/graphics/fb*/name", "/sys/class/graphics/fb*/virtual_size", "/sys/class/graphics/fb*/bits_per_pixel",
+        "/sys/class/graphics/fb*/rotate", "/sys/class/input/event*/device/name", "/sys/class/backlight/*/max_brightness",
+        "/sys/class/power_supply/*/type", "/sys/class/rtc/*/name", "/sys/class/udc/*/state", "/sys/class/net/*/operstate",
+        "/sys/class/mmc_host/*/*/name", "/sys/bus/i2c/devices/*/name",
+    };
+    for (size_t i = 0; i < sizeof files / sizeof *files; ++i) {
+        glob_t found;
+        if (glob(files[i], 0, nullptr, &found)) continue;
+        for (size_t k = 0; k < found.gl_pathc; ++k) {
+            char text[256];
+            ssize_t n = ereaderos_read_file(found.gl_pathv[k], text, sizeof text);
+            for (ssize_t c = 0; c < n; ++c) if (text[c] < ' ') text[c] = ' ';
+            if (n > 0) printf("%s: %s\n", found.gl_pathv[k], text);
+        }
+        globfree(&found);
     }
-    printf("%d\n", r.level);
     return 0;
 }
 
@@ -133,7 +160,7 @@ static int rtc_write(time_t now)
     for (struct dirent *e; dir && result && (e = readdir(dir));) {
         char path[64], name[32] = "";
         snprintf(path, sizeof path, "/sys/class/rtc/%.16s/name", e->d_name);
-        if (ereaderos_read_file(path, name, sizeof name) <= 0 || strncmp(name, "bd71827", 7)) continue;
+        if (ereaderos_read_file(path, name, sizeof name) <= 0 || !strstr(name, ereaderos_device()->rtc)) continue;
         snprintf(path, sizeof path, "/dev/%.16s", e->d_name);
         struct tm tm;
         int fd = open(path, O_WRONLY | O_CLOEXEC);
@@ -185,6 +212,8 @@ int ereaderos_ctl_main(int argc, char **argv)
 {
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "time-sync")) return time_sync(argc == 3 ? argv[2] : nullptr);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "light")) return light(argc == 3 ? argv[2] : nullptr);
+    if (argc == 2 && !strcmp(argv[1], "panel")) return panel();
+    if (argc == 2 && !strcmp(argv[1], "probe")) return probe();
     if (argc == 2 && !strcmp(argv[1], "screenshot")) return screenshot();
     if (argc == 4 && !strcmp(argv[1], "tap")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 60000);
     if (argc == 4 && !strcmp(argv[1], "hold")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 800000);
@@ -206,7 +235,7 @@ int ereaderos_ctl_main(int argc, char **argv)
         return 0;
     }
     if (argc < 2) {
-        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot|time-sync [SERVER]\n", stderr);
+        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot|time-sync [SERVER]|panel|probe\n", stderr);
         return 2;
     }
     char request[256] = "";

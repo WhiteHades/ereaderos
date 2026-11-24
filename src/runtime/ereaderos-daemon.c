@@ -3,7 +3,6 @@
  * power key, sleep and wake, USB access, SSH, Wi-Fi and the foreground app,
  * all from one epoll loop with timerfd and signalfd. Nothing polls. */
 #include "ereaderos.h"
-#include "ereaderos-device-profile.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -213,7 +212,7 @@ static void usb_start(void)
     text[3] = '1';
     (void)ereaderos_write_file(GADGET "/functions/ncm.usb0/dev_addr", text);
     (void)symlink(GADGET "/functions/ncm.usb0", GADGET "/configs/c.1/ncm.usb0");
-    if (ereaderos_write_file(GADGET "/UDC", "ci_hdrc.0")) log_line("ereaderosd: USB gadget bind failed: %m");
+    if (ereaderos_write_file(GADGET "/UDC", ereaderos_device()->udc)) log_line("ereaderosd: USB gadget bind failed: %m");
     /* The computer gets one address, with no router or DNS, so its own internet
      * route stays untouched. The lease lives in RAM. */
     (void)mkdir(EREADEROS_RUN, 0700);
@@ -228,9 +227,6 @@ static void usb_start(void)
 }
 
 /* ---- Wi-Fi --------------------------------------------------------------- */
-
-#define WIFI_HOST "2190000.mmc"
-#define SDHCI "/sys/bus/platform/drivers/sdhci-esdhc-imx/"
 
 /* Runs a short helper to its end, such as modprobe. */
 static void run(const char *const argv[])
@@ -271,12 +267,15 @@ static void on_wpa(void)
  * power. The radio also rests while the Kindle sleeps. */
 static void wifi_power(bool on)
 {
-    struct stat bound;
-    bool powered = !stat(SDHCI WIFI_HOST, &bound);
+    const struct ereaderos_device *device = ereaderos_device();
+    char path[128];
+    snprintf(path, sizeof path, "%s%s", device->wifi_driver, device->wifi_host);
+    bool powered = !access(path, F_OK);
+    snprintf(path, sizeof path, "%s%s", device->wifi_driver, on ? "bind" : "unbind");
     d.child[WPA].off = d.child[DHCPC].off = !on;
     if (on) {
-        if (!powered) (void)ereaderos_write_file(SDHCI "bind", WIFI_HOST);
-        run((const char *const[]){ "/sbin/modprobe", "brcmfmac", NULL });
+        if (!powered) (void)ereaderos_write_file(path, device->wifi_host);
+        run((const char *const[]){ "/sbin/modprobe", device->wifi_module, NULL });
         if (access(WIFI_CONFIG, F_OK))
             (void)ereaderos_write_file(WIFI_CONFIG, "ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n"
                                        "preassoc_mac_addr=1\npmf=1\nsae_pwe=2\n");
@@ -288,7 +287,7 @@ static void wifi_power(bool on)
     if (d.wpa >= 0) { (void)epoll_ctl(d.epoll, EPOLL_CTL_DEL, d.wpa, NULL); close(d.wpa); d.wpa = -1; }
     for (int i = WPA; i <= DHCPC; ++i)
         if (d.child[i].pid) kill(-d.child[i].pid, SIGTERM);
-    if (powered) (void)ereaderos_write_file(SDHCI "unbind", WIFI_HOST);
+    if (powered) (void)ereaderos_write_file(path, device->wifi_host);
 }
 
 static void wifi_set(bool on)
@@ -344,7 +343,7 @@ static unsigned long touch_irqs(void)
     unsigned long count = 0;
     ssize_t n = ereaderos_read_file("/proc/interrupts", buffer, sizeof buffer);
     if (n <= 0) return 0;
-    char *line = strstr(buffer, "gt967");
+    char *line = strstr(buffer, ereaderos_device()->touch_irq);
     if (!line) return 0;
     while (line > buffer && line[-1] != '\n') --line;
     if (sscanf(line, "%*[^:]: %lu", &count) != 1) return 0;
@@ -355,8 +354,9 @@ static unsigned long touch_irqs(void)
  * connected drive does; a wall charger never configures it. */
 static bool usb_host_connected(void)
 {
-    char state[16];
-    return ereaderos_read_file("/sys/class/udc/ci_hdrc.0/state", state, sizeof state) > 0 &&
+    char path[64], state[16];
+    snprintf(path, sizeof path, "/sys/class/udc/%s/state", ereaderos_device()->udc);
+    return ereaderos_read_file(path, state, sizeof state) > 0 &&
            !strncmp(state, "configured", 10);
 }
 
@@ -378,14 +378,12 @@ static long rtc_seconds(void)
 /* The EPDC driver comes back from sleep in its landscape default mode. */
 static void restore_display(void)
 {
-    struct ereaderos_device_mode mode;
     int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
-    if (fd < 0 || ereaderos_device_profile_initialize_native_mode(fd, &mode))
+    if (fd < 0 || ereaderos_panel_portrait(fd))
         log_line("ereaderosd: display mode restore failed");
     if (fd >= 0) close(fd);
 }
 
-#define BATTERY "/sys/class/power_supply/bd71827_bat/"
 enum { BATTERY_LOW = 10, BATTERY_VERY_LOW = 5, BATTERY_EMPTY = 2, LOW_SLEEP_S = 3600 };
 
 /* Percent left while the battery drains, 100 while it charges. The gauge rests
@@ -393,15 +391,10 @@ enum { BATTERY_LOW = 10, BATTERY_VERY_LOW = 5, BATTERY_EMPTY = 2, LOW_SLEEP_S = 
  * is not low, 3.6 V not empty, and 3.4 V is empty whatever the gauge says. */
 static int battery_left(void)
 {
-    char status[16], volts[16], percent[8];
-    if (ereaderos_read_file(BATTERY "status", status, sizeof status) <= 0 || strncmp(status, "Discharging", 11) ||
-        ereaderos_read_file(BATTERY "voltage_now", volts, sizeof volts) <= 0 ||
-        ereaderos_read_file(BATTERY "capacity", percent, sizeof percent) <= 0) return 100;
-    long uv = atol(volts);
-    int left = atoi(percent);
-    if (uv > 3800000) return 100;
-    if (uv <= 3400000) return 0;
-    return left <= BATTERY_EMPTY && uv > 3600000 ? BATTERY_EMPTY + 1 : left;
+    struct ereaderos_battery b;
+    if (!ereaderos_battery(&b) || !b.draining || b.millivolts > 3800) return 100;
+    if (b.millivolts <= 3400) return 0;
+    return b.percent <= BATTERY_EMPTY && b.millivolts > 3600 ? BATTERY_EMPTY + 1 : b.percent;
 }
 
 static void power_down(bool off);
@@ -419,7 +412,7 @@ static void on_power(void)
     char event[2048];
     bool battery = false;
     for (ssize_t n; (n = recv(d.power, event, sizeof event - 1, MSG_DONTWAIT)) > 0;)
-        battery |= memmem(event, (size_t)n, "bd71827", 7) != NULL;
+        battery |= memmem(event, (size_t)n, "power_supply", 12) || memmem(event, (size_t)n, "BATTERY=", 8);
     int left = battery ? battery_left() : told;
     if (left <= BATTERY_EMPTY) { battery_empty(); return; }
     int level = left <= BATTERY_VERY_LOW ? BATTERY_VERY_LOW : left <= BATTERY_LOW ? BATTERY_LOW : 100;
@@ -447,7 +440,7 @@ static void power_open(void)
 static int sleep_now(unsigned wake_after_s, char *report, size_t size)
 {
     char light[16] = "0";
-    static const char backlight[] = "/sys/class/backlight/bl/brightness";
+    const char *backlight = ereaderos_device()->light;
     (void)ereaderos_read_file(backlight, light, sizeof light);
     (void)ereaderos_write_file(backlight, "0");
     if (ereaderos_sleep_screen(true) < 0) log_line("ereaderosd: sleep screen failed");
@@ -536,13 +529,10 @@ static void control_open(void)
 
 static void status(char *out, size_t size)
 {
-    char capacity[8] = "?", charging[16] = "?";
-    (void)ereaderos_read_file(BATTERY "capacity", capacity, sizeof capacity);
-    (void)ereaderos_read_file(BATTERY "status", charging, sizeof charging);
-    capacity[strcspn(capacity, "\n")] = 0;
-    charging[strcspn(charging, "\n")] = 0;
-    snprintf(out, size, "battery=%s%% %s ui=%d ssh=%d idle_minutes=%u watchdog=%s wifi=%s",
-             capacity, charging, d.child[UI].pid, d.child[SSH].pid, d.idle_minutes,
+    struct ereaderos_battery b = {};
+    (void)ereaderos_battery(&b);
+    snprintf(out, size, "battery=%d%% %s ui=%d ssh=%d idle_minutes=%u watchdog=%s wifi=%s",
+             b.percent, b.charging ? "charging" : b.draining ? "draining" : "full", d.child[UI].pid, d.child[SSH].pid, d.idle_minutes,
              d.watchdog >= 0 ? "owned" : "none", d.wifi ? "on" : "off");
 }
 
@@ -650,7 +640,7 @@ int ereaderos_daemon_main(int argc, char **argv)
     watch(d.idle, TAG_IDLE);
     watch(d.respawn, TAG_RESPAWN);
     usb_start();
-    d.key = open_named_input("bd71827-power");
+    d.key = open_named_input(ereaderos_device()->power_key);
     if (d.key >= 0) {
         (void)ioctl(d.key, EVIOCGRAB, 1);
         watch(d.key, TAG_KEY);
