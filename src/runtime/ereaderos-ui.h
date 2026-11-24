@@ -37,6 +37,7 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 #define UI_NEXT "\ue06f"
 #define UI_BACK "\ue06e"
 #define UI_DOWN "\ue06d"
+#define UI_UP "\ue070"
 #define UI_MOON "\ue11e"
 #define UI_SUN "\ue178"
 #define UI_SUN_DIM "\ue299"
