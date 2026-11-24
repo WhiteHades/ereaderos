@@ -32,7 +32,7 @@ const screens = [
 ];
 const formats = ['EPUB', 'PDF', 'MOBI', 'AZW', 'AZW3', 'FB2', 'CBZ', 'DjVu', 'TXT', 'HTML', 'RTF', 'DOCX'];
 const features = [
-  ['Books in', 'LocalSend over Wi‑Fi or the USB cable, and the device as a drive of files on any computer. No app on the computer.'],
+  ['Books in', 'LocalSend over Wi‑Fi or the USB cable, or the device as a drive of files on any computer.'],
   ['Wi‑Fi', 'WPA2 and WPA3, a private address for each network, and the clock set from the network.'],
   ['Updates', 'Signed updates over Wi‑Fi, from a file or over the cable. An update that does not start returns to the previous system by itself.'],
   ['Your library', 'Collections, read marks, series, and every note and highlight, saved as Markdown when you want them.'],
@@ -140,9 +140,11 @@ const facts = [
   dialog.addEventListener('pointerleave', () => aim(0, 0));
   dialog.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') aim(0, 0); });
   dialog.addEventListener('click', (e) => { if (e.target === dialog || e.target === dialog.querySelector('.stage')) dialog.close(); });
-  dialog.addEventListener('close', () => {
+  const rest = () => {
     cancelAnimationFrame(frame); frame = 0;
     x = y = vx = vy = tx = ty = 0;
     device.style.transform = glare.style.transform = glare.style.opacity = '';
-  });
+  };
+  dialog.addEventListener('close', rest);
+  still.addEventListener('change', () => { if (still.matches) rest(); });
 </script>

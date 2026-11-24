@@ -81,7 +81,8 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
 .pill a:active { transform: scale(0.97); }
 @media (hover: hover) and (pointer: fine) { .pill a:hover { background: color-mix(in oklch, var(--ink) 7%, transparent); } }
 @media (prefers-reduced-motion: no-preference) { .pill a { transition: transform var(--press), background-color 150ms ease; } }
-@media (max-width: 26rem) { .pill .brand span { display: none; } .pill a { padding-inline: 0.7rem; } }
+/* Narrow: the name leaves the eye but stays the link's name for a screen reader. */
+@media (max-width: 26rem) { .pill .brand span { position: absolute; inline-size: 1px; block-size: 1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; } .pill a { padding-inline: 0.7rem; } }
 
 /* Docs: headings step up gently, and notices stay in the gray scale. */
 .sl-markdown-content { --sl-text-h2: 1.5rem; --sl-text-h3: 1.2rem; }
