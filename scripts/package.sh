@@ -19,7 +19,9 @@ debugfs -R "cat /usr/bin/ereaderos" "$rel"/system-*.ext4 > "$p/ereaderosctl" 2>/
 chmod 755 "$p/ereaderosctl"
 echo "$slot" > "$p/slot"
 (cd "$p" && sha256sum system-*.ext4 uboot.env defaults.env slot ereaderosctl boot/* > SHA256SUMS)
-zip="$out/ereaderos-$version-kindle-paperwhite-4.zip"
+# A fixed name, so releases/latest/download/ereaderos-kindle-paperwhite-4.zip always works;
+# the version is inside, in the extension.
+zip="$out/ereaderos-kindle-paperwhite-4.zip"
 rm -f "$zip"
 (cd "$work" && find . -exec touch -h -d @0 {} + && zip -q -X -r -9 "$zip" extensions)
 rm -rf "$work"

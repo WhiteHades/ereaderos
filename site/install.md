@@ -45,30 +45,37 @@ The jailbreak lets the Kindle run software that Amazon did not sign. The right m
 
 When KUAL opens on your Kindle, the jailbreak is complete.
 
-## 4. Download ereaderOS
+## 4. Copy ereaderOS to the Kindle
 
-1. Download `ereaderos-0.0.1-kindle-paperwhite-4.zip` from the
-   [latest release](https://github.com/WhiteHades/ereaderos/releases/latest).
-2. Open the ZIP on your computer. It contains one folder, `extensions`.
+The ereaderOS installer for Windows, macOS and Linux does this step for you and
+checks every file. To do it by hand instead, see [Copy by hand](#copy-by-hand).
 
-To check the download, compare its SHA-256 with the `.sha256` file beside it on the release page.
+1. Download the installer for your computer from the
+   [latest release](https://github.com/WhiteHades/ereaderos/releases/latest), and open it.
+2. Connect the Kindle with the USB cable. The installer finds it and checks it.
+3. Choose **Copy ereaderOS**. The installer downloads ereaderOS, copies it and checks every file.
+4. Choose **Eject the Kindle**, then unplug the cable.
 
-## 5. Copy it to the Kindle
-
-1. Connect the Kindle to the computer with the USB cable. It shows as a drive named **Kindle**.
-2. Copy the `extensions` folder from the ZIP to the top of that drive. If the computer asks, merge the folders.
-3. Eject the Kindle, then unplug the cable.
-
-## 6. Install
+## 5. Install
 
 1. On the Kindle, open **KUAL**.
 2. Choose **ereaderOS**, then **Install ereaderOS**.
 
 The screen shows six steps. The installer checks your Kindle and the download,
 keeps a backup, copies ereaderOS and restarts. If it stops, it shows why and
-changes nothing; see [Troubleshooting](troubleshooting.md).
+changes nothing; see [Troubleshooting](troubleshooting.md). When ereaderOS runs,
+connect the cable again: the installer on your computer says so.
 
-## 7. First start
+## Copy by hand
+
+1. Download `ereaderos-kindle-paperwhite-4.zip` from the
+   [latest release](https://github.com/WhiteHades/ereaderos/releases/latest) and open it.
+   To check it, compare its SHA-256 with the `.sha256` file beside it.
+2. Connect the Kindle. It shows as a drive named **Kindle**.
+3. Copy the `extensions` folder from the ZIP to the top of that drive. If asked, merge the folders.
+4. Eject the Kindle, then unplug the cable, and go on with step 5.
+
+## 6. First start
 
 The Kindle restarts into ereaderOS within about a minute. The first start is a
 trial: if ereaderOS does not run steadily, the Kindle starts its own software

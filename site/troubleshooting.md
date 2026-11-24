@@ -22,6 +22,29 @@ When the installer stops, it changes nothing. Find the message it showed:
 | the backup failed. / copying ... failed. | Restart the Kindle, then install again. |
 | writing the start settings failed. | Restart the Kindle, then install again. |
 
+## The installer on the computer does not open
+
+The installer is not signed, so the computer asks once before it opens it.
+
+- **Windows:** choose **More info**, then **Run anyway**.
+- **macOS:** open **System Settings**, **Privacy & Security**, then choose **Open Anyway**.
+- **Linux:** allow it to run as a program in the file properties, or run `chmod +x` on it.
+
+## The installer on the computer
+
+
+| Message | What to do |
+| --- | --- |
+| Connect the Kindle with a USB cable that carries data. | Try another cable or port. Charging-only cables do not carry data. |
+| This Kindle is not jailbroken yet. | Follow step 3, then connect the Kindle again. |
+| Free ... MB on the Kindle, then connect it again. | Delete books you do not need. |
+| This is not a Kindle drive. | Connect the Kindle, not another drive. |
+| GitHub has no ereaderOS release yet. | Try again later. |
+| No connection to GitHub. | Check the internet, or download the ZIP into Downloads; the installer uses it. |
+| The download is damaged. | Download it again. |
+| The copy on the Kindle is damaged. / Copying failed. | Connect the Kindle again and copy again. |
+| Eject the Kindle from the computer, then unplug it. | Eject it as for any drive: Explorer, Finder or the file manager. |
+
 ## KUAL does not show ereaderOS
 
 The `ereaderos` folder must be inside the `extensions` folder at the top of the

@@ -1,0 +1,3 @@
+# The toolchain Rune pins, so every platform builds the installer with one compiler.
+[toolchain]
+channel = "1.99.1"

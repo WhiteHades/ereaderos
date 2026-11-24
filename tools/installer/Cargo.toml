@@ -1,0 +1,38 @@
+[package]
+name = "ereaderos-installer"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Puts ereaderOS on a Kindle Paperwhite 4"
+publish = false
+
+# Rune draws the window, as in the rest of the suite: the checkout beside this
+# project in ~/Codes/reference/rune, at revision ac452a9c2b75 (the CI workflow
+# checks out the same one). Its media, SVG and bundled fonts stay out; the
+# installer brings its own two fonts. Cargo.lock starts from Rune's own, so its
+# patches apply to the versions it was tested with.
+[dependencies]
+if-addrs = "0.15.0"
+rune = { path = "../../../../reference/rune/crates/rune", default-features = false, features = ["accessibility"] }
+rune-gpu = { path = "../../../../reference/rune/crates/rune-gpu" }
+sha2 = "0.11.1"
+sysinfo = { version = "0.40.4", default-features = false, features = ["disk"] }
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+
+[patch.crates-io]
+wgpu-hal = { path = "../../../../reference/rune/vendor/wgpu-hal" }
+naga = { path = "../../../../reference/rune/vendor/naga" }
+winit = { path = "../../../../reference/rune/vendor/winit" }
+sctk-adwaita = { path = "../../../../reference/rune/vendor/sctk-adwaita" }
+parley_engine = { path = "../../../../reference/rune/vendor/parley_engine" }
+accesskit_windows = { path = "../../../../reference/rune/vendor/accesskit_windows" }
+accesskit_atspi_common = { path = "../../../../reference/rune/vendor/accesskit_atspi_common" }
+accesskit_macos = { path = "../../../../reference/rune/vendor/accesskit_macos" }
+
+# The smallest binary: one codegen unit, fat LTO, size over speed, no unwinding.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
