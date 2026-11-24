@@ -16,6 +16,7 @@ This is the user's standing direction for ereaderOS. It overrides older workflow
 
 - The power button sleeps and wakes the Kindle; idle sleep follows the Settings delay. Nobody ever needs to hold the power button: a hang resets through the watchdog, a bad update falls back through the U-Boot trial slot.
 - Home, Reader (KOReader), Terminal, Files and Settings open, work and return Home; reading position survives app switches, sleep, restarts and updates.
+- A new owner goes from a stock Kindle to ereaderOS by following `site/install.md` alone: jailbreak through kindlemodding.org, copy one folder, choose Install ereaderOS in KUAL. Onboarding is first class: every installer message has a fix in `site/troubleshooting.md`, and Return to Kindle software and Remove ereaderOS always work.
 - The agent can drive everything over USB: `scripts/kindle.py 'COMMAND'`, `ereaderosctl status|sleep [S]|idle M|tap X Y|swipe X Y X2 Y2|light [L]|screenshot|restart-ui|reboot|poweroff`, and `scripts/capture_screen.py OUT.png`.
 
 ### Every PR is a building block
