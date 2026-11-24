@@ -42,6 +42,28 @@ local function seed(input)
 end
 
 function M.install(Device)
+    -- Night mode is one setting. The reader starts as the system is, a change
+    -- here changes it there, and a scheduled change arrives with the next touch,
+    -- when the screen draws anyway.
+    local screen = Device.screen
+    local night, looked = screen.toggleNightMode, 0
+    if screen.night_mode ~= native.ereaderos_dark() then night(screen) end
+    if G_reader_settings then G_reader_settings:saveSetting("night_mode", screen.night_mode) end
+    screen.toggleNightMode = function(self)
+        night(self)
+        if self.night_mode ~= native.ereaderos_dark() then
+            native.ereaderos_config_set("dark", self.night_mode and "1" or "0")
+        end
+    end
+    local function follow()
+        if os.time() - looked < 10 then return end
+        looked = os.time()
+        local dark = native.ereaderos_dark()
+        if screen.night_mode == dark then return end
+        local UIManager = require("ui/uimanager")
+        UIManager:nextTick(function() UIManager:broadcastEvent(require("ui/event"):new("SetNightMode", dark)) end)
+    end
+
     local input, C = Device.input, ffi.C
     local reset, touch = input.resetState, input.handleTouchEv
     input.resetState = function(self)
@@ -51,21 +73,10 @@ function M.install(Device)
     input.handleTouchEv = function(self, ev)
         -- After lost events the contacts are unknown.
         if ev.type == C.EV_SYN and ev.code == C.SYN_DROPPED then return self:resetState() end
+        follow()
         return touch(self, ev)
     end
     input:resetState()
-
-    -- Night mode is one setting: the reader starts as the system is, and
-    -- changing it here changes it there.
-    if G_reader_settings then G_reader_settings:saveSetting("night_mode", native.ereaderos_dark()) end
-    local screen = Device.screen
-    local night = screen.toggleNightMode
-    screen.toggleNightMode = function(self)
-        night(self)
-        if self.night_mode ~= native.ereaderos_dark() then
-            native.ereaderos_config_set("dark", self.night_mode and "1" or "0")
-        end
-    end
 
     local function yes() return true end
     local function no() return false end

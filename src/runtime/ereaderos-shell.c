@@ -104,7 +104,8 @@ static bool stats_open;
 static char folder[4096] = LIBRARY, status_text[64], query[48];
 static bool launching;
 static size_t coverless;
-static int cover_job = -1;
+static int cover_job = -1, library_watch = -1, picture_watch = -1;
+static bool pictures_came; /* while the job ran */
 /* The book list stays until a change can make it wrong: a new or removed book,
  * a cover, a return from an app, or the Files tab reusing the list. */
 static bool books_stale = true;
@@ -510,8 +511,12 @@ static void sleep_text(char out[24])
     else snprintf(out, 24, "Never");
 }
 
-/* Minutes ahead of UTC; earlier versions kept whole hours. */
-static int zone_minutes(void) { return setting("utc_minutes", setting("utc_offset", 0) * 60); }
+/* Minutes ahead of UTC, as clocks anywhere are; earlier versions kept whole hours, of any size. */
+static int zone_minutes(void)
+{
+    int offset = setting("utc_minutes", setting("utc_offset", 0) * 60);
+    return offset < -720 ? -720 : offset > 840 ? 840 : offset;
+}
 static bool night_shown;
 
 /* Interface size, night mode and the time zone, read from the shared config. */
@@ -1286,16 +1291,23 @@ static void draw_details(void)
  * maps; the cover pass makes the ones that are missing. */
 #define PICTURES "/mnt/us/screensavers"
 #define PREPARED "/mnt/us/ereaderos/sleep"
-static bool pictures_wait(void)
+/* Whether one of the owner's pictures waits to be prepared. Of the ones that
+ * are, one by chance in `ready`: whole, and made from the file as it is now,
+ * whose time it carries. One that could not be read leaves an empty file. */
+static bool pictures_wait(char ready[320])
 {
-    if (setting("sleep_cover", 1) != 2) return false;
     bool wait = false;
+    unsigned seen = 0;
     DIR *d = opendir(PICTURES);
-    for (struct dirent *e; d && !wait && (e = readdir(d));) {
-        static const char *const kinds[] = { "png", "jpg", "jpeg", "webp", "gif" };
-        char made[320];
-        snprintf(made, sizeof made, PREPARED "/%.255s.gray", e->d_name);
-        for (int k = 0; k < 5; ++k) wait |= e->d_name[0] != '.' && !strcasecmp(extension(e->d_name), kinds[k]) && access(made, F_OK);
+    for (struct dirent *e; d && (e = readdir(d));) {
+        struct stat from, made;
+        char path[320];
+        if (e->d_name[0] == '.' || !*extension(e->d_name) || fstatat(dirfd(d), e->d_name, &from, 0) || !S_ISREG(from.st_mode)) continue;
+        snprintf(path, sizeof path, PREPARED "/%.255s.gray", e->d_name);
+        if (stat(path, &made) || made.st_mtime != from.st_mtime) { wait = true; continue; }
+        uint32_t dice;
+        ereaderos_random(&dice, sizeof dice);
+        if (ready && made.st_size == UI_W * UI_H && dice % ++seen == 0) memcpy(ready, path, sizeof path);
     }
     if (d) closedir(d);
     return wait;
@@ -1459,7 +1471,7 @@ static size_t settings_entries(struct entry e[14])
         sleep_text(text);
         ROW_OF("Sleep after", SLEEP_STEP, "%s", text);
         ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", ((const char *[]){ "Plain", "Book cover", "Own pictures" })[setting("sleep_cover", 1) % 3]);
-        if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait() ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
+        if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
         ROW_OF("Sleep now", SLEEP_NOW_ACT);
         break;
     case TIME: {
@@ -2335,7 +2347,9 @@ static void on_touch(struct ui_touch t)
  * a pidfd tells the poll loop when it ends, and Home redraws with the covers. */
 static void start_covers(void)
 {
-    if ((!coverless && !pictures_wait()) || cover_job >= 0) return;
+    bool own = setting("sleep_cover", 1) == 2;
+    if (own) picture_watch = inotify_add_watch(library_watch, PICTURES, IN_MOVED_TO | IN_CLOSE_WRITE);
+    if (cover_job >= 0 || (!coverless && !(own && pictures_wait(nullptr)))) return;
     pid_t pid = fork();
     if (pid == 0) {
         sigset_t none;
@@ -2355,6 +2369,9 @@ static int next_minute(void)
     return (int)(60000 - (now.tv_sec % 60) * 1000 - now.tv_nsec / 1000000);
 }
 
+/* The page that says whether the owner's pictures are ready. */
+static bool picture_page(void) { return tab == SETTINGS && settings_page == SLEEP && !sheet && !panel && !dialog; }
+
 /* A list that a new book changes, while nothing covers it. */
 static bool lists_books(void) { return !sheet && !panel && !dialog && details < 0 && !searching && tab != SETTINGS && tab != APPS; }
 
@@ -2368,7 +2385,7 @@ int ereaderos_home_main(int, char **)
     sigprocmask(SIG_BLOCK, &stop, nullptr);
     int signals = signalfd(-1, &stop, SFD_CLOEXEC);
     /* Books that arrive (LocalSend, a copy in Terminal) show up at once. */
-    int library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(library_watch, LIBRARY, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
     int run_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(run_watch, EREADEROS_RUN, IN_MOVED_TO | IN_DELETE);
@@ -2401,7 +2418,9 @@ int ereaderos_home_main(int, char **)
                 close(cover_job);
                 cover_job = -1;
                 books_stale = true;
+                if (pictures_came) pictures_came = false, start_covers();
                 if (lists_books()) { load(); draw(BODY_AREA); }
+                else if (picture_page()) draw(BODY_AREA);
                 continue;
             }
             if (p[6].revents) {
@@ -2442,8 +2461,13 @@ int ereaderos_home_main(int, char **)
                 alignas(struct inotify_event) char events[4096];
                 bool books = false;
                 for (ssize_t n; (n = read(library_watch, events, sizeof events)) > 0;)
-                    for (char *e = events; e < events + n; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len)
-                        books |= ((struct inotify_event *)e)->len && ((struct inotify_event *)e)->name[0] != '.';
+                    for (char *e = events; e < events + n; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len) {
+                        const struct inotify_event *ev = (const struct inotify_event *)e;
+                        if (!ev->len || ev->name[0] == '.') continue;
+                        if (ev->wd == picture_watch) pictures_came = true;
+                        else books = true;
+                    }
+                if (pictures_came && cover_job < 0) { pictures_came = false, start_covers(); if (picture_page()) draw(BODY_AREA); }
                 books_stale |= books;
                 if (books && lists_books()) { load(); draw(BODY_AREA); start_covers(); }
                 continue;
@@ -2535,14 +2559,7 @@ int ereaderos_notice(const char *text)
 static bool draw_picture(uint8_t *pixels, size_t stride)
 {
     char path[320] = "";
-    unsigned seen = 0;
-    uint32_t dice;
-    DIR *d = opendir(PREPARED);
-    for (struct dirent *e; d && (e = readdir(d));) {
-        ereaderos_random(&dice, sizeof dice);
-        if (!strcmp(extension(e->d_name), "gray") && dice % ++seen == 0) snprintf(path, sizeof path, PREPARED "/%.255s", e->d_name);
-    }
-    if (d) closedir(d);
+    (void)pictures_wait(path);
     int fd = *path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
     bool ok = fd >= 0;
     for (int y = 0; ok && y < UI_H; ++y) ok = read(fd, pixels + (size_t)y * stride, UI_W) == UI_W;

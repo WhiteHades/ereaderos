@@ -95,18 +95,24 @@ function M.all(library)
     M.pictures(1072, 1448)
 end
 
--- The owner's sleep pictures, each once as a raw image of the whole panel.
+-- The owner's sleep pictures, each as a raw image of the whole panel with its
+-- picture's time, so a replaced one is made again and a deleted one goes.
 function M.pictures(w, h)
     local from, to = "/mnt/us/screensavers", "/mnt/us/ereaderos/sleep"
-    if lfs.attributes(from, "mode") ~= "directory" then return end
+    local function info(path) return lfs.attributes(path) or {} end
+    if info(from).mode ~= "directory" then return end
     lfs.mkdir(to)
+    for name in lfs.dir(to) do
+        local source = name:match("^(.+)%.gray$")
+        if name:sub(1, 1) ~= "." and not (source and info(from .. "/" .. source).mode) then os.remove(to .. "/" .. name) end
+    end
     local RenderImage = require("ui/renderimage")
     for name in lfs.dir(from) do
-        local path = to .. "/" .. name .. ".gray"
-        if name:match("^[^.].*%.%a+$") and not lfs.attributes(path, "mode") then
+        local source, path = info(from .. "/" .. name), to .. "/" .. name .. ".gray"
+        if name:match("^[^.].*%.[^.]+$") and source.mode == "file" and info(path).modification ~= source.modification then
             local ok, image = pcall(RenderImage.renderImageFile, RenderImage, from .. "/" .. name)
-            if ok and image then M.write(image, path, w, h)
-            else local f = io.open(path, "wb"); if f then f:close() end end
+            if not (ok and image and M.write(image, path, w, h)) then local f = io.open(path, "wb"); if f then f:close() end end
+            lfs.touch(path, source.modification, source.modification)
         end
     end
 end
