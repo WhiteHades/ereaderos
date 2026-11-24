@@ -58,8 +58,10 @@ bool ui_inside(struct ui_box box, int x, int y);
 void ui_fill(struct ui_box box, uint8_t gray);
 /* A rounded rectangle; a radius of half the height gives a pill or a disc. */
 void ui_round(struct ui_box box, int radius, uint8_t gray);
-/* The pressed state: a border inside the box that keeps its label readable. */
-void ui_frame(struct ui_box box, int width, uint8_t gray);
+/* The pressed state: a rounded border inside the box that keeps its label readable. */
+void ui_frame(struct ui_box box, int width, int radius, uint8_t gray);
+/* Rounds an image's corners by painting what lies outside them. */
+void ui_corners(struct ui_box box, int radius, uint8_t gray);
 /* Fits text into at most `lines` lines of the box, ending in an ellipsis when
  * cut; one line is centred vertically. Returns the box the text covers. */
 struct ui_box ui_text(struct ui_box box, const char *text, int px, enum ui_font font,

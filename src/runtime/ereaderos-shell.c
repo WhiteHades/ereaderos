@@ -41,7 +41,7 @@
 constexpr int M = 48, BAR = 96, NAV = 1312, HEAD = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5,
     TAB = (UI_W - 32) / TABS, MAX_LIGHT = 24, LABEL_H = 64, ROW = 120,
     COVER_W = 180, COVER_H = 240, COLUMN = (UI_W - 2 * M - COVER_W) / 3, CAPTION_H = 56, SHELF_H = COVER_H + CAPTION_H,
-    HERO_W = 300, HERO_H = 400, KEYCAP = 112, KEYS_Y = UI_H - 4 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
+    RADIUS = 16, CARD_RADIUS = 24, COVER_RADIUS = 8, HERO_W = 300, HERO_H = 400, KEYCAP = 112, KEYS_Y = UI_H - 4 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
 static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, UI_W, BAR },
     BODY_AREA = { 0, BAR, UI_W, NAV - BAR }, BELOW = { 0, BAR, UI_W, UI_H - BAR }, NAVBAR = { 0, NAV, UI_W, UI_H - NAV },
     BACK = { 0, BAR, 400, HEAD }, PREVIOUS = { 296, NAV - FOOT, 120, FOOT }, NEXT = { 656, NAV - FOOT, 120, FOOT },
@@ -546,6 +546,7 @@ static size_t pages(void) { return list.shown ? (list.shown + per_page() - 1) / 
 static struct ui_box cover_box(int y, size_t i) { return (struct ui_box){ M + (int)(i % 4) * COLUMN, y, COVER_W, SHELF_H }; }
 static struct ui_box cell(size_t i) { return cover_box(LIST_Y + 32 + (int)(i / 4) * (SHELF_H + 56), i); }
 static struct ui_box tab_box(int i) { return (struct ui_box){ 16 + i * TAB, NAV + 8, TAB, UI_H - NAV - 24 }; }
+static struct ui_box tab_tile(int i) { struct ui_box t = tab_box(i); return (struct ui_box){ t.x + t.w / 2 - 64, t.y + t.h / 2 - 32, 128, 64 }; }
 
 /* Drawing */
 
@@ -560,8 +561,10 @@ static void draw_cover(struct ui_box b, const char *path, const char *title)
     const uint8_t *cover = fd >= 0 && !fstat(fd, &st) && st.st_size == 240 * 320
         ? mmap(nullptr, 240 * 320, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
     if (fd >= 0) close(fd);
-    if (cover != MAP_FAILED) { ui_image(b, cover, 240, 320); munmap((void *)cover, 240 * 320); return; }
-    ui_fill(b, 0xee);
+    if (cover != MAP_FAILED) ui_image(b, cover, 240, 320), munmap((void *)cover, 240 * 320);
+    else ui_fill(b, 0xee);
+    ui_corners(b, COVER_RADIUS, 255);
+    if (cover != MAP_FAILED) return;
     if (b.w < 160) ui_text(b, UI_BOOK, b.w / 3, UI_ICON, UI_CENTER, 0x99, 1);
     else
         ui_text((struct ui_box){ b.x + b.w / 10, b.y + b.h / 8, b.w * 8 / 10, b.h * 3 / 4 }, title, b.w / 9,
@@ -614,12 +617,12 @@ static void draw_nav(void)
     static const char *const icons[] = { UI_HOME, UI_BOOKS, UI_FOLDER, UI_APPS, UI_GEAR };
     struct ui_box bar = { 16, NAV + 8, UI_W - 32, UI_H - NAV - 24 };
     ui_fill(NAVBAR, 255);
-    ui_round(bar, bar.h / 2, 0xcc);
-    ui_round((struct ui_box){ bar.x + 2, bar.y + 2, bar.w - 4, bar.h - 4 }, bar.h / 2 - 2, 255);
+    ui_round(bar, CARD_RADIUS, 0xcc);
+    ui_round((struct ui_box){ bar.x + 2, bar.y + 2, bar.w - 4, bar.h - 4 }, CARD_RADIUS - 2, 255);
     for (int i = 0; i < TABS; ++i) {
-        struct ui_box t = tab_box(i), pill = { t.x + t.w / 2 - 64, t.y + t.h / 2 - 32, 128, 64 };
-        if (i == tab) ui_round(pill, 32, 0xdd);
-        ui_text(pill, icons[i], 48, UI_ICON, UI_CENTER, i == tab ? 0 : 0x55, 1);
+        struct ui_box tile = tab_tile(i);
+        if (i == tab) ui_round(tile, RADIUS, 0xdd);
+        ui_text(tile, icons[i], 48, UI_ICON, UI_CENTER, i == tab ? 0 : 0x55, 1);
     }
 }
 
@@ -706,7 +709,7 @@ static void draw_library(void)
 {
     if (searching) {
         struct ui_box field = { M, BAR + 24, DONE.x - M - 16, HEAD - 48 };
-        ui_round(field, field.h / 2, 0xee);
+        ui_round(field, RADIUS, 0xee);
         ui_text((struct ui_box){ field.x + 24, field.y, 48, field.h }, UI_SEARCH, sz.body, UI_ICON, UI_LEFT, 0x55, 1);
         ui_text((struct ui_box){ field.x + 88, field.y, field.w - 112, field.h }, *query ? query : "Search books",
                 sz.body, UI_REGULAR, UI_LEFT, *query ? 0 : 0x77, 1);
@@ -715,7 +718,7 @@ static void draw_library(void)
         static const char *const orders[] = { "Recent", "Title", "Author" }, *const names[] = { "All books", "Reading", "New", "Finished" };
         draw_title("Library", nullptr);
         ui_text(VIEW, grid ? UI_LIST : UI_APPS, sz.title + 4, UI_ICON, UI_CENTER, 0, 1);
-        ui_round(FIELD, FIELD.h / 2, 0xee);
+        ui_round(FIELD, RADIUS, 0xee);
         ui_text((struct ui_box){ FIELD.x + 24, FIELD.y, 48, FIELD.h }, UI_SEARCH, sz.body, UI_ICON, UI_LEFT, 0x55, 1);
         ui_text((struct ui_box){ FIELD.x + 88, FIELD.y, FIELD.w - 112, FIELD.h }, "Search books", sz.body, UI_REGULAR, UI_LEFT, 0x77, 1);
         int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M, FILTER.h }, names[shelf], sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
@@ -1016,8 +1019,8 @@ static void draw_sheet(void)
     int knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / MAX_LIGHT;
     char value[24];
     light_text(level, value);
-    ui_round(SHEET, 32, 0x99);
-    ui_round((struct ui_box){ SHEET.x + 2, SHEET.y + 2, SHEET.w - 4, SHEET.h - 4 }, 30, 255);
+    ui_round(SHEET, CARD_RADIUS, 0x99);
+    ui_round((struct ui_box){ SHEET.x + 2, SHEET.y + 2, SHEET.w - 4, SHEET.h - 4 }, CARD_RADIUS - 2, 255);
     ui_text((struct ui_box){ 56, BAR + 8, 600, 96 }, "Quick controls", sz.title, UI_BOLD, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ CLOSE.x, CLOSE.y, CLOSE.w - 40, CLOSE.h }, "Close", sz.body, UI_REGULAR, UI_RIGHT, 0x33, 1);
     ui_text((struct ui_box){ 56, BAR + 104, 600, 64 }, "Front light", sz.body, UI_REGULAR, UI_LEFT, 0, 1);
@@ -1048,8 +1051,8 @@ static void draw_dialog(void)
         *const notes[] = { "", "Your reading position is saved.", "Press the power button to turn it on again.",
                            "Its notes, highlights and reading position go with it." },
         *const verbs[] = { "", "Restart", "Power off", "Delete" };
-    ui_round(DIALOG, 32, 0x88);
-    ui_round((struct ui_box){ DIALOG.x + 2, DIALOG.y + 2, DIALOG.w - 4, DIALOG.h - 4 }, 30, 255);
+    ui_round(DIALOG, CARD_RADIUS, 0x88);
+    ui_round((struct ui_box){ DIALOG.x + 2, DIALOG.y + 2, DIALOG.w - 4, DIALOG.h - 4 }, CARD_RADIUS - 2, 255);
     ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 40, DIALOG.w - 80, 64 }, titles[dialog], sz.title, UI_BOLD, UI_CENTER, 0, 1);
     ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 112, DIALOG.w - 80, 96 }, notes[dialog], sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
     ui_fill((struct ui_box){ DIALOG.x + 2, CANCEL.y, DIALOG.w - 4, 1 }, 0xcc);
@@ -1100,14 +1103,18 @@ static void load(void)
 
 /* Input */
 
-/* A tap acknowledged at once: a border around the target in the fast mode. */
-static bool press(struct ui_touch t, struct ui_box b)
+/* A tap acknowledged at once: a rounded border inside the target, in the
+ * fast black and white mode. A target that spans the screen keeps the margins. */
+static bool press_shape(struct ui_touch t, struct ui_box hit, struct ui_box shape)
 {
-    if (t.gesture != UI_TAP || !ui_inside(b, t.x, t.y)) return false;
-    ui_frame(b, 4, 0);
-    (void)ui_show(b, UI_FAST);
+    if (t.gesture != UI_TAP || !ui_inside(hit, t.x, t.y)) return false;
+    if (shape.w == UI_W) shape = (struct ui_box){ M / 2, shape.y + 4, UI_W - M, shape.h - 8 };
+    ui_frame(shape, 4, RADIUS, 0);
+    (void)ui_show(shape, UI_FAST);
     return true;
 }
+
+static bool press(struct ui_touch t, struct ui_box b) { return press_shape(t, b, b); }
 
 static bool hold(struct ui_touch t, struct ui_box b) { return t.gesture == UI_HOLD && ui_inside(b, t.x, t.y); }
 
@@ -1325,7 +1332,7 @@ static void on_touch(struct ui_touch t)
     if (!searching && t.gesture == UI_TAP && ui_inside(NAVBAR, t.x, t.y)) {
         int next = (t.x - 16) / TAB;
         next = next < 0 ? 0 : next >= TABS ? TABS - 1 : next;
-        (void)press(t, tab_box(next));
+        (void)press_shape(t, NAVBAR, tab_tile(next));
         if (next == LIBRARY_TAB && tab == LIBRARY_TAB) shelf = ALL;
         tab = (enum tab)next;
         page = 0;
