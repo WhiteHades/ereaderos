@@ -43,7 +43,8 @@ build_kernel() {
         KBUILD_BUILD_VERSION=1 "${kmake[@]}" -j"$(nproc)" zImage modules
     cp "$obj/arch/arm/boot/zImage" "$kernel.new/"
     find "$obj" \( -name bd71827.ko -o -name bd71827-regulator.ko -o -name rtc-bd71827.ko -o -name lm3695-backlight.ko \
-        -o -name max14656_charger_detector.ko -o -name phy-mxs-usb.ko \) -exec cp {} "$kernel.new/modules/" \;
+        -o -name max14656_charger_detector.ko -o -name phy-mxs-usb.ko -o -name cfg80211.ko -o -name 'brcm*.ko' \) \
+        -exec cp {} "$kernel.new/modules/" \;
     cp "$root"/private/assets/kindle-paperwhite-4/modules/*.ko "$kernel.new/modules/"
     # U-Boot loads the board tree from Amazon's container, padded as the original.
     dtc -q -I dts -O dtb -o "$kernel.new/board-inner.dtb" "$kin/board.dts"
@@ -99,11 +100,17 @@ work=$1 br=$2 root=$3 kernel=$4 release=$5 access=$6
 tree=$work/system
 mkdir "$tree" && tar -xpf "$br/images/rootfs.tar" -C "$tree"
 # Board drivers and the panel waveform; the PMIC drivers load from the initramfs.
-for module in lm3695-backlight max14656_charger_detector mxc_epdc phy-mxs-usb pxp_dma_v3; do
-    install -D -m 0644 "$kernel/modules/$module.ko" "$tree/lib/modules/$release/$module.ko"
+for module in "$kernel"/modules/*.ko; do
+    case ${module##*/} in bd71827*|rtc-bd71827*) continue;; esac
+    install -D -m 0644 "$module" "$tree/lib/modules/$release/${module##*/}"
 done
 install -D -m 0644 "$root/private/assets/kindle-paperwhite-4/firmware/epdc_ED060KC4.fw" \
     "$tree/lib/firmware/imx/epdc/epdc_ED060KC4.fw"
+# The module index, so the kernel can load a driver's vendor parts on demand.
+depmod -b "$tree" "$release"
+# The Wi-Fi radio calibration for this board, kept from the stock system.
+install -D -m 0644 "$root/private/assets/kindle-paperwhite-4/firmware/brcmfmac43430-sdio.txt" \
+    "$tree/lib/firmware/brcm/brcmfmac43430-sdio.txt"
 # Buildroot stamps its own git state here; the image names only its content.
 printf "NAME=ereaderOS\nID=ereaderos\nVERSION_ID=0.0.1\nPRETTY_NAME=\"ereaderOS 0.0.1 alpha\"\n" > "$tree/usr/lib/os-release"
 chown -R 0:0 "$tree/lib/modules" "$tree/lib/firmware" "$tree/usr/lib/os-release"
