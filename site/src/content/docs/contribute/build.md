@@ -3,7 +3,7 @@ title: "Build from source"
 description: "The inputs, then one command, no root."
 ---
 
-A build runs on a Linux computer. It needs these host tools: `clang` 23, `make`, `fakeroot`, `dtc`, `rsync`, `xz`, `zstd`, `cpio`, `depmod`, `mkfs.erofs` and `qemu-arm-static`.
+The source repository opens on GitHub with the first release. A build runs on a Linux computer. It needs these host tools: `clang` 23, `make`, `fakeroot`, `dtc`, `rsync`, `xz`, `zstd`, `cpio`, `depmod`, `mkfs.erofs` and `qemu-arm-static`.
 
 ## Inputs
 
