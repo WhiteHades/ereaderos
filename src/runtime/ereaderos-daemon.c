@@ -634,7 +634,9 @@ static void on_confirm(void)
 {
     static unsigned checks;
     drain(d.confirm);
-    if (d.child[UI].pid && ereaderos_now_ms() - d.child[UI].started_ms > 10000) {
+    /* ereaderos-boot leaves this when the system could not get a file it needs. */
+    bool complete = access(EREADEROS_RUN "/incomplete", F_OK) != 0;
+    if (complete && d.child[UI].pid && ereaderos_now_ms() - d.child[UI].started_ms > 10000) {
         log_line("ereaderosd: trial boot healthy: %s",
                  ereaderos_boot_confirm() ? "confirm failed" : "confirmed");
         return;
