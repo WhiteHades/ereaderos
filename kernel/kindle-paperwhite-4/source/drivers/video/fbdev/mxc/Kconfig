@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config FB_MXC_EPDC_V2
+	tristate "i.MX6SLL e-ink display controller (EPDC v2) with PXP v3"
+	depends on FB && SOC_IMX6SLL && DMADEVICES
+	select DMA_ENGINE
+	select FB_DEFERRED_IO
+	help
+	  The e-ink panel of the Kindle Paperwhite 4: Amazon's driver for the
+	  NXP EPDC v2 (Amazon kernel source 5.18.1) and NXP's PXP v3 DMA driver
+	  (lf-6.18.37-2.1.0), both ported to current Linux. The modules are
+	  mxc_epdc and pxp_dma_v3.
+
+# Built in, so the console can draw before any module loads them.
+config FB_MXC_EPDC_CONSOLE
+	def_bool FB_MXC_EPDC_V2 != n
+	select FB_CFB_FILLRECT
+	select FB_CFB_COPYAREA
+	select FB_CFB_IMAGEBLIT
