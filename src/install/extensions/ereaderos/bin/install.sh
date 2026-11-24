@@ -48,6 +48,8 @@ sync
 (cd "$payload/boot" && sha256sum zImage board.dtb initramfs.cpio.zst) > /tmp/ereaderos-boot.sums
 (cd "$bootdir/$slot" && sha256sum -c -s /tmp/ereaderos-boot.sums) || stop "the start files did not copy correctly."
 echo "$slot" > "$store/slot"
+# The copy in this folder is no longer needed: Start and Remove use only the tools.
+rm -rf "$payload/$image" "$payload/boot"
 
 say "5 of 6  Preparing the first start"
 {
