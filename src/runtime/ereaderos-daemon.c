@@ -186,7 +186,7 @@ static void usb_start(void)
     (void)ereaderos_write_file(GADGET "/strings/0x409/manufacturer", "ereaderOS");
     (void)ereaderos_write_file(GADGET "/strings/0x409/product", "ereaderOS");
     /* Every identifier comes from this Kindle's own ID, so two Kindles on one
-     * computer get their own serial, MAC addresses and subnet 10.47.N.0/24. */
+     * computer get their own serial, MAC addresses and USB subnet. */
     uint64_t id = ereaderos_device_id();
     unsigned b[5];
     for (int i = 0; i < 5; ++i) b[i] = (unsigned)(id >> 8 * i & 0xff);
@@ -207,11 +207,11 @@ static void usb_start(void)
      * route stays untouched. The lease lives in RAM. */
     (void)mkdir(EREADEROS_RUN, 0700);
     (void)unlink(EREADEROS_RUN "/udhcpd.conf");
-    snprintf(text, sizeof text, "interface usb0\nstart 10.47.%u.1\nend 10.47.%u.1\nmax_leases 1\nauto_time 0\n"
+    snprintf(text, sizeof text, "interface usb0\nstart " EREADEROS_USB_NET "%u.1\nend " EREADEROS_USB_NET "%u.1\nmax_leases 1\nauto_time 0\n"
              "lease_file " EREADEROS_RUN "/udhcpd.leases\noption subnet 255.255.255.0\noption lease 864000\n", b[4], b[4]);
     (void)ereaderos_write_file(EREADEROS_RUN "/udhcpd.conf", text);
     char address[16];
-    snprintf(address, sizeof address, "10.47.%u.2", b[4]);
+    snprintf(address, sizeof address, EREADEROS_USB_NET "%u.2", b[4]);
     snprintf(ssh_listen, sizeof ssh_listen, "%s:2233", address);
     if (ereaderos_net_up("usb0", address, 24)) log_line("ereaderosd: usb0 address failed: %m");
 }
