@@ -120,6 +120,12 @@ struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font 
     size_t n = strnlen(text, sizeof s - 4);
     const struct ui_box none = { b.x + b.w, b.y, 0, 0 };
     if (!n) return none;
+    /* One line always gets its line height, grown evenly around the box's
+     * centre, so a larger interface size never drops a label. */
+    int need = size * 7 / 5 + 2;
+    if (lines == 1 && b.h < need) { b.y -= (need - b.h) / 2; b.h = need; }
+    if (b.y < 0) b.y = 0;
+    if (b.y + b.h > UI_H) b.y = UI_H - b.h;
     memcpy(s, text, n);
     s[n] = '\0';
     FBInkOTConfig ot = {
