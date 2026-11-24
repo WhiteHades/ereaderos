@@ -13,7 +13,8 @@
  *   screenshot               the visible screen as a PGM image on stdout
  *   time-sync [SERVER]       set the clock and the RTC from network time
  *   panel                    at boot: turn the panel to portrait, light as remembered
- *   probe                    what a new device's entry in ereaderos-device.c needs */
+ *   probe                    what a new device's entry in ereaderos-device.c needs
+ *   waveform FILE            succeed only for a whole screen waveform */
 #include "ereaderos.h"
 
 #include <dirent.h>
@@ -208,8 +209,44 @@ static int time_sync(const char *server)
     return 0;
 }
 
+/* Whether the display driver would take this waveform: the header's own sum,
+ * then every table and offset it follows lying inside the file. The driver
+ * cannot be offered a second file, so a cut or foreign one fails here first
+ * and the next copy gets its turn. The rules are the driver's own
+ * (mxc_epdc_prepare_waveform, epdc_parse_awf_data). */
+static int waveform(const char *path)
+{
+    enum { MOST = 4 << 20, HEADER = 48 };
+    uint8_t *d = malloc(MOST + 1);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    size_t n = 0;
+    for (ssize_t got; d && fd >= 0 && n <= MOST && (got = read(fd, d + n, MOST + 1 - n)) > 0;) n += (size_t)got;
+    if (fd >= 0) close(fd);
+    bool ok = d && n >= 64 << 10 && n <= MOST;
+    uint8_t sum = 0;
+    for (size_t i = 32; ok && i < HEADER - 1; ++i) sum += d[i];
+    size_t mc = ok ? d[37] + 1u : 0, trc = ok ? d[38] + 1u : 0, flags = ok ? d[39] : 0, xwia = ok ? (d[28] | d[29] << 8 | d[30] << 16) : 0;
+    size_t at = HEADER + trc + 1, size = n - at;
+    ok = ok && sum == d[HEADER - 1] && flags <= 3 && at < n;
+    if (ok && flags) {
+        size_t table = 8 * (mc + (flags == 1 ? 2 : flags == 2 ? 2 + !!xwia : 3 + !!xwia));
+        uint64_t o[64] = {};
+        ok = table <= size && table / 8 <= 64;
+        for (size_t i = 0; ok && i < table / 8; ++i) memcpy(&o[i], d + at + 8 * i, 8);
+        for (size_t i = 0; ok && i < mc; ++i) ok = o[i] >= table && o[i] <= size;
+        uint64_t first = o[0], xwi = xwia ? o[mc + flags] : size, end = o[mc + 1], acd = o[mc + (flags == 3)];
+        ok = ok && xwi >= first && xwi <= size;
+        if (ok && flags != 2) ok = o[mc] >= first && o[mc] <= end && end <= size && end - o[mc] == (uint64_t)mc * trc * 16;
+        if (ok && flags >= 2) ok = acd >= first && acd <= xwi && o[mc + (flags == 3 ? 2 : 1)] <= 0xffffffffu;
+        if (ok && flags == 3) ok = end == acd;
+    }
+    free(d);
+    return ok ? 0 : 1;
+}
+
 int ereaderos_ctl_main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "waveform")) return waveform(argv[2]);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "time-sync")) return time_sync(argc == 3 ? argv[2] : nullptr);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "light")) return light(argc == 3 ? argv[2] : nullptr);
     if (argc == 2 && !strcmp(argv[1], "panel")) return panel();
@@ -235,7 +272,7 @@ int ereaderos_ctl_main(int argc, char **argv)
         return 0;
     }
     if (argc < 2) {
-        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot|time-sync [SERVER]|panel|probe\n", stderr);
+        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot|time-sync [SERVER]|panel|probe|waveform FILE\n", stderr);
         return 2;
     }
     char request[256] = "";

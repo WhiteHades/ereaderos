@@ -12,20 +12,22 @@ mkdir -p $firmware/imx/epdc $firmware/brcm $factory
 incomplete() { echo "ereaderos-boot: $1" | tee -a /run/ereaderos/incomplete > /dev/kmsg; }
 printf %s $firmware > /sys/module/firmware_class/parameters/path || incomplete "firmware path"
 
-# The first file that is whole and of a size the driver takes becomes the waveform.
+# The first file the display driver would take becomes the waveform: each is read
+# once and at most 4 MiB, and ereaderosctl checks it by the driver's own rules,
+# because the driver cannot be offered a second one.
 stage() {
     for file in "$@"; do
         [ -f "$file" ] || continue
         case $file in
-            *.gz) gunzip -t "$file" && zcat "$file" | head -c 4194305 > $wave.new ;;
+            *.gz) zcat "$file" 2>/dev/null | head -c 4194305 > $wave.new ;;
             *) head -c 4194305 "$file" > $wave.new ;;
-        esac && size=$(wc -c < $wave.new) && [ "$size" -gt 65536 ] && [ "$size" -le 4194304 ] && mv $wave.new $wave && return
+        esac
+        /usr/bin/ereaderosctl waveform $wave.new && mv $wave.new $wave && return
         rm -f $wave.new
     done
     return 1
 }
-# The panel's own partition first, a file with its own checksum before a plain
-# one; then the factory system's copy for this panel.
+# The panel's own partition first, then the factory system's copy for this panel.
 if mount -t vfat -o ro /dev/mmcblk1p2 $factory; then
     stage $factory/waveform_to_use/*.wrf.gz $factory/waveform_to_use/*.wrf
     umount $factory
@@ -36,7 +38,10 @@ if mount -t ext4 -o ro,noload /dev/mmcblk1p8 $factory; then
     umount $factory
 fi
 rmdir $factory
-grep -q '^boardtype=' $radio || incomplete "no radio calibration"
+# A calibration names the board and carries its power tables.
+for key in boardtype sromrev ccode pa2ga0 maxp2ga0; do
+    grep -q "^$key=" $radio 2>/dev/null || { incomplete "no radio calibration"; break; }
+done
 
 modprobe -a phy-mxs-usb max14656_charger_detector lm3695-backlight mxc_epdc 2>/dev/kmsg
 # The panel and backlight finish probing asynchronously after insmod returns.
