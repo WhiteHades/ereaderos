@@ -97,6 +97,27 @@ bool ereaderos_boot_is_trial(void)
     return trial_slot(slot);
 }
 
+/* Copies the value of one variable of the stored environment; 0 when found. */
+int ereaderos_boot_env_get(const char *name, char *value, size_t size)
+{
+    uint8_t env[ENV_SIZE];
+    uint32_t stored;
+    int fd = open(env_device, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    bool ok = pread(fd, env, sizeof env, ENV_OFFSET) == (ssize_t)sizeof env;
+    close(fd);
+    memcpy(&stored, env, 4);
+    if (!ok || crc32_bytes(env + 4, ENV_SIZE - 4) != stored) return -1;
+    size_t n = strlen(name);
+    for (size_t at = 4; at < ENV_SIZE && env[at];) {
+        const char *entry = (const char *)env + at;
+        size_t length = strnlen(entry, ENV_SIZE - at);
+        if (!strncmp(entry, name, n) && entry[n] == '=') { snprintf(value, size, "%.*s", (int)(length - n - 1), entry + n + 1); return 0; }
+        at += length + 1;
+    }
+    return -1;
+}
+
 /* Applies "name=value" lines (an empty value deletes) to the stored
  * environment and writes it back only when it changed. */
 int ereaderos_boot_env_update(const char *assignments)
@@ -149,7 +170,7 @@ int ereaderos_boot_confirm(void)
 {
     char slot[64], line[96];
     if (!trial_slot(slot)) return -1;
-    snprintf(line, sizeof line, "bootcmd=run %s\n", slot);
+    snprintf(line, sizeof line, "bootcmd=run %s\nereaderos_trying=\n", slot);
     return ereaderos_boot_env_update(line);
 }
 

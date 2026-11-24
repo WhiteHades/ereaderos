@@ -111,6 +111,10 @@ static bool join_secured, show_password;
 #define RECEIVE_ASK EREADEROS_RUN "/localsend-ask"
 #define RECEIVE_ANSWER EREADEROS_RUN "/localsend-answer"
 static char receive_note[160];
+/* After a failed update: the slot that could not start, until the owner moves on. */
+static char recovered[64];
+static bool recovery_details;
+static constexpr struct ui_box GO_HOME = { 236, 1000, 600, 112 }, WHY = { 336, 1136, 400, 96 };
 static void answer_receive(bool yes) { (void)ereaderos_write_file(RECEIVE_ANSWER, yes ? "yes" : "no"); }
 static char *launch_argv[16];
 
@@ -1288,10 +1292,30 @@ static void draw_dialog(void)
     ui_text(CONFIRM, verbs[dialog], sz.body, UI_BOLD, UI_CENTER, 0, 1);
 }
 
+/* The previous system runs again after an update could not start. */
+static void draw_recovery(void)
+{
+    ui_fill(SCREEN, 255);
+    ui_text((struct ui_box){ 0, 160, UI_W, 80 }, "ereaderOS", sz.headline, UI_REGULAR, UI_CENTER, 0x33, 1);
+    ui_text((struct ui_box){ 0, 360, UI_W, 200 }, UI_CHECK, 160, UI_ICON, UI_CENTER, 0x22, 1);
+    ui_text((struct ui_box){ M, 620, UI_W - 2 * M, 80 }, "Previous system restored", sz.headline, UI_REGULAR, UI_CENTER, 0, 1);
+    ui_text((struct ui_box){ 136, 720, UI_W - 272, 160 }, "The last update could not start. The previous working version is ready.",
+            sz.body, UI_REGULAR, UI_CENTER, 0x55, 3);
+    ui_round(GO_HOME, RADIUS, 0x55);
+    ui_round((struct ui_box){ GO_HOME.x + 3, GO_HOME.y + 3, GO_HOME.w - 6, GO_HOME.h - 6 }, RADIUS - 3, 255);
+    ui_text(GO_HOME, "Continue to Home", sz.body, UI_REGULAR, UI_CENTER, 0, 1);
+    char why[192];
+    snprintf(why, sizeof why, "Update %s did not run steadily, so the Kindle started the version it ran before. "
+             "Books, notes and settings are unchanged.", recovered);
+    if (recovery_details) ui_text((struct ui_box){ 136, WHY.y + WHY.h, UI_W - 272, 160 }, why, sz.caption, UI_REGULAR, UI_CENTER, 0x55, 4);
+    else ui_text(WHY, "Details", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
+}
+
 /* Draws the body, then the bars the area reaches, and refreshes the area;
  * the whole screen or every eighth update flashes to clear ghosting. */
 static void draw(struct ui_box area)
 {
+    if (*recovered) { draw_recovery(); (void)ui_show(SCREEN, area.h == UI_H ? UI_FLASH : UI_CLEAN); return; }
     ui_fill(typing() ? (struct ui_box){ 0, BAR, UI_W, UI_H - BAR } : BODY_AREA, 255);
     if (details >= 0) draw_details();
     else if (tab == HOME) draw_home();
@@ -1682,6 +1706,11 @@ static void on_home(struct ui_touch t)
 
 static void on_touch(struct ui_touch t)
 {
+    if (*recovered) {
+        if (press(t, GO_HOME)) { (void)unlink(EREADEROS_RECOVERED); *recovered = '\0'; draw(SCREEN); }
+        else if (!recovery_details && press(t, WHY)) { recovery_details = true; draw(BODY_AREA); }
+        return;
+    }
     if (dialog) { on_dialog(t); return; }
     if (sheet) { on_sheet(t); return; }
     if (t.gesture == UI_RIGHT_SWIPE && t.x < EDGE && go_back()) return;
@@ -1759,6 +1788,7 @@ int ereaderos_home_main(int, char **)
         apply_settings();
         if (signals < 0 || ui_open() < 0 || (input = ui_input_open()) < 0) return 125;
         launching = sheet = searching = false;
+        if (ereaderos_read_file(EREADEROS_RECOVERED, recovered, sizeof recovered) < 0) *recovered = '\0';
         dialog = NO_DIALOG;
         details = -1;
         load();
