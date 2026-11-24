@@ -15,8 +15,8 @@ br=$k/buildroot
 work=$root/.tmp/release-$slot
 kernel=$k/kernel
 kin=$root/kernel/kindle-paperwhite-4
-linux=7.2.9
-release=$linux-ereaderos-native-display1
+linux=7.3.6
+release=$linux-ereaderos
 export SOURCE_DATE_EPOCH=0 E2FSPROGS_FAKE_TIME=1 LC_ALL=C TZ=UTC PATH=$root/build/bin:$PATH
 export BR2_DL_DIR=$root/build/downloads BR2_EXTERNAL=$root/platform/buildroot
 

@@ -1,6 +1,6 @@
 --- a/drivers/mfd/Kconfig
 +++ b/drivers/mfd/Kconfig
-@@ -2573,5 +2573,15 @@
+@@ -2580,5 +2580,15 @@
  	  additional drivers must be enabled in order to use the functionality
  	  of the device.
  
@@ -18,14 +18,14 @@
  endif
 --- a/drivers/mfd/Makefile
 +++ b/drivers/mfd/Makefile
-@@ -303,3 +303,4 @@
+@@ -304,3 +304,4 @@
  obj-$(CONFIG_MFD_UPBOARD_FPGA)	+= upboard-fpga.o
  
  obj-$(CONFIG_MFD_LOONGSON_SE)	+= loongson-se.o
 +obj-$(CONFIG_MFD_BD71827)	+= bd71827.o
 --- a/drivers/regulator/Kconfig
 +++ b/drivers/regulator/Kconfig
-@@ -1889,4 +1889,10 @@
+@@ -1896,4 +1896,10 @@
  	  boost regulator and IBB can be used as a negative boost regulator
  	  for LCD display panel.
  
@@ -38,14 +38,14 @@
  endif
 --- a/drivers/regulator/Makefile
 +++ b/drivers/regulator/Makefile
-@@ -219,3 +219,4 @@
+@@ -220,3 +220,4 @@
  obj-$(CONFIG_REGULATOR_WM8994) += wm8994-regulator.o
  
  ccflags-$(CONFIG_REGULATOR_DEBUG) += -DDEBUG
 +obj-$(CONFIG_REGULATOR_BD71827)	+= bd71827-regulator.o
 --- a/drivers/rtc/Kconfig
 +++ b/drivers/rtc/Kconfig
-@@ -2172,4 +2172,11 @@
+@@ -2195,4 +2195,11 @@
  	  If this driver is compiled as a module, it will be named
  	  rtc-hid-sensor-time.
  
@@ -66,7 +66,7 @@
 +obj-$(CONFIG_RTC_DRV_BD71827)	+= rtc-bd71827.o
 --- a/drivers/power/supply/Kconfig
 +++ b/drivers/power/supply/Kconfig
-@@ -1187,3 +1187,10 @@
+@@ -1203,3 +1203,10 @@
  	  Say Y or M here if you have an Apple Silicon based Mac.
  
  endif # POWER_SUPPLY
@@ -79,7 +79,7 @@
 +	  Battery, charger and power key of the Kindle Paperwhite 4 BD71827.
 --- a/drivers/power/supply/Makefile
 +++ b/drivers/power/supply/Makefile
-@@ -133,3 +133,5 @@
+@@ -135,3 +135,5 @@
  obj-$(CONFIG_FUEL_GAUGE_MM8013)	+= mm8013.o
  obj-$(CONFIG_MACSMC_POWER)	+= macsmc-power.o
  obj-$(CONFIG_CHARGER_MAX77759)	+= max77759_charger.o
@@ -87,7 +87,7 @@
 +obj-$(CONFIG_EREADEROS_BD71827_POWER) += bd71827-power.o
 --- a/drivers/video/backlight/Kconfig
 +++ b/drivers/video/backlight/Kconfig
-@@ -418,6 +418,16 @@
+@@ -426,6 +426,16 @@
  	help
  	  This supports TI LM3630A Backlight Driver
  
@@ -116,7 +116,7 @@
  obj-$(CONFIG_BACKLIGHT_LP8788)		+= lp8788_bl.o
 --- a/drivers/video/fbdev/Kconfig
 +++ b/drivers/video/fbdev/Kconfig
-@@ -1804,3 +1804,5 @@
+@@ -1803,3 +1803,5 @@
  source "drivers/video/fbdev/mmp/Kconfig"
  
  source "drivers/video/fbdev/core/Kconfig"
