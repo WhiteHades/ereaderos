@@ -503,14 +503,10 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     if (ereaderos_sleep_screen(false) < 0) log_line("ereaderosd: screen restore failed");
     long after = rtc_seconds();
     (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
-    char irq[16] = "?";
-    (void)ereaderos_read_file("/sys/power/pm_wakeup_irq", irq, sizeof irq);
-    irq[strcspn(irq, "\n")] = 0;
     drain(d.key);
     d.key_ignore_until_ms = ereaderos_now_ms() + 800;
     idle_rearm();
-    snprintf(report, size, "%s slept=%lds wake_irq=%s", result ? "failed" : "awake",
-             before >= 0 && after >= before ? after - before : -1L, irq);
+    snprintf(report, size, "%s slept=%lds", result ? "failed" : "awake", before >= 0 && after >= before ? after - before : -1L);
     log_line("ereaderosd: %s", report);
     return result;
 }
@@ -696,7 +692,7 @@ int ereaderos_daemon_main(int argc, char **argv)
     for (int i = 0; i < CHILDREN; ++i) if (!d.child[i].off) spawn(&d.child[i]);
     d.usb = timer();
     watch(d.usb, TAG_USB);
-    usb_bind();
+    arm(d.usb, 60, 0);
     d.wifi = ereaderos_config_get("wifi", value, sizeof value) == 0 && value[0] == '1';
     wifi_power(d.wifi);
     idle_rearm();
