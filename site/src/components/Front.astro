@@ -61,9 +61,18 @@ const facts = [
         <a class="action" href="/start/devices/">Check your device</a>
       </p>
     </div>
-    <button class="reader" type="button" data-look aria-haspopup="dialog" aria-label="Look closer">
-      <Image src={home} alt={homeAlt} widths={[400, 700, 1072]} sizes="(max-width: 30rem) 90vw, 23rem" loading="eager" fetchpriority="high" quality={85} />
-    </button>
+    <div class="reader">
+      <div class="seat"><div class="face" data-device>
+        <button class="frame" type="button" data-look aria-haspopup="dialog" aria-label="Look closer"></button>
+        <div class="screen" tabindex="0" role="application" aria-label="ereaderOS, running. Keys 1 to 5 open the tabs, the arrows turn pages, h is Home and p is power." data-screen>
+          <Image src={home} alt={homeAlt} widths={[400, 700, 1072]} sizes="(max-width: 30rem) 90vw, 23rem" loading="eager" fetchpriority="high" quality={85} />
+          <canvas aria-hidden="true"></canvas>
+        </div>
+        <button class="power" type="button" aria-label="Power" data-power></button>
+        <div class="glare"></div>
+      </div></div>
+      <p class="hint" role="status" data-hint></p>
+    </div>
   </section>
 
   <section class="flow">
@@ -102,27 +111,29 @@ const facts = [
   <div class="stage">
     <div class="device">
       <i style="--z: -4"></i><i style="--z: -3"></i><i style="--z: -2"></i><i style="--z: -1"></i>
-      <div class="face"><Image src={home} alt={homeAlt} widths={[700, 1072]} sizes="min(80vw, 26rem)" quality={85} /><div class="glare"></div></div>
     </div>
   </div>
   <form method="dialog"><button class="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></form>
 </dialog>
 
 <script>
-  // The device follows the pointer on a critically damped spring and stops
-  // drawing once it rests; with reduced motion it stays still.
-  const dialog = document.querySelector<HTMLDialogElement>('.viewer')!;
-  const device = dialog.querySelector<HTMLElement>('.device')!;
-  const glare = dialog.querySelector<HTMLElement>('.glare')!;
+  import { live } from '../scripts/live';
+  // The device opens into a dialog, where it follows the pointer on a spring a
+  // little under critical damping and stops drawing once it rests. Over its
+  // screen it lies flat, to be used. With reduced motion it stays still.
+  const pick = <T extends HTMLElement>(of: string) => document.querySelector<T>(of)!;
+  const dialog = pick<HTMLDialogElement>('.viewer'), device = pick('.viewer .device'), seat = pick('.seat');
+  const face = pick('[data-device]'), screen = pick('[data-screen]'), glare = pick('.glare'), hint = pick('[data-hint]');
+  live(screen, pick<HTMLButtonElement>('[data-power]'), hint);
+
   const still = matchMedia('(prefers-reduced-motion: reduce)');
-  // A spring a little under critical damping, as the reference clip moves: alive, settled in about half a second.
   const TILT = 16, W = (2 * Math.PI) / 0.35, Z = 0.8;
   let x = 0, y = 0, vx = 0, vy = 0, tx = 0, ty = 0, frame = 0, last = 0;
 
   const draw = () => {
     device.style.transform = `rotateX(${(-y * TILT).toFixed(2)}deg) rotateY(${(x * TILT).toFixed(2)}deg)`;
     glare.style.transform = `translate(${(-x * 25).toFixed(1)}%, ${(-y * 25).toFixed(1)}%)`;
-    glare.style.opacity = (0.2 + 0.5 * Math.min(1, Math.hypot(x, y))).toFixed(2);
+    glare.style.opacity = (0.5 * Math.min(1, Math.hypot(x, y))).toFixed(2);
   };
   const step = (now: number) => {
     const dt = Math.min(0.032, (now - last) / 1000);
@@ -139,8 +150,17 @@ const facts = [
     if (!frame) { last = performance.now(); frame = requestAnimationFrame(step); }
   };
 
-  document.querySelector('[data-look]')!.addEventListener('click', () => dialog.showModal());
-  dialog.addEventListener('pointermove', (e) => aim((e.clientX / innerWidth - 0.5) * 2, (e.clientY / innerHeight - 0.5) * 2), { passive: true });
+  pick('[data-look]').addEventListener('click', () => {
+    if (dialog.open) return;
+    device.append(face);
+    pick('.viewer .stage').append(hint);
+    dialog.showModal();
+    screen.focus({ preventScroll: true });
+  });
+  dialog.addEventListener('pointermove', (e) => {
+    if (screen.contains(e.target as Node)) aim(0, 0);
+    else aim((e.clientX / innerWidth - 0.5) * 2, (e.clientY / innerHeight - 0.5) * 2);
+  }, { passive: true });
   dialog.addEventListener('pointerleave', () => aim(0, 0));
   dialog.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') aim(0, 0); });
   dialog.addEventListener('click', (e) => { if (e.target === dialog || e.target === dialog.querySelector('.stage')) dialog.close(); });
@@ -149,6 +169,6 @@ const facts = [
     x = y = vx = vy = tx = ty = 0;
     device.style.transform = glare.style.transform = glare.style.opacity = '';
   };
-  dialog.addEventListener('close', rest);
+  dialog.addEventListener('close', () => { rest(); seat.append(face); pick('.reader').append(hint); pick('[data-look]').focus({ preventScroll: true }); });
   still.addEventListener('change', () => { if (still.matches) rest(); });
 </script>
