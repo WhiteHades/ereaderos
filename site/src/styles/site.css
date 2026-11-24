@@ -43,3 +43,5 @@
 .sl-markdown-content .starlight-aside { --sl-color-asides-border: var(--ink); --sl-color-asides-text-accent: var(--ink); background: var(--paper-soft); border-color: var(--ink); }
 .sl-markdown-content .starlight-aside__title { color: var(--ink); }
 .note a { color: inherit; }
+.site-title { gap: 0.5rem; }
+.site-title img { block-size: 1.25rem; inline-size: auto; }
