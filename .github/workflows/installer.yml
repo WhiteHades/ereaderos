@@ -1,0 +1,42 @@
+# Builds the ereaderOS installer on macOS, which only a Mac can build, at the
+# Rune revision named in tools/installer/Cargo.toml, for releases and for each
+# pull request that changes it.
+name: installer
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['tools/installer/**', '.github/workflows/installer.yml']
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rune at the pinned revision, where the path dependency expects it
+        run: |
+          git clone --filter=blob:none https://github.com/anomalyco/rune "$GITHUB_WORKSPACE/../../reference/rune"
+          git -C "$GITHUB_WORKSPACE/../../reference/rune" checkout ac452a9c2b75c462c5eb1659024178f1fbbd416a
+      - name: Build for Apple silicon and Intel
+        working-directory: tools/installer
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          # The bundle Rune's scripts/mac-app.md describes, signed ad hoc: Finder opens it as an app.
+          app="ereaderOS Installer.app"
+          mkdir -p "$app/Contents/MacOS"
+          lipo -create -output "$app/Contents/MacOS/ereaderos-installer" target/aarch64-apple-darwin/release/ereaderos-installer target/x86_64-apple-darwin/release/ereaderos-installer
+          plutil -create xml1 "$app/Contents/Info.plist"
+          for kv in CFBundleName:"ereaderOS Installer" CFBundleDisplayName:"ereaderOS Installer" CFBundleIdentifier:org.ereaderos.installer \
+              CFBundleExecutable:ereaderos-installer CFBundlePackageType:APPL CFBundleShortVersionString:0.0.1 CFBundleVersion:1 LSMinimumSystemVersion:13.0; do
+            plutil -insert "${kv%%:*}" -string "${kv#*:}" "$app/Contents/Info.plist"
+          done
+          plutil -insert NSHighResolutionCapable -bool YES "$app/Contents/Info.plist"
+          codesign --force --sign - "$app"
+          ditto -c -k --keepParent "$app" ereaderos-installer-macos.zip
+          stat -f '%z B zipped' ereaderos-installer-macos.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ereaderos-installer-macos
+          path: tools/installer/ereaderos-installer-macos.zip
