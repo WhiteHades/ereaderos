@@ -38,7 +38,7 @@
  * about 1.2. Every cover is one 3:4 size in the same four columns on Home and
  * in the Library; the book being read is the one larger cover. Grays are the
  * panel's 16 levels (multiples of 0x11), so nothing dithers. */
-constexpr int M = 48, BAR = 96, NAV = 1312, HEAD = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5,
+constexpr int M = 48, BAR = 96, NAV = 1312, HEAD = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5, EDGE = 64,
     TAB = (UI_W - 32) / TABS, MAX_LIGHT = 24, LABEL_H = 64, ROW = 120,
     COVER_W = 180, COVER_H = 240, COLUMN = (UI_W - 2 * M - COVER_W) / 3, CAPTION_H = 56, SHELF_H = COVER_H + CAPTION_H,
     RADIUS = 16, CARD_RADIUS = 24, COVER_RADIUS = 8, HERO_W = 300, HERO_H = 400, KEYCAP = 112, KEYS_Y = UI_H - 4 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
@@ -48,10 +48,9 @@ static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, U
     FIELD = { M, BAR + HEAD + 8, UI_W - 2 * M, FIELD_H - 16 }, VIEW = { UI_W - M - 96, BAR, 120, HEAD },
     FILTER = { 0, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS }, SORT = { UI_W / 2, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS },
     DONE = { UI_W - 200, BAR, 200, HEAD }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
-    SHEET = { 16, BAR + 8, UI_W - 32, 640 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 664 }, CLOSE = { UI_W - 240, BAR + 8, 224, 96 },
-    DIMMER = { 56, BAR + 168, 96, 120 }, SLIDER = { 152, BAR + 168, UI_W - 304, 120 }, BRIGHTER = { UI_W - 152, BAR + 168, 96, 120 },
-    NIGHT = { 56, BAR + 296, UI_W - 112, 112 }, SLEEP_AFTER = { 56, BAR + 408, UI_W - 112, 112 },
-    SLEEP_NOW = { 56, BAR + 520, UI_W - 112, 112 },
+    SHEET = { 0, BAR, UI_W, 392 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 392 }, HANDLE = { 0, BAR + 344, UI_W, 48 },
+    DIMMER = { M - 16, BAR + 16, 96, 120 }, SLIDER = { M + 80, BAR + 16, UI_W - 2 * M - 160, 120 },
+    BRIGHTER = { UI_W - M - 80, BAR + 16, 96, 120 },
     DIALOG = { 136, 520, 800, 352 }, CANCEL = { 136, 752, 400, 120 }, CONFIRM = { 536, 752, 400, 120 };
 
 /* The interface size scales type and rows together; covers and bars keep
@@ -542,11 +541,16 @@ static size_t per_page(void)
     return tab == LIBRARY_TAB && grid && !searching ? 8 : (size_t)((list_bottom() - list_top()) / row_h());
 }
 static size_t pages(void) { return list.shown ? (list.shown + per_page() - 1) / per_page() : 1; }
+static struct ui_box shrink(struct ui_box b, int dx, int dy) { return (struct ui_box){ b.x + dx, b.y + dy, b.w - 2 * dx, b.h - 2 * dy }; }
+
 /* A cover with its progress and title under it, in column i % 4. */
 static struct ui_box cover_box(int y, size_t i) { return (struct ui_box){ M + (int)(i % 4) * COLUMN, y, COVER_W, SHELF_H }; }
 static struct ui_box cell(size_t i) { return cover_box(LIST_Y + 32 + (int)(i / 4) * (SHELF_H + 56), i); }
 static struct ui_box tab_box(int i) { return (struct ui_box){ 16 + i * TAB, NAV + 8, TAB, UI_H - NAV - 24 }; }
-static struct ui_box tab_tile(int i) { struct ui_box t = tab_box(i); return (struct ui_box){ t.x + t.w / 2 - 64, t.y + t.h / 2 - 32, 128, 64 }; }
+static struct ui_box tab_tile(int i) { struct ui_box t = tab_box(i); return (struct ui_box){ t.x + t.w / 2 - 72, t.y + 12, 144, t.h - 24 }; }
+/* Quick controls: four round toggles under the light slider. */
+static struct ui_box toggle_box(int i) { return (struct ui_box){ M + i * (UI_W - 2 * M) / 4, BAR + 152, (UI_W - 2 * M) / 4, 184 }; }
+static struct ui_box toggle_face(int i) { struct ui_box b = toggle_box(i); return (struct ui_box){ b.x + b.w / 2 - 52, b.y + 8, 104, 104 }; }
 
 /* Drawing */
 
@@ -1003,45 +1007,33 @@ static void draw_settings(void)
     }
 }
 
-/* An outline switch: filled with the knob on the right when on. */
-static void draw_switch(struct ui_box row_box, bool on)
-{
-    struct ui_box s = { row_box.x + row_box.w - 104, row_box.y + row_box.h / 2 - 28, 104, 56 };
-    ui_round(s, 28, on ? 0 : 0x99);
-    if (!on) ui_round((struct ui_box){ s.x + 3, s.y + 3, s.w - 6, s.h - 6 }, 25, 255);
-    ui_round((struct ui_box){ on ? s.x + s.w - 50 : s.x + 6, s.y + 6, 44, 44 }, 22, on ? 255 : 0x99);
-}
-
-/* Quick controls: a card under the status bar for light, night mode and sleep. */
+/* Quick controls hang from the status bar, as on a Kindle: the light, then
+ * round toggles for night mode, the sleep timer, sleep now and settings. */
 static void draw_sheet(void)
 {
+    static const char *const icons[] = { UI_MOON, UI_TIMER, UI_POWER, UI_GEAR };
     int level = light_level(), mid = SLIDER.y + SLIDER.h / 2;
     int knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / MAX_LIGHT;
-    char value[24];
-    light_text(level, value);
-    ui_round(SHEET, CARD_RADIUS, 0x99);
-    ui_round((struct ui_box){ SHEET.x + 2, SHEET.y + 2, SHEET.w - 4, SHEET.h - 4 }, CARD_RADIUS - 2, 255);
-    ui_text((struct ui_box){ 56, BAR + 8, 600, 96 }, "Quick controls", sz.title, UI_BOLD, UI_LEFT, 0, 1);
-    ui_text((struct ui_box){ CLOSE.x, CLOSE.y, CLOSE.w - 40, CLOSE.h }, "Close", sz.body, UI_REGULAR, UI_RIGHT, 0x33, 1);
-    ui_text((struct ui_box){ 56, BAR + 104, 600, 64 }, "Front light", sz.body, UI_REGULAR, UI_LEFT, 0, 1);
-    ui_text((struct ui_box){ UI_W - 256, BAR + 104, 200, 64 }, value, sz.body, UI_REGULAR, UI_RIGHT, 0x33, 1);
-    ui_text(DIMMER, UI_MINUS, sz.title, UI_ICON, UI_CENTER, 0, 1);
-    ui_text(BRIGHTER, UI_PLUS, sz.title, UI_ICON, UI_CENTER, 0, 1);
+    char sleep_after[24], names[4][24] = { "Night mode", "", "Sleep now", "Settings" };
+    sleep_text(sleep_after);
+    snprintf(names[1], sizeof names[1], "%s", setting("idle_minutes", 10) ? sleep_after : "No sleep");
+    ui_fill(SHEET, 255);
+    ui_fill((struct ui_box){ 0, SHEET.y + SHEET.h - 2, UI_W, 2 }, 0x99);
+    ui_text(DIMMER, UI_SUN_DIM, sz.title, UI_ICON, UI_CENTER, 0x33, 1);
+    ui_text(BRIGHTER, UI_SUN, sz.title + 8, UI_ICON, UI_CENTER, 0, 1);
     ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, SLIDER.w - 48, 8 }, 4, 0xcc);
     ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, knob - SLIDER.x - 24 + 4, 8 }, 4, 0);
     ui_round((struct ui_box){ knob - 22, mid - 22, 44, 44 }, 22, 0);
     ui_round((struct ui_box){ knob - 18, mid - 18, 36, 36 }, 18, 255);
-    ui_fill((struct ui_box){ 56, NIGHT.y, UI_W - 112, 1 }, 0xcc);
-    ui_text(NIGHT, "Night mode", sz.body, UI_REGULAR, UI_LEFT, 0, 1);
-    draw_switch(NIGHT, setting("dark", 0));
-    ui_fill((struct ui_box){ 56, SLEEP_AFTER.y, UI_W - 112, 1 }, 0xcc);
-    sleep_text(value);
-    ui_text(SLEEP_AFTER, "Sleep after", sz.body, UI_REGULAR, UI_LEFT, 0, 1);
-    ui_text((struct ui_box){ SLEEP_AFTER.x, SLEEP_AFTER.y, SLEEP_AFTER.w - 56, SLEEP_AFTER.h }, value, sz.body, UI_REGULAR, UI_RIGHT, 0x33, 1);
-    ui_text((struct ui_box){ UI_W - 104, SLEEP_AFTER.y, 48, SLEEP_AFTER.h }, UI_NEXT, sz.body, UI_ICON, UI_RIGHT, 0x77, 1);
-    ui_fill((struct ui_box){ 56, SLEEP_NOW.y, UI_W - 112, 1 }, 0xcc);
-    ui_text(SLEEP_NOW, "Sleep now", sz.body, UI_REGULAR, UI_LEFT, 0, 1);
-    ui_text((struct ui_box){ UI_W - 104, SLEEP_NOW.y, 48, SLEEP_NOW.h }, UI_MOON, sz.body, UI_ICON, UI_RIGHT, 0x33, 1);
+    for (int i = 0; i < 4; ++i) {
+        struct ui_box b = toggle_box(i), f = toggle_face(i);
+        bool on = i == 0 && setting("dark", 0);
+        ui_round(f, f.w / 2, on ? 0 : 0xcc);
+        if (!on) ui_round((struct ui_box){ f.x + 2, f.y + 2, f.w - 4, f.h - 4 }, f.w / 2 - 2, 255);
+        ui_text(f, icons[i], 44, UI_ICON, UI_CENTER, on ? 255 : 0, 1);
+        ui_text((struct ui_box){ b.x, f.y + f.h + 8, b.w, 48 }, names[i], sz.caption, UI_REGULAR, UI_CENTER, 0x22, 1);
+    }
+    ui_round((struct ui_box){ UI_W / 2 - 40, HANDLE.y + 20, 80, 8 }, 4, 0xaa);
 }
 
 /* A question before anything that cannot be undone. */
@@ -1105,16 +1097,24 @@ static void load(void)
 
 /* A tap acknowledged at once: a rounded border inside the target, in the
  * fast black and white mode. A target that spans the screen keeps the margins. */
-static bool press_shape(struct ui_touch t, struct ui_box hit, struct ui_box shape)
+static bool press_shape(struct ui_touch t, struct ui_box hit, struct ui_box shape, int radius)
 {
     if (t.gesture != UI_TAP || !ui_inside(hit, t.x, t.y)) return false;
     if (shape.w == UI_W) shape = (struct ui_box){ M / 2, shape.y + 4, UI_W - M, shape.h - 8 };
-    ui_frame(shape, 4, RADIUS, 0);
+    ui_frame(shape, 4, radius, 0);
     (void)ui_show(shape, UI_FAST);
     return true;
 }
 
-static bool press(struct ui_touch t, struct ui_box b) { return press_shape(t, b, b); }
+static bool press(struct ui_touch t, struct ui_box b) { return press_shape(t, b, b, RADIUS); }
+/* An icon or short label: a tile just around it. */
+static bool press_icon(struct ui_touch t, struct ui_box b) { return press_shape(t, b, shrink(b, 12, 16), RADIUS); }
+/* A cover: an outline that follows its rounded corners. */
+static bool press_cover(struct ui_touch t, struct ui_box hit, int x, int y, int w, int h)
+{
+    return press_shape(t, hit, (struct ui_box){ x - 8, y - 8, w + 16, h + 16 }, COVER_RADIUS + 8);
+}
+static bool press_key(struct ui_touch t, struct ui_box k) { return press_shape(t, k, (struct ui_box){ k.x + 6, k.y + 8, k.w - 12, k.h - 16 }, 12); }
 
 static bool hold(struct ui_touch t, struct ui_box b) { return t.gesture == UI_HOLD && ui_inside(b, t.x, t.y); }
 
@@ -1146,16 +1146,39 @@ static void delete_book(const struct item *it)
     (void)nftw(sidecar, forget, 8, FTW_DEPTH | FTW_PHYS);
 }
 
+static bool press_back(struct ui_touch t) { return press_shape(t, BACK, (struct ui_box){ M - 24, BAR + 24, 300, HEAD - 48 }, RADIUS); }
+
+/* A swipe from the left edge goes back one level, as on phones: a small
+ * arrow at the edge confirms it, then the page it returns to replaces it. */
+static bool go_back(void)
+{
+    bool nested = tab == FILES && strcmp(folder, LIBRARY);
+    if (!dialog && !sheet && !searching && details < 0 && settings_page == TOP && !nested) return false;
+    struct ui_box cue = { 0, UI_H / 2 - 56, 72, 112 };
+    ui_round((struct ui_box){ 0, cue.y, 72, cue.h }, RADIUS, 0);
+    ui_fill((struct ui_box){ 0, cue.y, RADIUS, cue.h }, 0);
+    ui_text((struct ui_box){ 8, cue.y, 56, cue.h }, UI_BACK, sz.title, UI_ICON, UI_CENTER, 255, 1);
+    (void)ui_show(cue, UI_FAST);
+    if (dialog) dialog = NO_DIALOG;
+    else if (sheet) sheet = false;
+    else if (searching) searching = false, page = 0, refine();
+    else if (details >= 0) details = -1;
+    else if (settings_page != TOP) settings_page = settings_page == STATUS_PAGE ? ADVANCED : TOP;
+    else { *strrchr(folder, '/') = '\0'; page = 0; load(); }
+    draw(BELOW);
+    return true;
+}
+
 static void on_dialog(struct ui_touch t)
 {
     char reply[64];
-    if (press(t, CONFIRM)) {
+    if (press_icon(t, CONFIRM)) {
         if (dialog == ASK_DELETE) { delete_book(&list.items[details]); details = -1; load(); }
         else {
             busy(dialog == ASK_RESTART ? "Restarting…" : "Powering off…");
             if (!ereaderos_request(dialog == ASK_RESTART ? "reboot" : "poweroff", reply, sizeof reply)) return;
         }
-    } else if (!press(t, CANCEL) && (t.gesture != UI_TAP || ui_inside(DIALOG, t.x, t.y))) return;
+    } else if (!press_icon(t, CANCEL) && (t.gesture != UI_TAP || ui_inside(DIALOG, t.x, t.y))) return;
     dialog = NO_DIALOG;
     draw(BODY_AREA);
 }
@@ -1165,7 +1188,7 @@ static void on_details(struct ui_touch t)
     const struct item *it = &list.items[details];
     const struct app *choices[4];
     size_t n = book_apps(it, choices);
-    if (press(t, BACK)) { details = -1; draw(BODY_AREA); return; }
+    if (press_back(t)) { details = -1; draw(BODY_AREA); return; }
     for (size_t i = 0; i < n; ++i)
         if (press(t, action((int)i))) { open_book(it, choices[i]); return; }
     if (press(t, action((int)n))) { dialog = ASK_DELETE; draw(BODY_AREA); }
@@ -1181,14 +1204,14 @@ static void show_details(uint32_t index)
 static void on_keys(struct ui_touch t)
 {
     size_t n = strlen(query);
-    if (press(t, DONE)) { searching = false; page = 0; refine(); draw(BELOW); return; }
-    if (press(t, ERASE)) { if (n) query[n - 1] = '\0'; }
-    else if (press(t, SPACE)) { if (n + 1 < sizeof query) strcat(query, " "); }
+    if (press_icon(t, DONE)) { searching = false; page = 0; refine(); draw(BELOW); return; }
+    if (press_key(t, ERASE)) { if (n) query[n - 1] = '\0'; }
+    else if (press_shape(t, SPACE, (struct ui_box){ 160, SPACE.y + 8, UI_W - 320, SPACE.h - 24 }, 12)) { if (n + 1 < sizeof query) strcat(query, " "); }
     else {
         bool hit = false;
         for (int r = 0; r < 3 && !hit; ++r)
             for (int i = 0; key_rows[r][i] && !hit; ++i)
-                if ((hit = press(t, key_box(r, i))) && n + 1 < sizeof query) query[n] = key_rows[r][i], query[n + 1] = '\0';
+                if ((hit = press_key(t, key_box(r, i))) && n + 1 < sizeof query) query[n] = key_rows[r][i], query[n + 1] = '\0';
         if (!hit) {
             for (size_t i = 0; i < list.shown && (int)i < (KEYS_Y - list_top()) / row_h(); ++i)
                 if (press(t, row((int)i))) { open_book(&list.items[list.view[i]], nullptr); return; }
@@ -1203,8 +1226,8 @@ static void on_keys(struct ui_touch t)
 /* Swipes and the pager turn pages; returns true when the touch was one. */
 static bool on_pages(struct ui_touch t)
 {
-    bool paged = pages() > 1, forward = t.gesture == UI_LEFT_SWIPE || (paged && press(t, NEXT)),
-         back = t.gesture == UI_RIGHT_SWIPE || (paged && press(t, PREVIOUS));
+    bool paged = pages() > 1, forward = t.gesture == UI_LEFT_SWIPE || (paged && press_icon(t, NEXT)),
+         back = t.gesture == UI_RIGHT_SWIPE || (paged && press_icon(t, PREVIOUS));
     if (!forward && !back) return false;
     if (forward && page + 1 < pages()) ++page;
     else if (back && page) --page;
@@ -1218,14 +1241,14 @@ static void on_library(struct ui_touch t)
     if (searching) { on_keys(t); return; }
     if (on_pages(t)) return;
     if (press(t, FIELD)) { searching = true; *query = '\0'; page = 0; refine(); draw(BELOW); return; }
-    if (press(t, FILTER)) { shelf = (enum shelf)((shelf + 1) % 4); page = 0; refine(); draw(BODY_AREA); return; }
-    if (press(t, VIEW)) { grid = !grid; set_setting("library_grid", grid); page = 0; draw(BODY_AREA); return; }
-    if (press(t, SORT)) { order = (enum order)((order + 1) % 3); page = 0; refine(); draw(BODY_AREA); return; }
+    if (press_shape(t, FILTER, (struct ui_box){ M - 16, FILTER.y + 8, 340, FILTER.h - 16 }, RADIUS)) { shelf = (enum shelf)((shelf + 1) % 4); page = 0; refine(); draw(BODY_AREA); return; }
+    if (press_icon(t, VIEW)) { grid = !grid; set_setting("library_grid", grid); page = 0; draw(BODY_AREA); return; }
+    if (press_shape(t, SORT, (struct ui_box){ UI_W - M - 260, SORT.y + 8, 276, SORT.h - 16 }, RADIUS)) { order = (enum order)((order + 1) % 3); page = 0; refine(); draw(BODY_AREA); return; }
     size_t first = page * per_page();
     for (size_t i = first; i < list.shown && i < first + per_page(); ++i) {
         struct ui_box b = grid ? cell(i - first) : row((int)(i - first));
         if (hold(t, b)) { show_details(list.view[i]); return; }
-        if (press(t, b)) { open_book(&list.items[list.view[i]], nullptr); return; }
+        if (grid ? press_cover(t, b, b.x, b.y, COVER_W, COVER_H) : press(t, b)) { open_book(&list.items[list.view[i]], nullptr); return; }
     }
 }
 
@@ -1256,7 +1279,7 @@ static void on_settings(struct ui_touch t)
     char reply[64];
     struct entry e[10];
     size_t n = settings_entries(e);
-    if (settings_page != TOP && press(t, BACK)) { settings_page = settings_page == STATUS_PAGE ? ADVANCED : TOP; draw(BODY_AREA); return; }
+    if (settings_page != TOP && press_back(t)) { settings_page = settings_page == STATUS_PAGE ? ADVANCED : TOP; draw(BODY_AREA); return; }
     for (size_t i = 0; i < n; ++i) {
         if (e[i].act <= INFO || !press(t, entry_box(e, n, i))) continue;
         switch (e[i].act) {
@@ -1296,15 +1319,20 @@ static void on_sheet(struct ui_touch t)
 {
     char reply[64];
     int level = light_level();
-    if (press(t, DIMMER)) level -= 1;
-    else if (press(t, BRIGHTER)) level += 1;
+    if (t.gesture == UI_UP_SWIPE || (t.gesture == UI_TAP && ui_inside(HANDLE, t.x, t.y)) || (t.gesture == UI_TAP && !ui_inside(SHEET, t.x, t.y))) {
+        sheet = false;
+        draw(BODY_AREA);
+        return;
+    }
+    if (press_shape(t, DIMMER, shrink(DIMMER, 0, 12), RADIUS)) level -= 1;
+    else if (press_shape(t, BRIGHTER, shrink(BRIGHTER, 0, 12), RADIUS)) level += 1;
     else if (t.gesture == UI_TAP && ui_inside(SLIDER, t.x, t.y))
         level = ((t.x - SLIDER.x - 24) * MAX_LIGHT + (SLIDER.w - 48) / 2) / (SLIDER.w - 48);
-    else if (press(t, NIGHT)) { flip("dark", 0); apply_settings(); draw(SCREEN); return; }
-    else if (press(t, SLEEP_AFTER)) { next_sleep(); draw(SHEET); return; }
-    else if (press(t, SLEEP_NOW)) { sheet = false; draw(BODY_AREA); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
-    else if (!press(t, CLOSE) && t.gesture == UI_TAP && ui_inside(SHEET, t.x, t.y)) return;
-    else { sheet = false; draw(BODY_AREA); return; }
+    else if (press_shape(t, toggle_box(0), toggle_face(0), 52)) { flip("dark", 0); apply_settings(); draw(SCREEN); return; }
+    else if (press_shape(t, toggle_box(1), toggle_face(1), 52)) { next_sleep(); draw(SHEET); return; }
+    else if (press_shape(t, toggle_box(2), toggle_face(2), 52)) { sheet = false; draw(BODY_AREA); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
+    else if (press_shape(t, toggle_box(3), toggle_face(3), 52)) { sheet = false; details = -1; tab = SETTINGS; settings_page = TOP; load(); draw(BELOW); return; }
+    else return;
     set_light(level < 0 ? 0 : level > MAX_LIGHT ? MAX_LIGHT : level);
     draw(SHEET);
 }
@@ -1316,11 +1344,11 @@ static void on_home(struct ui_touch t)
     bool reading;
     size_t n = recent_books(books, &lead, &reading);
     if (hold(t, HERO)) { show_details(lead); return; }
-    if (press(t, HERO)) { open_book(&list.items[lead], nullptr); return; }
+    if (press_cover(t, HERO, M, HERO.y, HERO_W, HERO_H)) { open_book(&list.items[lead], nullptr); return; }
     for (size_t i = 0; i < n; ++i) {
         struct ui_box b = cover_box(SHELF_Y + LABEL_H + 8, i);
         if (hold(t, b)) { show_details(books[i]); return; }
-        if (press(t, b)) { open_book(&list.items[books[i]], nullptr); return; }
+        if (press_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { open_book(&list.items[books[i]], nullptr); return; }
     }
 }
 
@@ -1328,11 +1356,16 @@ static void on_touch(struct ui_touch t)
 {
     if (dialog) { on_dialog(t); return; }
     if (sheet) { on_sheet(t); return; }
-    if (!searching && (press(t, STATUS) || (t.gesture == UI_DOWN_SWIPE && t.y < 300))) { sheet = true; draw(OPEN_SHEET); return; }
+    if (t.gesture == UI_RIGHT_SWIPE && t.x < EDGE && go_back()) return;
+    if (!searching && ((t.gesture == UI_TAP && ui_inside(STATUS, t.x, t.y)) || (t.gesture == UI_DOWN_SWIPE && t.y < 300))) {
+        sheet = true;
+        draw(OPEN_SHEET);
+        return;
+    }
     if (!searching && t.gesture == UI_TAP && ui_inside(NAVBAR, t.x, t.y)) {
         int next = (t.x - 16) / TAB;
         next = next < 0 ? 0 : next >= TABS ? TABS - 1 : next;
-        (void)press_shape(t, NAVBAR, tab_tile(next));
+        (void)press_shape(t, NAVBAR, tab_tile(next), RADIUS);
         if (next == LIBRARY_TAB && tab == LIBRARY_TAB) shelf = ALL;
         tab = (enum tab)next;
         page = 0;
