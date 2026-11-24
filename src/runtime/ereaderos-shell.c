@@ -76,7 +76,7 @@ enum kind : uint8_t { FOLDER, BOOK, OTHER };
 enum shelf : uint8_t { ALL, READING, NEW, FINISHED };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
 enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE };
-enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE };
+enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE };
 struct item { uint32_t path, title, detail; int16_t progress; enum kind kind; uint8_t format; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
 
@@ -1208,7 +1208,7 @@ static void draw_details(void)
 enum act : uint8_t {
     SECTION, INFO, TEXT_SIZE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN,
     WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
-    REFRESH, RESTART, POWER_OFF, NIGHT_MODE, WIFI_SWITCH, RECEIVE_SWITCH, /* the last three are switches */
+    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, NIGHT_MODE, WIFI_SWITCH, RECEIVE_SWITCH, /* the last three are switches */
 };
 struct entry { const char *name; enum act act; uint8_t arg; char value[48]; };
 static bool is_switch(enum act a) { return a >= NIGHT_MODE; }
@@ -1307,6 +1307,7 @@ static size_t settings_entries(struct entry e[14])
         ROW_OF("System", SECTION);
         ROW_OF("Restart", RESTART);
         ROW_OF("Power off", POWER_OFF);
+        ROW_OF("Return to Kindle software", KINDLE_SOFTWARE);
         break;
     case STATUS_PAGE: {
         struct sysinfo si;
@@ -1436,11 +1437,11 @@ static void draw_sheet(void)
 static void draw_dialog(void)
 {
     static const char *const titles[] = { "", "Restart ereaderOS?", "Power off?", "Delete this book?", "Forget this network?",
-                                          "Receive books?" },
+                                          "Receive books?", "Return to Kindle software?" },
         *const notes[] = { "", "Your reading position is saved.", "Press the power button to turn it on again.",
                            "Its notes, highlights and reading position go with it.", "You will need its password to join it again.",
-                           receive_note },
-        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept" };
+                           receive_note, "ereaderOS stays installed. To come back, open KUAL and choose Start ereaderOS." },
+        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept", "Return" };
     ui_round(DIALOG, CARD_RADIUS, 0x88);
     ui_round((struct ui_box){ DIALOG.x + 2, DIALOG.y + 2, DIALOG.w - 4, DIALOG.h - 4 }, CARD_RADIUS - 2, 255);
     ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 40, DIALOG.w - 80, 64 }, titles[dialog], sz.title, UI_BOLD, UI_CENTER, 0, 1);
@@ -1644,8 +1645,9 @@ static void on_dialog(struct ui_touch t)
             wifi_refresh();
         }
         else {
-            busy(dialog == ASK_RESTART ? "Restarting…" : "Powering off…");
-            if (!ereaderos_request(dialog == ASK_RESTART ? "reboot" : "poweroff", reply, sizeof reply)) return;
+            static const char *const requests[] = { [ASK_RESTART] = "reboot", [ASK_POWER_OFF] = "poweroff", [ASK_KINDLE] = "kindle-software" };
+            busy(dialog == ASK_POWER_OFF ? "Powering off…" : "Restarting…");
+            if (!ereaderos_request(requests[dialog], reply, sizeof reply) && strcmp(reply, "failed")) return;
         }
     } else if (!press_icon(t, CANCEL) && (t.gesture != UI_TAP || ui_inside(DIALOG, t.x, t.y))) return;
     dialog = NO_DIALOG;
@@ -1841,6 +1843,7 @@ static void on_settings(struct ui_touch t)
         case REFRESH: draw(SCREEN); return;
         case RESTART: dialog = ASK_RESTART; break;
         case POWER_OFF: dialog = ASK_POWER_OFF; break;
+        case KINDLE_SOFTWARE: dialog = ASK_KINDLE; break;
         default: break;
         }
         draw(BODY_AREA);

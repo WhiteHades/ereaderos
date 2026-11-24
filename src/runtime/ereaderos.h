@@ -34,8 +34,11 @@ int ereaderos_config_set(const char *key, const char *value);
 /* A/B boot: the kernel command line names a trial slot until it is confirmed. */
 bool ereaderos_boot_is_trial(void);
 int ereaderos_boot_confirm(void);
-int ereaderos_boot_env_update(const char *assignments);
+/* create: start an environment when none is saved; the assignments must then be complete. */
+int ereaderos_boot_env_update(const char *assignments, bool create);
 int ereaderos_boot_env_get(const char *name, char *value, size_t size);
+/* One field of IDME, the factory data, read only; 0 when found. */
+int ereaderos_idme_get(const char *name, char *value, size_t size);
 /* Set while a trial boot ran; seen again by a normal boot, it means the trial failed. */
 #define EREADEROS_RECOVERED EREADEROS_RUN "/recovered"
 
