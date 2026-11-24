@@ -40,7 +40,7 @@ int ui_open(void)
     if (state.screen_width != UI_W || state.screen_height != UI_H || state.bpp != 8 ||
         fbink_add_ot_font(FONTS "noto/NotoSans-Regular.ttf", FNT_REGULAR) < 0 ||
         fbink_add_ot_font(FONTS "noto/NotoSans-Bold.ttf", FNT_BOLD) < 0 ||
-        fbink_add_ot_font(FONTS "nerdfonts/symbols.ttf", FNT_ITALIC) < 0 ||
+        fbink_add_ot_font("/usr/share/ereaderos/ereaderos-icons.ttf", FNT_ITALIC) < 0 ||
         !(px = fbink_get_fb_pointer(fb, &size)) || size < stride * UI_H) goto fail;
     return 0;
 fail:
