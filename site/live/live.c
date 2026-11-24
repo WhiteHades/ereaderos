@@ -15,14 +15,14 @@ enum { BOOKS = 10 };
 static struct { const char *name, *title, *author; int size, page, pages, finished; } books[BOOKS] = {
     { "Frankenstein - Mary Shelley", "Frankenstein", "Mary Shelley", 685768, 4, 379, 0 },
     { "Dracula - Bram Stoker", "Dracula", "Bram Stoker", 634014, 2, 720, 0 },
-    { "Moby Dick - Herman Melville", "Moby Dick", "Herman Melville", 1165515, 0, 1106, 0 },
-    { "Mrs Dalloway - Virginia Woolf", "Mrs Dalloway", "Virginia Woolf", 756229, 0, 317, 0 },
-    { "Pride and Prejudice - Jane Austen", "Pride and Prejudice", "Jane Austen", 831931, 0, 570, 0 },
-    { "The Adventures of Sherlock Holmes - Arthur Conan Doyle", "The Adventures of Sherlock Holmes", "Arthur Conan Doyle", 742061, 0, 507, 0 },
-    { "The Great Gatsby - F. Scott Fitzgerald", "The Great Gatsby", "F. Scott Fitzgerald", 442435, 0, 236, 0 },
-    { "The Picture of Dorian Gray - Oscar Wilde", "The Picture of Dorian Gray", "Oscar Wilde", 634140, 0, 392, 0 },
-    { "The Time Machine - H. G. Wells", "The Time Machine", "H. G. Wells", 535522, 0, 160, 0 },
-    { "Treasure Island - Robert Louis Stevenson", "Treasure Island", "Robert Louis Stevenson", 720592, 0, 331, 0 },
+    { "Moby Dick - Herman Melville", "Moby Dick", "Herman Melville", 1165515, 0, 1088, 0 },
+    { "Mrs Dalloway - Virginia Woolf", "Mrs Dalloway", "Virginia Woolf", 756229, 0, 291, 0 },
+    { "Pride and Prejudice - Jane Austen", "Pride and Prejudice", "Jane Austen", 831931, 0, 604, 0 },
+    { "The Adventures of Sherlock Holmes - Arthur Conan Doyle", "The Adventures of Sherlock Holmes", "Arthur Conan Doyle", 742061, 0, 488, 0 },
+    { "The Great Gatsby - F. Scott Fitzgerald", "The Great Gatsby", "F. Scott Fitzgerald", 442435, 0, 250, 0 },
+    { "The Picture of Dorian Gray - Oscar Wilde", "The Picture of Dorian Gray", "Oscar Wilde", 634140, 0, 373, 0 },
+    { "The Time Machine - H. G. Wells", "The Time Machine", "H. G. Wells", 535522, 0, 158, 0 },
+    { "Treasure Island - Robert Louis Stevenson", "Treasure Island", "Robert Louis Stevenson", 720592, 0, 339, 0 },
 };
 static const uint8_t jpegs[] = {
 #embed "assets/covers.bin"

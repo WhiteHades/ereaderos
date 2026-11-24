@@ -16,7 +16,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   const canvas = screen.querySelector('canvas')!;
   const ctx = canvas.getContext('2d', { alpha: false })!;
   let os: Live | null = null, module: Promise<WebAssembly.Module> | null = null, ready: Promise<void> | null = null;
-  let image: ImageData | null = null, off = false, light = -1;
+  let image: ImageData | null = null, off = false, light = -1, pictured = false;
   let reading: { book: number; page: number; menu: boolean } | null = null;
   const idle = () => new Promise<void>((r) => ('requestIdleCallback' in window ? requestIdleCallback(() => r(), { timeout: 300 }) : setTimeout(r, 16)));
 
@@ -27,6 +27,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   };
   const flush = () => {
     if (!os) return;
+    if (pictured) { pictured = false; image = null; os.live_size(canvas.width, canvas.height); } // a picture covered the panel
     const n = os.live_changed(os.live_boxes());
     if (n) {
       const boxes = new Int32Array(os.memory.buffer, os.live_boxes(), n * 4), at = os.live_pixels();
@@ -44,6 +45,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     return img;
   };
   const paint = (img: HTMLImageElement) => {
+    pictured = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     if (os!.live_dark()) { // as the panel does it
@@ -80,7 +82,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     await idle();
     next.live_home();
     canvas.width = w; canvas.height = h;
-    os = next; image = null; light = -1;
+    os = next; image = null; light = -1; pictured = false;
     flush();
     screen.classList.add('on');
     hint.textContent = CUE;
