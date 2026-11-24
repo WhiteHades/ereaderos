@@ -6,9 +6,9 @@ CFLAGS ?= -O2
 C23 = -std=c23 -Wall -Wextra -Werror -pedantic -D_GNU_SOURCE $(CFLAGS)
 FBINK ?= /usr
 
-APPLETS = ereaderosd ereaderosctl ereaderos-home ereaderos-device-profile
+APPLETS = ereaderosd ereaderosctl ereaderos-home ereaderos-localsend ereaderos-device-profile
 SOURCES = ereaderos-main.c ereaderos-daemon.c ereaderos-ctl.c ereaderos-system.c \
-	ereaderos-shell.c ereaderos-ui.c \
+	ereaderos-shell.c ereaderos-localsend.c ereaderos-ui.c \
 	ereaderos-device-profile-cli.c $(LIBRARY_SOURCES)
 LIBRARY_SOURCES = ereaderos-frontlight.c ereaderos-hardware.c ereaderos-device-profile.c ereaderos-config.c
 
@@ -31,6 +31,7 @@ install: all
 		install -D -m 0644 ereaderos-$$lua.lua $(DESTDIR)/usr/share/ereaderos/ereaderos-$$lua.lua; done
 	install -D -m 0644 ereaderos-terminal.profile $(DESTDIR)/etc/ereaderos-terminal.profile
 	install -D -m 0755 ereaderos-boot $(DESTDIR)/usr/bin/ereaderos-boot
+	install -D -m 0644 udhcpd.conf $(DESTDIR)/etc/udhcpd.conf
 	mkdir -p $(DESTDIR)/mnt/us
 
 clean:

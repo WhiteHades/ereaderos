@@ -14,6 +14,7 @@
 int ereaderos_daemon_main(int argc, char **argv);
 int ereaderos_ctl_main(int argc, char **argv);
 int ereaderos_home_main(int argc, char **argv);
+int ereaderos_localsend_main(int argc, char **argv);
 int ereaderos_device_profile_main(int argc, char **argv);
 
 uint64_t ereaderos_now_ms(void);

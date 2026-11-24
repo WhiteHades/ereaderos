@@ -14,7 +14,7 @@ def ssh_args():
     for interface in Path("/sys/class/net").iterdir():
         try:
             if ((interface / "address").read_text().strip() == "ee:49:00:00:00:00"
-                    and (interface / "device/driver").resolve(strict=True).name == "cdc_ether"):
+                    and (interface / "device/driver").resolve(strict=True).name in ("cdc_ncm", "cdc_ether")):
                 interfaces.append(interface.name)
         except OSError:
             continue
