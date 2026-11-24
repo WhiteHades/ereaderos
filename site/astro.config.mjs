@@ -1,16 +1,15 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
-// SITE_URL is set where the site is built for the public; nothing here names the address.
 export default defineConfig({
-  site: process.env.SITE_URL ?? 'http://localhost:4321',
+  site: 'https://ereaderos.org',
   integrations: [
     starlight({
       title: 'ereaderOS',
       description: 'A quiet, fast, open reading system for e-readers.',
       favicon: '/favicon.svg',
       customCss: ['./src/styles/tokens.css', './src/styles/site.css'],
-      components: { Head: './src/components/Head.astro', Footer: './src/components/Footer.astro' },
+      components: { Head: './src/components/Head.astro', Footer: './src/components/Footer.astro', Hero: './src/components/Hero.astro' },
       head: [
         { tag: 'meta', attrs: { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#fbfbfa' } },
         { tag: 'meta', attrs: { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#151515' } },

@@ -7,17 +7,20 @@ The installer on the Kindle writes each step to `ereaderos-install.log` at the t
 
 ## The installer on the Kindle stopped
 
-It changes nothing when it stops.
+A check in steps 1 and 2 stops before anything changes. A later step that stops leaves the factory software starting as before.
 
 | Message | What to do |
 | --- | --- |
 | this is not a Kindle Paperwhite 4 (10th generation). | Only this Kindle is supported for now. |
 | the 4G model is not supported yet. | Only the Wi-Fi model is supported. |
+| this Kindle software has no idme tool. | Update the Kindle software, jailbreak again, then install again. |
 | charge to at least 40% first. | Charge, then install again. |
 | the download is incomplete. Copy it to the Kindle again. | Download again, then copy the `extensions` folder again. |
 | free ... MB on the Kindle first. | Remove books you do not need. |
 | the Kindle system partition is full. | Restart the Kindle, then install again. |
 | the backup failed. / copying ... failed. | Restart the Kindle, then install again. |
+| the start files did not copy correctly. | Restart the Kindle, then install again. |
+| writing the start settings failed. / selecting the start mode failed. | Restart the Kindle, then install again. The factory software starts until then. |
 
 ## The installer on the computer
 

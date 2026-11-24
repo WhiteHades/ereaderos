@@ -1,13 +1,29 @@
 ---
 title: "Build from source"
-description: "One command, no root."
+description: "The inputs, then one command, no root."
 ---
+
+A build runs on a Linux computer. It needs these host tools: `clang` 23, `make`, `fakeroot`, `dtc`, `rsync`, `xz`, `zstd`, `cpio`, `depmod`, `mkfs.erofs` and `qemu-arm-static`.
+
+## Inputs
+
+Put each one in `build/` of your checkout:
+
+| Input | Where |
+| --- | --- |
+| Linux 7.3.6 source from kernel.org | `build/downloads/linux/linux-7.3.6.tar.xz` |
+| Buildroot 2025.02.18 | `build/buildroot-2025.02.18` |
+| The `arm-kindlehf-linux-gnueabihf` sysroot from KOReader's `koreader/kokindle` image (GCC, glibc 2.20), with `clang` 23 as its compiler | `build/c23-toolchain-v2/arm-kindlehf-linux-gnueabihf` |
+
+Buildroot downloads the rest into `build/downloads` on the first build.
+
+## Build
 
 ```sh
 scripts/release.sh my1
 ```
 
-This builds the Linux kernel, the Buildroot system and the images into `build/kindle-paperwhite-4/release/my1`. It needs a Linux computer.
+This builds the Linux kernel, the Buildroot system and the images into `build/kindle-paperwhite-4/release/my1`.
 
 ```sh
 scripts/install.sh my1    # on a connected Kindle, as a trial

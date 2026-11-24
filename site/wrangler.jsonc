@@ -2,5 +2,6 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "ereaderos-site",
   "compatibility_date": "2026-11-24",
+  "routes": [{ "pattern": "ereaderos.org", "custom_domain": true }, { "pattern": "www.ereaderos.org", "custom_domain": true }],
   "assets": { "directory": "./dist", "not_found_handling": "404-page", "html_handling": "auto-trailing-slash" }
 }

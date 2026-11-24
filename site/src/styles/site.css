@@ -9,7 +9,6 @@
 
 /* ---- front page ---- */
 [data-has-hero] .page { --sl-content-width: 72rem; }
-[data-has-hero] .hero { display: none; }
 [data-has-hero] .content-panel { border: 0; }
 [data-has-hero] .sl-container { max-inline-size: min(72rem, 100%); }
 .front { display: grid; row-gap: var(--space-xl); }

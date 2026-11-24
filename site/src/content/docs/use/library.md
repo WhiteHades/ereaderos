@@ -15,6 +15,6 @@ Hold a cover to open it.
 - **Collections** puts the book in one or more collections. Hold a collection to delete it; its books stay.
 - **Mark as finished** or **Mark as reading**.
 - **Notes and highlights** lists them. **Save** writes them as Markdown to `ereaderos/notes`.
-- **Delete book** removes the book with its notes and position, after it asks.
+- **Delete book** removes the book with its notes and position, after it asks. Notes you saved to `ereaderos/notes` stay.
 
 Collections, marks and notes are KOReader's own, so both always agree.

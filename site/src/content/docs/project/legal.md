@@ -9,7 +9,7 @@ ereaderOS is an independent, free and open source project. It is not affiliated 
 
 ## What is not here
 
-- ereaderOS contains no Amazon software, firmware, fonts or artwork.
+- ereaderOS contains no Amazon apps, proprietary firmware, fonts or artwork. Its display driver builds from the GPL source Amazon published for this Kindle.
 - It does not remove copy protection and does not open protected books.
 - It does not include, provide or explain a way to gain access to a device. Access is the owner's choice, and the law differs by country.
 - Files that belong to a device, such as its screen waveform, are read on that device and never distributed.
@@ -21,12 +21,12 @@ ereaderOS is an independent, free and open source project. It is not affiliated 
 | ereaderOS runtime and interface | GPL-3.0-or-later |
 | ereaderOS hooks in KOReader | AGPL-3.0-or-later |
 | KOReader | AGPL-3.0 |
-| Linux and its drivers | GPL-2.0 |
+| Linux and its drivers, including the display driver source Amazon published | GPL-2.0 |
 | FBInk | GPL-3.0-or-later |
 | BusyBox, Buildroot recipes | GPL-2.0 |
 | OpenSSL | Apache-2.0 |
 | Wi-Fi radio firmware from linux-firmware | Redistributable, its own terms |
-| Noto and JetBrains Mono fonts; Allo on this site | SIL OFL 1.1 |
+| Noto and JetBrains Mono fonts; Allo on this site | SIL OFL 1.1: [Allo](/licenses/allo-OFL.txt), [JetBrains Mono](/licenses/jetbrains-mono-OFL.txt) |
 | Lucide icons | ISC |
 
 The source for every release is published with it.
