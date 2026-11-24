@@ -178,7 +178,9 @@ int notes_load(const char *book)
     note_text = room ? malloc(room) : nullptr;
     while (note_text && (p = memmem(p + 1, (size_t)(end - p - 1), "\n        [", 10))) {
         const char *close = memmem(p, (size_t)(end - p), "\n        }", 10);
-        if (!close) goto broken;
+        /* An entry closes before the next one opens, or the list is damaged. */
+        const char *next = memmem(p + 1, (size_t)(end - p - 1), "\n        [", 10);
+        if (!close || (next && next < close)) goto broken;
         const char *from = p;
         p = close;
         if (!memmem(from, (size_t)(close - from), drawer, sizeof drawer - 1)) continue;
@@ -214,15 +216,17 @@ size_t notes_list(const struct note **out) { *out = notes; return note_count; }
  * its notes in notes/documents/a/Book.epub.md, so no two books share a file. */
 int notes_save(const char *book, const char *title, const char *author)
 {
-    char path[4200], next[4210];
+    char path[4200], next[4220];
     const char *own = strncmp(book, "/mnt/us/", 8) ? book + (*book == '/') : book + 8;
-    if (snprintf(path, sizeof path, NOTES_DIR "/%s.md", own) >= (int)sizeof path || strstr(own, "..")) return -1;
+    if (snprintf(path, sizeof path, NOTES_DIR "/%s.md", own) >= (int)sizeof path) return -1;
+    for (const char *part = own; part; part = strchr(part, '/') ? strchr(part, '/') + 1 : nullptr)
+        if (!strncmp(part, "..", 2) && (part[2] == '/' || !part[2])) return -1; /* never above the notes folder */
     for (char *slash = strchr(path + 1, '/'); slash; slash = strchr(slash + 1, '/')) {
         *slash = 0;
         (void)mkdir(path, 0755);
         *slash = '/';
     }
-    snprintf(next, sizeof next, "%s.new", path);
+    snprintf(next, sizeof next, "%s.ereaderos-save", path);
     FILE *f = note_count ? fopen(next, "we") : nullptr;
     if (!f) return -1;
     fprintf(f, "# %s\n\n%s%s", title, author, *author ? "\n\n" : "");

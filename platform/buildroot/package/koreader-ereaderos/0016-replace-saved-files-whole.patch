@@ -1,41 +1,43 @@
 --- a/koreader/frontend/luasettings.lua
 +++ b/koreader/frontend/luasettings.lua
-@@ -3,6 +3,7 @@
- ]]
- 
- local dump = require("dump")
-+local ffiutil = require("ffi/util")
- local lfs = require("libs/libkoreader-lfs")
- local logger = require("logger")
- local util = require("util")
-@@ -259,8 +260,10 @@
+@@ -259,8 +259,19 @@
          -- that the OS may have itself sync'ed that file content in the meantime.
          local mtime = lfs.attributes(file, "modification")
          if mtime < os.time() - 60 then
 -            os.rename(file, file .. ".old")
 -            directory_updated = true -- fsync directory content
-+            -- A copy, not a rename: the file stays in place until the new one replaces it whole.
-+            if ffiutil.copyFile(file, file .. ".old") == nil then
++            -- A copy, not a rename: the file stays in place until the new one
++            -- replaces it whole, and the last backup stays until this one is whole.
++            local next = file .. ".old.ereaderos-save"
++            local from, to = io.open(file, "rb"), io.open(next, "wb")
++            local data = from and from:read("*a")
++            local ok = data and to and to:write(data) and true
++            if from then from:close() end
++            if to then ok = to:close() and ok end
++            if ok and os.rename(next, file .. ".old") then
 +                directory_updated = true -- fsync directory content
++            else
++                os.remove(next)
 +            end
          end
      end
      return directory_updated
 --- a/koreader/frontend/util.lua
 +++ b/koreader/frontend/util.lua
-@@ -1144,7 +1144,10 @@
+@@ -1144,7 +1144,11 @@
          local t = { "-- ", filepath, "\nreturn ", data, "\n" }
          data = table.concat(t)
      end
 -    local file, err = io.open(filepath, "wb")
-+    -- Every save is written beside the file and takes its place whole, so an
-+    -- interrupted save leaves the previous file; force_flush makes it durable.
-+    local target = filepath .. ".new"
++    -- Every save is written beside the file, under a name only this writer
++    -- uses, and takes its place whole: an interrupted save leaves the previous
++    -- file, and no file of the owner's is touched. force_flush makes it durable.
++    local target = filepath .. ".ereaderos-save"
 +    local file, err = io.open(target, "wb")
      if not file then
          return nil, err
      end
-@@ -1155,12 +1158,17 @@
+@@ -1155,12 +1159,17 @@
      end
      -- Close exactly once, even after a write or sync error. Keep the first error.
      local closed, close_err = file:close()
