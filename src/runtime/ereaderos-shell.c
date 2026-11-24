@@ -466,6 +466,8 @@ static void set_setting(const char *key, int value)
     (void)ereaderos_config_set(key, text);
 }
 
+static void flip(const char *key, int fallback) { set_setting(key, !setting(key, fallback)); }
+
 static const unsigned sleep_steps[] = { 0, 2, 5, 10, 15, 30, 60 };
 
 /* Steps through the choices and wraps from an hour back to never. */
@@ -1239,7 +1241,7 @@ static void on_settings(struct ui_touch t)
         if (e[i].act <= INFO || !press(t, entry_box(e, n, i))) continue;
         switch (e[i].act) {
         case TEXT_SIZE: set_setting("interface_size", (setting("interface_size", 0) + 1) % 3); apply_settings(); page = 0; draw(SCREEN); return;
-        case NIGHT_MODE: set_setting("dark", !setting("dark", 0)); apply_settings(); draw(SCREEN); return;
+        case NIGHT_MODE: flip("dark", 0); apply_settings(); draw(SCREEN); return;
         case LIGHT: sheet = true; draw(OPEN_SHEET); return;
         case SLEEP_PAGE: settings_page = SLEEP; break;
         case TIME_PAGE: settings_page = TIME; break;
@@ -1247,7 +1249,7 @@ static void on_settings(struct ui_touch t)
         case ADVANCED_PAGE: settings_page = ADVANCED; break;
         case STATUS_OPEN: settings_page = STATUS_PAGE; break;
         case SLEEP_STEP: next_sleep(); break;
-        case SLEEP_SCREEN: set_setting("sleep_cover", !setting("sleep_cover", 1)); break;
+        case SLEEP_SCREEN: flip("sleep_cover", 1); break;
         case SLEEP_NOW_ACT: (void)ereaderos_request("sleep", reply, sizeof reply); return;
         case ZONE_EARLIER:
         case ZONE_LATER:
@@ -1278,7 +1280,7 @@ static void on_sheet(struct ui_touch t)
     else if (press(t, BRIGHTER)) level += 1;
     else if (t.gesture == UI_TAP && ui_inside(SLIDER, t.x, t.y))
         level = ((t.x - SLIDER.x - 24) * MAX_LIGHT + (SLIDER.w - 48) / 2) / (SLIDER.w - 48);
-    else if (press(t, NIGHT)) { set_setting("dark", !setting("dark", 0)); apply_settings(); draw(SCREEN); return; }
+    else if (press(t, NIGHT)) { flip("dark", 0); apply_settings(); draw(SCREEN); return; }
     else if (press(t, SLEEP_AFTER)) { next_sleep(); draw(SHEET); return; }
     else if (press(t, SLEEP_NOW)) { sheet = false; draw(BODY_AREA); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
     else if (!press(t, CLOSE) && t.gesture == UI_TAP && ui_inside(SHEET, t.x, t.y)) return;
