@@ -25,12 +25,16 @@ define KOREADER_EREADEROS_EXTRACT_CMDS
 	$(UNZIP) -q $(KOREADER_EREADEROS_DL_DIR)/$(KOREADER_EREADEROS_SOURCE) -d $(@D)
 endef
 
-# English only: l10n carries every interface translation.
+# English only: l10n carries every interface translation. KOReader's own Lua is
+# stored as LuaJIT bytecode, compiled by its ARM LuaJIT under qemu-arm-static
+# (a host tool): it starts without parsing, from files about half the size.
 define KOREADER_EREADEROS_INSTALL_TARGET_CMDS
 	rm -rf $(TARGET_DIR)/opt/koreader
 	cp -a $(@D)/koreader $(TARGET_DIR)/opt/koreader
 	rm -f $(TARGET_DIR)/opt/koreader/wmctrl
 	find $(TARGET_DIR)/opt/koreader/l10n -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+	cd $(TARGET_DIR)/opt/koreader && find frontend plugins *.lua -name '*.lua' | sort | \
+		qemu-arm-static -L $(STAGING_DIR) ./luajit $(KOREADER_EREADEROS_PKGDIR)/bytecode.lua
 endef
 
 $(eval $(generic-package))

@@ -66,12 +66,13 @@ brkey=$( { echo buildroot-2025.02.18; cat "$root"/platform/buildroot/configs/kin
 rm -rf "$work" "$out"
 mkdir -p "$work" "$out/boot"
 rebuild=() changed=
-for pkg in fbink koreader-ereaderos jetbrains-mono-ereaderos ereaderos-runtime; do
+for pkg in brcmfmac-firmware-ereaderos fbink koreader-ereaderos jetbrains-mono-ereaderos ereaderos-runtime; do
     sources=$root/platform/buildroot/package/$pkg
     [ "$pkg" = ereaderos-runtime ] && sources="$sources $root/src/runtime"
     key=$(find $sources -type f ! -name ereaderos ! -name '*.so' ! -name '*.o' | sort | xargs sha256sum | sha256sum | cut -c1-16)
-    # The runtime links FBInk statically, so it follows FBInk.
-    [ "$(cat "$br/$pkg.key" 2>/dev/null)" = "$key" ] && ! { [ "$pkg" = ereaderos-runtime ] && [ -n "$changed" ]; } && continue
+    # Each package builds on the ones before it: the runtime links FBInk, and
+    # the fonts install into KOReader, which replaces its whole tree.
+    [ "$(cat "$br/$pkg.key" 2>/dev/null)" = "$key" ] && [ -z "$changed" ] && continue
     rebuild+=("$pkg:$key") changed=1
 done
 kernel_job=
