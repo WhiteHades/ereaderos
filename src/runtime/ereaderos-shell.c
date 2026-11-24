@@ -1168,6 +1168,7 @@ static void draw_home(void)
     draw_title("Home", nullptr);
     draw_today();
     if (!list.shown) {
+        ui_text((struct ui_box){ 0, 300, UI_W, 232 }, UI_MASCOT, 208, UI_ICON, UI_CENTER, 0x11, 1);
         ui_text((struct ui_box){ M, 520, UI_W - 2 * M, 64 }, "No books yet", sz.headline, UI_BOLD, UI_CENTER, 0, 1);
         ui_text((struct ui_box){ 136, 600, 800, 100 }, "Send a book with LocalSend, or copy it into the documents folder.",
                 sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
@@ -2425,7 +2426,7 @@ int ereaderos_home_main(int, char **)
 /* An icon over a title, and how to go on at the foot; the mark stands larger. */
 static void draw_note(int y, const char *icon, const char *title, const char *note)
 {
-    bool mark = !strcmp(icon, UI_LOGO);
+    bool mark = !strcmp(icon, UI_MASCOT) || !strcmp(icon, UI_MASCOT_ASLEEP);
     int size = mark ? 208 : 64, gap = mark ? 0 : 32;
     ui_text((struct ui_box){ 0, y, UI_W, size + 24 }, icon, size, UI_ICON, UI_CENTER, mark ? 0x11 : 0x33, 1);
     ui_text((struct ui_box){ 0, y + size + gap, UI_W, 72 }, title, sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
@@ -2439,7 +2440,7 @@ int ereaderos_off_screen(bool empty)
     if (result < 0) return result;
     ui_fill(SCREEN, 255);
     if (empty) draw_note(560, UI_BATTERY_0, "Battery empty", "Charge it, then press power to start");
-    else draw_note(480, UI_LOGO, "Powered off", "Press power to start");
+    else draw_note(480, UI_MASCOT, "Powered off", "Press power to start");
     result = ui_show(SCREEN, UI_FLASH);
     ui_close();
     return result;
@@ -2507,7 +2508,7 @@ int ereaderos_sleep_screen(bool show)
             (void)recent_books(shelf_books, &lead); /* the book Home leads with */
             draw_cover(c, at(list.items[lead].path), at(list.items[lead].title));
         }
-        draw_note(y, cover ? UI_MOON : UI_LOGO, "Sleeping", "Press power to wake");
+        draw_note(y, cover ? UI_MOON : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
     } else {
         memcpy(pixels, saved, bytes);
         free(saved);
