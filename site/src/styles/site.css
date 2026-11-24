@@ -70,6 +70,23 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
   .close { transition: transform var(--press); }
 }
 
+/* The mascot: the mark with eyes, in the ink of whatever it sits on. */
+.mascot { inline-size: var(--size); block-size: var(--size); overflow: visible; cursor: pointer; touch-action: manipulation; }
+.mascot path { fill: none; stroke: currentColor; stroke-width: 5.4; stroke-linecap: round; stroke-linejoin: round; }
+.mascot ellipse { fill: currentColor; }
+.mascot .body { transform-box: view-box; transform-origin: 24px 39px; }
+.mascot .tail { transform-box: view-box; transform-origin: 24.3px 37px; }
+.mascot .eyes ellipse { transform-box: fill-box; transform-origin: center; }
+.front .greet { line-height: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .greet .mascot .body, .mascot.hop .body { animation: hop 520ms var(--spring) both; }
+  .mascot.blink .eyes ellipse { animation: blink 150ms var(--ease-out); }
+  .mascot.wave .tail { animation: wave 900ms var(--ease-out); }
+}
+@keyframes hop { from { translate: 0 -10px; scale: 0.94 1.06; } }
+@keyframes blink { 50% { scale: 1 0.12; } }
+@keyframes wave { 25% { rotate: -22deg; } 50% { rotate: 14deg; } 75% { rotate: -8deg; } }
+
 /* The headline arrives a word at a time, once, as text settles in the reference clip. */
 @keyframes arrive { from { opacity: 0; translate: 0 0.3em; filter: blur(4px); } }
 @keyframes arrive-still { from { opacity: 0; } }
@@ -86,7 +103,6 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
   backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4); }
 .pill a { display: inline-flex; align-items: center; gap: 0.45rem; min-block-size: 2.5rem; padding-inline: 0.85rem; border-radius: 999px; color: var(--ink); font-weight: 520; text-decoration: none; white-space: nowrap; touch-action: manipulation; }
 .pill .brand { font-weight: 620; padding-inline-start: 0.7rem; }
-.pill svg { inline-size: 1.15rem; block-size: auto; fill: none; stroke: currentColor; stroke-width: 5.4; stroke-linecap: round; stroke-linejoin: round; }
 .pill a:active { transform: scale(0.97); }
 @media (hover: hover) and (pointer: fine) { .pill a:hover { background: color-mix(in oklch, var(--ink) 7%, transparent); } }
 @media (prefers-reduced-motion: no-preference) { .pill a { transition: transform var(--press), background-color 150ms ease; } }

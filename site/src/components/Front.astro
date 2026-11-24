@@ -1,5 +1,6 @@
 ---
 import { Image } from 'astro:assets';
+import Mascot from './Mascot.astro';
 import home from '../assets/screens/home.png';
 import library from '../assets/screens/library.png';
 import list from '../assets/screens/list.png';
@@ -52,6 +53,7 @@ const facts = [
 <div class="front not-content">
   <section class="opening">
     <div class="flow">
+      <p class="greet"><Mascot size="3.5rem" label="The ereaderOS mascot" /></p>
       <h1 id="_top" class="arrive">{headline.map((w, i) => <><span style={`--i: ${i}`}>{w}</span>{i < headline.length - 1 && ' '}</>)}</h1>
       <p class="lead">ereaderOS is a small, fast, open reading system for e‑readers. It starts on your books and keeps everything on your device.</p>
       <p class="actions">

@@ -1,0 +1,15 @@
+---
+// The mascot: the ereaderOS mark with eyes. The eyes follow the pointer and
+// blink; a tap hops and waves. Every motion is timed from one reference clip.
+const { size = '2.5rem', label = '' } = Astro.props;
+---
+<svg class="mascot" data-mascot viewBox="6 6 40 38" style={`--size: ${size}`} role={label ? 'img' : undefined} aria-label={label || undefined} aria-hidden={label ? undefined : 'true'}>
+  <g class="body">
+    <path d="M11.8 24.5H41M36.2 24.5c0-7-5.4-12.5-12.2-12.5S11.8 17.5 11.8 24.5 17.3 37 24.3 37" />
+    <path class="tail" d="M24.3 37c4.3 0 7.6-1.6 10-4.6" />
+    <g class="eyes"><ellipse cx="20.9" cy="17.6" rx="1.5" ry="1.75" /><ellipse cx="27.1" cy="17.6" rx="1.5" ry="1.75" /></g>
+  </g>
+</svg>
+<script>
+  import '../scripts/mascot';
+</script>
