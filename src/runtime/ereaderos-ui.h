@@ -58,6 +58,8 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 #define UI_BATTERY_3 "\ue055"
 
 int ui_open(void);
+/* No app has the screen: a reader that crashed in night mode left the panel inverting. */
+void ui_own(void);
 /* Dark mode: the panel inverts every update in hardware, at no drawing cost. */
 void ui_night(bool on);
 void ui_close(void);

@@ -50,6 +50,19 @@ fail:
     return -EIO;
 }
 
+void ui_own(void)
+{
+    struct fb_var_screeninfo var;
+    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return;
+    if (!ioctl(fd, FBIOGET_VSCREENINFO, &var) && var.grayscale == 2) {
+        var.grayscale = 1;
+        var.activate = FB_ACTIVATE_NOW;
+        (void)ioctl(fd, FBIOPUT_VSCREENINFO, &var);
+    }
+    close(fd);
+}
+
 void ui_night(bool on)
 {
     night = on;

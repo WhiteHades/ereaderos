@@ -2325,6 +2325,7 @@ int ereaderos_home_main(int, char **)
     for (;;) {
         int input;
         apply_settings();
+        ui_own();
         if (signals < 0 || ui_open() < 0 || (input = ui_input_open()) < 0) return 125;
         launching = sheet = searching = false;
         panel = NO_PANEL;
