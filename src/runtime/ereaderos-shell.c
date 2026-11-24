@@ -2488,6 +2488,7 @@ int ereaderos_sleep_screen(bool show)
         free(saved);
         if (!(saved = malloc(bytes))) { ui_close(); return -1; }
         memcpy(saved, pixels, bytes);
+        books_stale = true; /* books were read and added since this process last slept */
         tab = HOME;
         load(); /* this process never leaves Home: the current book leads */
         ui_fill(SCREEN, 255);
