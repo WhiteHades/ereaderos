@@ -13,6 +13,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -23,6 +24,12 @@ uint64_t ereaderos_now_ms(void)
     struct timespec now;
     clock_gettime(CLOCK_BOOTTIME, &now);
     return (uint64_t)now.tv_sec * 1000U + (uint64_t)now.tv_nsec / 1000000U;
+}
+
+/* glibc 2.20 has no getrandom(); up to 256 bytes come whole from the kernel. */
+void ereaderos_random(void *out, size_t size)
+{
+    (void)syscall(SYS_getrandom, out, size, 0);
 }
 
 uint64_t ereaderos_device_id(void)

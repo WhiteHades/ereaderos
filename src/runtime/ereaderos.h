@@ -20,6 +20,7 @@ int ereaderos_localsend_main(int argc, char **argv);
 int ereaderos_device_profile_main(int argc, char **argv);
 
 uint64_t ereaderos_now_ms(void);
+void ereaderos_random(void *out, size_t size);
 /* One stable identity per Kindle, hashed from the SoC's fused unique ID: its
  * name, USB serial, MAC addresses, USB subnet and LocalSend fingerprint. */
 uint64_t ereaderos_device_id(void);
