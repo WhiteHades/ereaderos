@@ -73,7 +73,7 @@ enum tab : uint8_t { HOME, LIBRARY_TAB, FILES, APPS, SETTINGS };
 enum kind : uint8_t { FOLDER, BOOK, OTHER };
 enum shelf : uint8_t { ALL, READING, NEW, FINISHED };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
-enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE };
+enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE };
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE };
 struct item { uint32_t path, title, detail; int16_t progress; enum kind kind; uint8_t format; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
@@ -1192,10 +1192,84 @@ static void draw_details(void)
 enum act : uint8_t {
     SECTION, INFO, TEXT_SIZE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN,
     WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
-    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, NIGHT_MODE, WIFI_SWITCH, RECEIVE_SWITCH, /* the last three are switches */
+    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, NIGHT_MODE, WIFI_SWITCH, RECEIVE_SWITCH, /* the last three are switches */
 };
 struct entry { const char *name; enum act act; uint8_t arg; char value[48]; };
 static bool is_switch(enum act a) { return a >= NIGHT_MODE; }
+
+/* ereaderos-update does the work; its lines arrive through a pipe. */
+static struct {
+    pid_t pid;
+    int fd, percent;
+    bool checking, ready;
+    char line[160], found[32], size[16], note[96], file[320];
+} update = { .fd = -1 };
+
+static void update_run(const char *what, const char *source)
+{
+    int p[2];
+    if (update.pid || pipe2(p, O_CLOEXEC)) return;
+    *update.note = *update.line = '\0';
+    update.percent = 0;
+    update.checking = *what == 'c';
+    if (!(update.pid = fork())) {
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, nullptr);
+        dup2(p[1], STDOUT_FILENO);
+        dup2(p[1], STDERR_FILENO);
+        execl("/usr/bin/ereaderos-update", "ereaderos-update", what, source, (char *)nullptr);
+        _exit(127);
+    }
+    close(p[1]);
+    if (update.pid < 0) { update.pid = 0; close(p[0]); return; }
+    update.fd = p[0];
+}
+
+/* One read of its lines; true when the page should show something new. */
+static bool update_read(void)
+{
+    char text[1024];
+    int before = update.percent;
+    ssize_t n = read(update.fd, text, sizeof text - 1);
+    if (n > 0) {
+        text[n] = '\0';
+        for (char *line = strtok(text, "\n"); line; line = strtok(nullptr, "\n")) {
+            snprintf(update.line, sizeof update.line, "%s", line);
+            if (!update.checking && *line >= '0' && *line <= '9') update.percent = atoi(line);
+        }
+        return update.percent / 5 != before / 5;
+    }
+    int status = 0;
+    (void)waitpid(update.pid, &status, 0);
+    close(update.fd);
+    update.fd = -1;
+    update.pid = 0;
+    unsigned long long bytes = 0;
+    int code = WIFEXITED(status) ? WEXITSTATUS(status) : 1, build;
+    const char *why = strstr(update.line, ": ");
+    if (code == 3) snprintf(update.note, sizeof update.note, "This is the newest version.");
+    else if (code) snprintf(update.note, sizeof update.note, "%c%s.", why ? (char)(why[2] & ~0x20) : 'F', why ? why + 3 : "ailed");
+    else if (update.checking && sscanf(update.line, "%d %31s %llu", &build, update.found, &bytes) == 3)
+        snprintf(update.size, sizeof update.size, "%llu MB", (bytes + 999999) / 1000000);
+    else if (!update.checking) update.ready = true;
+    return true;
+}
+
+/* An update file the owner put on the Kindle, by cable or over Wi-Fi. */
+static bool update_file(void)
+{
+    static const char *const places[] = { "/mnt/us", "/mnt/us/documents" };
+    *update.file = '\0';
+    for (size_t i = 0; i < 2 && !*update.file; ++i) {
+        DIR *d = opendir(places[i]);
+        for (struct dirent *f; d && (f = readdir(d));)
+            if (f->d_name[0] != '.' && !strcmp(extension(f->d_name), "update"))
+                snprintf(update.file, sizeof update.file, "%s/%s", places[i], f->d_name);
+        if (d) closedir(d);
+    }
+    return *update.file;
+}
 
 static size_t settings_entries(struct entry e[14])
 {
@@ -1214,6 +1288,7 @@ static size_t settings_entries(struct entry e[14])
         zone_text(text);
         ROW_OF("Date and time", TIME_PAGE, "%s", text);
         ROW_OF("System", SECTION);
+        ROW_OF("Software update", UPDATE_OPEN, "%s", update.ready ? "Restart to finish" : *update.found ? "Available" : "");
         ROW_OF("About ereaderOS", ABOUT_PAGE, "0.0.1");
         ROW_OF("Advanced", ADVANCED_PAGE);
         break;
@@ -1245,6 +1320,22 @@ static size_t settings_entries(struct entry e[14])
     }
     case JOIN_PAGE:
         break;
+    case UPDATE_PAGE: {
+        char release[512];
+        const char *build = ereaderos_read_file("/etc/os-release", release, sizeof release) > 0 ? strstr(release, "BUILD_ID=eos") : nullptr;
+        ROW_OF("This version", INFO, "0.0.1, build %d", build ? atoi(build + 12) : 0);
+        if (update.pid) {
+            if (update.checking) ROW_OF("Checking…", INFO);
+            else ROW_OF("Installing", INFO, "%d%%", update.percent);
+            break;
+        }
+        if (update.ready) { ROW_OF("Restart to finish the update", RESTART); break; }
+        if (*update.found) ROW_OF("Install the update", UPDATE_INSTALL, "%s, %s", update.found, update.size);
+        if (update_file()) ROW_OF("Install the update file", UPDATE_FILE, "%s", strrchr(update.file, '/') + 1);
+        ROW_OF("Check for updates", UPDATE_CHECK, "%s", *wifi_ssid ? "" : "Needs Wi-Fi");
+        if (*update.note) ROW_OF(update.note, INFO);
+        break;
+    }
     case SLEEP:
         sleep_text(text);
         ROW_OF("Sleep after", SLEEP_STEP, "%s", text);
@@ -1363,7 +1454,7 @@ static void draw_join(void)
 static void draw_settings(void)
 {
     static const char *const titles[] = { "Settings", "Sleep", "Date and time", "About ereaderOS", "Advanced", "Device status",
-                                          "Display", "Wi-Fi", "LocalSend", "Join network" };
+                                          "Display", "Wi-Fi", "LocalSend", "Join network", "Software update" };
     struct entry e[14];
     size_t n = settings_entries(e);
     draw_title(titles[settings_page], page_parent());
@@ -1822,6 +1913,10 @@ static void on_settings(struct ui_touch t)
         case ABOUT_PAGE: settings_page = ABOUT; break;
         case ADVANCED_PAGE: settings_page = ADVANCED; break;
         case STATUS_OPEN: settings_page = STATUS_PAGE; break;
+        case UPDATE_OPEN: settings_page = UPDATE_PAGE; break;
+        case UPDATE_CHECK: if (*wifi_ssid) update_run("check", nullptr); else settings_page = WIFI_PAGE; break;
+        case UPDATE_INSTALL: update_run("install", nullptr); break;
+        case UPDATE_FILE: update_run("install", update.file); break;
         case SLEEP_STEP: next_sleep(); break;
         case SLEEP_SCREEN: flip("sleep_cover", 1); break;
         case SLEEP_NOW_ACT: (void)ereaderos_request("sleep", reply, sizeof reply); return;
@@ -2000,18 +2095,22 @@ int ereaderos_home_main(int, char **)
             /* poll() skips a negative descriptor: no cover job, no entry. */
             wifi_listen();
             struct pollfd p[] = { { input, POLLIN, 0 }, { signals, POLLIN, 0 }, { cover_job, POLLIN, 0 }, { library_watch, POLLIN, 0 },
-                                  { wpa_events, POLLIN, 0 }, { run_watch, POLLIN, 0 } };
+                                  { wpa_events, POLLIN, 0 }, { run_watch, POLLIN, 0 }, { update.fd, POLLIN, 0 } };
             /* Until wpa_supplicant answers after Wi-Fi turns on, look again each second. */
             int wait = wifi_on() && wpa_events < 0 && next_minute() > 1000 ? 1000 : next_minute();
-            int ready = poll(p, 6, wait);
+            int ready = poll(p, 7, wait);
             if (ready < 0) continue;
             if (p[1].revents) { ui_close(); return 0; }
             if (cover_job >= 0 && p[2].revents) {
-                while (waitpid(-1, nullptr, WNOHANG) > 0) {}
+                (void)waitid((idtype_t)3 /* P_PIDFD */, (id_t)cover_job, &(siginfo_t){}, WEXITED);
                 close(cover_job);
                 cover_job = -1;
                 books_stale = true;
                 if (lists_books()) { load(); draw(BODY_AREA); }
+                continue;
+            }
+            if (p[6].revents) {
+                if (update_read() && tab == SETTINGS && settings_page == UPDATE_PAGE && !sheet && !dialog) draw(BODY_AREA);
                 continue;
             }
             if (p[5].revents) {
