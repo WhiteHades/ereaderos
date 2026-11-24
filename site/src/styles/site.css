@@ -14,8 +14,8 @@
 [data-has-hero] .sl-container { max-inline-size: min(72rem, 100%); }
 .front { display: grid; row-gap: var(--space-xl); }
 .front :is(h1, h2, p, ul) { margin: 0; }
-.front h1 { font-size: var(--text-display); font-weight: 560; letter-spacing: -0.035em; line-height: 1.02; text-wrap: balance; }
-.front h2 { font-size: var(--text-title); font-weight: 560; letter-spacing: -0.02em; line-height: 1.15; text-wrap: balance; }
+.front h1 { font-size: var(--text-display); font-weight: 560; letter-spacing: -0.022em; line-height: 1.02; text-wrap: balance; }
+.front h2 { font-size: var(--text-title); font-weight: 560; letter-spacing: -0.012em; line-height: 1.15; text-wrap: balance; }
 .front .lead { font-size: var(--text-lead); line-height: 1.5; color: var(--ink-soft); max-inline-size: 46ch; text-wrap: pretty; }
 .front .flow > * + * { margin-block-start: var(--space-m); }
 .opening { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--space-l); align-items: center; padding-block-start: var(--space-m); }

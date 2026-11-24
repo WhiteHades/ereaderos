@@ -10,7 +10,7 @@ export default defineConfig({
       description: 'A quiet, fast, open reading system for e-readers.',
       favicon: '/favicon.svg',
       customCss: ['./src/styles/tokens.css', './src/styles/site.css'],
-      components: { Footer: './src/components/Footer.astro' },
+      components: { Head: './src/components/Head.astro', Footer: './src/components/Footer.astro' },
       head: [
         { tag: 'meta', attrs: { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#fbfbfa' } },
         { tag: 'meta', attrs: { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#151515' } },

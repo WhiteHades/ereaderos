@@ -1,3 +1,17 @@
+/* Allo for text, JetBrains Mono for code: both SIL Open Font License 1.1, served from here. */
+@font-face {
+  font-family: Allo;
+  src: url('../assets/fonts/allo.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+}
+
 /* One gray scale, as on the panel. Starlight's own names take their values here. */
 :root {
   color-scheme: light dark;
@@ -47,6 +61,7 @@
   --sl-shadow-sm: none;
   --sl-shadow-md: none;
   --sl-shadow-lg: none;
-  --sl-font: ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+  --sl-font: Allo, ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: 'JetBrains Mono', ui-monospace, monospace;
   --sl-content-width: 46rem;
 }

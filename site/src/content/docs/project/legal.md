@@ -26,7 +26,7 @@ ereaderOS is an independent, free and open source project. It is not affiliated 
 | BusyBox, Buildroot recipes | GPL-2.0 |
 | OpenSSL | Apache-2.0 |
 | Wi-Fi radio firmware from linux-firmware | Redistributable, its own terms |
-| Noto and JetBrains Mono fonts | SIL OFL 1.1 |
+| Noto and JetBrains Mono fonts; Allo on this site | SIL OFL 1.1 |
 | Lucide icons | ISC |
 
 The source for every release is published with it.
