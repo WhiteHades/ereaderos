@@ -9,7 +9,7 @@ ereaderOS is an independent, free and open source project. It is not affiliated 
 
 ## What is not here
 
-- ereaderOS contains no Amazon apps, proprietary firmware, fonts or artwork. Its display driver builds from the GPL source Amazon published for this Kindle.
+- ereaderOS contains no Amazon apps, firmware, fonts or artwork. Its display driver builds from the GPL source Amazon published for this Kindle. The one firmware it carries is the Wi‑Fi radio's, from linux-firmware under its own redistribution terms.
 - It does not remove copy protection and does not open protected books.
 - It does not include, provide or explain a way to gain access to a device. Access is the owner's choice, and the law differs by country.
 - Files that belong to a device, such as its screen waveform, are read on that device and never distributed.

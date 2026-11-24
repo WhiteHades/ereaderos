@@ -7,7 +7,7 @@ The installer on the Kindle writes each step to `ereaderos-install.log` at the t
 
 ## The installer on the Kindle stopped
 
-A check in steps 1 and 2 stops before anything changes. A later step that stops leaves the factory software starting as before.
+A check in steps 1 and 2 stops before anything changes. For a later step, do what its message says below.
 
 | Message | What to do |
 | --- | --- |

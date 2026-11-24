@@ -30,7 +30,7 @@ To copy by hand, open the release ZIP, put its `extensions` folder at the top of
 1. On the Kindle, open **KUAL**.
 2. Choose **ereaderOS**, then **Install ereaderOS**.
 
-The installer checks the Kindle and the download, keeps a backup of the start settings, copies the system and restarts. If a check in steps 1 and 2 fails, it shows why and changes nothing. If a later step fails, the Kindle still starts its factory software; see [Troubleshooting](/start/troubleshooting/).
+The installer checks the Kindle and the download, keeps a backup of the start settings, copies the system and restarts. If a check in steps 1 and 2 fails, it shows why and changes nothing. If a later step fails, it shows why too; [Troubleshooting](/start/troubleshooting/) says what to do.
 
 ## 3. First start
 
