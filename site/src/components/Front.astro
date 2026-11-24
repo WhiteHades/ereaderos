@@ -1,18 +1,48 @@
 ---
 import { Image } from 'astro:assets';
-import home from '../assets/home.png';
-import library from '../assets/library.png';
-import book from '../assets/book.png';
-import controls from '../assets/controls.png';
-import reading from '../assets/reading.png';
-const shots = [
-  { src: library, name: 'Library', text: 'Covers or a list, search, collections and read marks.' },
-  { src: book, name: 'Book', text: 'Notes, collections and the reader you choose.' },
-  { src: reading, name: 'Reading', text: 'KOReader, with its full set of type and layout controls.' },
-  { src: controls, name: 'Quick controls', text: 'Light, night mode, Wi-Fi and sleep in one pull-down.' },
+import home from '../assets/screens/home.png';
+import library from '../assets/screens/library.png';
+import list from '../assets/screens/list.png';
+import filter from '../assets/screens/filter.png';
+import search from '../assets/screens/search.png';
+import book from '../assets/screens/book.png';
+import reading from '../assets/screens/reading.png';
+import controls from '../assets/screens/controls.png';
+import stats from '../assets/screens/stats.png';
+import files from '../assets/screens/files.png';
+import apps from '../assets/screens/apps.png';
+import settings from '../assets/screens/settings.png';
+import localsend from '../assets/screens/localsend.png';
+import sleep from '../assets/screens/sleep.png';
+const homeAlt = 'ereaderOS Home: the current book, its progress and recent books';
+const screens = [
+  { src: library, name: 'Library', text: 'Every book as a cover, with its progress. Sort by recent, title or author.' },
+  { src: list, name: 'List', text: 'The same library as a list, with author and progress.' },
+  { src: filter, name: 'Show', text: 'Reading, new, finished, with notes, or one of your collections.' },
+  { src: search, name: 'Search', text: 'Finds books as you type, on a full keyboard.' },
+  { src: book, name: 'Book', text: 'Format, size, series, notes, collections, read marks and the reader to open it in.' },
+  { src: reading, name: 'Reading', text: 'KOReader, with its full set of type, margin and layout controls.' },
+  { src: controls, name: 'Quick controls', text: 'Pull down for Wi‑Fi, night mode, the sleep timer, sleep and the light.' },
+  { src: stats, name: 'Reading time', text: 'Today, this week, this month and days in a row, for any reader app.' },
+  { src: files, name: 'Files', text: 'Every file on the device by folder, with its size.' },
+  { src: apps, name: 'Apps', text: 'KOReader and a terminal. Add your own app with one folder.' },
+  { src: settings, name: 'Settings', text: 'Wi‑Fi, LocalSend, display, sleep, time and updates, in one place.' },
+  { src: localsend, name: 'LocalSend', text: 'Books from your phone or computer. Over Wi‑Fi, the device asks first.' },
+  { src: sleep, name: 'Sleep', text: 'The cover of the book you are reading, until you press power.' },
+];
+const formats = ['EPUB', 'PDF', 'MOBI', 'AZW', 'AZW3', 'FB2', 'CBZ', 'DjVu', 'TXT', 'HTML', 'RTF', 'DOCX'];
+const features = [
+  ['Books in', 'LocalSend over Wi‑Fi or the USB cable, and the device as a drive of files on any computer. No app on the computer.'],
+  ['Wi‑Fi', 'WPA2 and WPA3, a private address for each network, and the clock set from the network.'],
+  ['Updates', 'Signed updates over Wi‑Fi, from a file or over the cable. An update that does not start returns to the previous system by itself.'],
+  ['Your library', 'Collections, read marks, series, and every note and highlight, saved as Markdown when you want them.'],
+  ['Comfort', 'Night mode, the front light, three text sizes, and a sleep timer you set once.'],
+  ['Touch', 'Swipe from the left edge to go back. Hold anything for more.'],
+  ['Reading time', 'Counted by the system, so it works with KOReader or any reader app you add.'],
+  ['Owner access', 'SSH with your own key, a terminal on the device, and your own apps and update keys.'],
 ];
 const facts = [
-  ['Yours', 'No account, no store, no ads and no telemetry. SSH, your own apps and your own update keys.'],
+  ['Yours', 'No account, no store, no ads and no telemetry.'],
   ['Small', 'The system image is 52 MB. About 40 MB of memory is in use at Home.'],
   ['Open', 'Linux, KOReader and ereaderOS are free software, and every release comes with their source.'],
   ['Reversible', 'It starts beside the factory software, which stays. Go back for a day or for good.'],
@@ -24,27 +54,95 @@ const facts = [
       <h1 id="_top">A quiet system for the books you already own.</h1>
       <p class="lead">ereaderOS is a small, fast, open reading system for e‑readers. It starts on your books and keeps everything on your device.</p>
       <p class="actions">
-        <a class="action main" href="/start/devices/">Check your device</a>
-        <a class="action" href="/project/status/">Project status</a>
+        <a class="action main" href="/start/install/">Install</a>
+        <a class="action" href="/start/devices/">Check your device</a>
       </p>
     </div>
-    <div class="reader"><Image src={home} alt="ereaderOS Home: the current book, its progress and recent books" widths={[400, 700, 1072]} sizes="(max-width: 30rem) 90vw, 23rem" loading="eager" fetchpriority="high" quality={85} /></div>
+    <button class="reader" type="button" data-look aria-haspopup="dialog" aria-label="Look closer">
+      <Image src={home} alt={homeAlt} widths={[400, 700, 1072]} sizes="(max-width: 30rem) 90vw, 23rem" loading="eager" fetchpriority="high" quality={85} />
+    </button>
   </section>
+
+  <section class="flow">
+    <h2>Reads the books you have.</h2>
+    <ul class="formats" aria-label="File formats">{formats.map((f) => <li>{f}</li>)}</ul>
+    <p class="aside">Books with copy protection do not open.</p>
+  </section>
+
   <section class="flow">
     <h2>Everything a reader needs, and nothing that pulls you away.</h2>
-    <ul class="shots">
-      {shots.map((s) => (
-        <li><Image src={s.src} alt="" widths={[300, 600]} sizes="(max-width: 30rem) 90vw, 16rem" quality={80} /><div><strong>{s.name}</strong><span>{s.text}</span></div></li>
+    <ul class="screens">
+      {screens.map((s) => (
+        <li><Image src={s.src} alt="" widths={[300, 600]} sizes="(max-width: 30rem) 90vw, 14rem" quality={80} /><div><strong>{s.name}</strong><span>{s.text}</span></div></li>
       ))}
     </ul>
   </section>
+
+  <section class="flow">
+    <h2>What it does.</h2>
+    <ul class="facts">{features.map(([name, text]) => <li><strong>{name}</strong><span>{text}</span></li>)}</ul>
+  </section>
+
   <section class="flow">
     <h2>Built to be owned.</h2>
     <ul class="facts">{facts.map(([name, text]) => <li><strong>{name}</strong><span>{text}</span></li>)}</ul>
   </section>
+
   <section class="flow">
     <h2>One device today. More with help.</h2>
     <p class="lead">The Kindle Paperwhite 4 runs today. A device is a short entry, a device tree and a kernel configuration, so owners can add theirs.</p>
     <p class="actions"><a class="action" href="/contribute/add-a-device/">Add a device</a></p>
   </section>
 </div>
+
+<dialog class="viewer" aria-label="ereaderOS on a Kindle Paperwhite">
+  <div class="stage">
+    <div class="device">
+      <i style="--z: -4"></i><i style="--z: -3"></i><i style="--z: -2"></i><i style="--z: -1"></i>
+      <div class="face"><Image src={home} alt={homeAlt} widths={[700, 1072]} sizes="min(80vw, 26rem)" quality={85} /><div class="glare"></div></div>
+    </div>
+  </div>
+  <form method="dialog"><button class="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></form>
+</dialog>
+
+<script>
+  // The device follows the pointer on a critically damped spring and stops
+  // drawing once it rests; with reduced motion it stays still.
+  const dialog = document.querySelector<HTMLDialogElement>('.viewer')!;
+  const device = dialog.querySelector<HTMLElement>('.device')!;
+  const glare = dialog.querySelector<HTMLElement>('.glare')!;
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const TILT = 16, W = (2 * Math.PI) / 0.35;
+  let x = 0, y = 0, vx = 0, vy = 0, tx = 0, ty = 0, frame = 0, last = 0;
+
+  const draw = () => {
+    device.style.transform = `rotateX(${(-y * TILT).toFixed(2)}deg) rotateY(${(x * TILT).toFixed(2)}deg)`;
+    glare.style.transform = `translate(${(-x * 25).toFixed(1)}%, ${(-y * 25).toFixed(1)}%)`;
+    glare.style.opacity = (0.2 + 0.5 * Math.min(1, Math.hypot(x, y))).toFixed(2);
+  };
+  const step = (now: number) => {
+    const dt = Math.min(0.032, (now - last) / 1000);
+    last = now;
+    vx += (W * W * (tx - x) - 2 * W * vx) * dt; x += vx * dt;
+    vy += (W * W * (ty - y) - 2 * W * vy) * dt; y += vy * dt;
+    draw();
+    const resting = Math.abs(tx - x) + Math.abs(ty - y) < 0.002 && Math.abs(vx) + Math.abs(vy) < 0.02;
+    frame = resting ? 0 : requestAnimationFrame(step);
+  };
+  const aim = (nx: number, ny: number) => {
+    if (still.matches) return;
+    tx = Math.max(-1, Math.min(1, nx)); ty = Math.max(-1, Math.min(1, ny));
+    if (!frame) { last = performance.now(); frame = requestAnimationFrame(step); }
+  };
+
+  document.querySelector('[data-look]')!.addEventListener('click', () => dialog.showModal());
+  dialog.addEventListener('pointermove', (e) => aim((e.clientX / innerWidth - 0.5) * 2, (e.clientY / innerHeight - 0.5) * 2), { passive: true });
+  dialog.addEventListener('pointerleave', () => aim(0, 0));
+  dialog.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') aim(0, 0); });
+  dialog.addEventListener('click', (e) => { if (e.target === dialog || e.target === dialog.querySelector('.stage')) dialog.close(); });
+  dialog.addEventListener('close', () => {
+    cancelAnimationFrame(frame); frame = 0;
+    x = y = vx = vy = tx = ty = 0;
+    device.style.transform = glare.style.transform = glare.style.opacity = '';
+  });
+</script>

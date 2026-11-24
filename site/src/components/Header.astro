@@ -1,0 +1,15 @@
+---
+import Default from '@astrojs/starlight/components/Header.astro';
+// The front page floats one centered pill; every other page keeps the docs header.
+const front = Astro.locals.starlightRoute.entry.data.template === 'splash';
+const links = [['/start/install/', 'Install'], ['/start/first-steps/', 'Use'], ['/start/devices/', 'Devices'], ['https://github.com/WhiteHades/ereaderos', 'Source']];
+---
+{front ? (
+  <nav class="pill" aria-label="Main">
+    <a class="brand" href="/">
+      <svg viewBox="8.8 9.1 35.1 30.8" aria-hidden="true"><path d="M11.8 24.5H41M36.2 24.5c0-7-5.4-12.5-12.2-12.5S11.8 17.5 11.8 24.5 17.3 37 24.3 37c4.3 0 7.6-1.6 10-4.6" /></svg>
+      <span>ereaderOS</span>
+    </a>
+    {links.map(([href, label]) => <a href={href}>{label}</a>)}
+  </nav>
+) : <Default><slot /></Default>}
