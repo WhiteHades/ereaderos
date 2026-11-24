@@ -1,10 +1,29 @@
 #!/bin/busybox sh
-# Loads the board drivers the initramfs left for the system, then turns the
-# panel to portrait and sets the light. ereaderosd starts after this returns.
+# Gives the kernel this Kindle's own screen waveform and radio calibration, loads
+# the board drivers the initramfs left for the system, then turns the panel to
+# portrait and sets the light. ereaderosd starts after this returns.
+#
+# Both files are read from the factory partitions, so a release carries neither
+# and every panel gets the waveform measured for it.
+firmware=/run/firmware factory=/tmp/factory
+mkdir -p $firmware/imx/epdc $firmware/brcm $factory
+printf %s $firmware > /sys/module/firmware_class/parameters/path
+wave=$firmware/imx/epdc/epdc_ED060KC4.fw
+if mount -t vfat -o ro /dev/mmcblk1p2 $factory; then
+    zcat $factory/waveform_to_use/*.wrf.gz > $wave
+    umount $factory
+fi
+if mount -t ext4 -o ro,noload /dev/mmcblk1p8 $factory; then
+    [ -s $wave ] || cp $factory/lib/firmware/imx/epdc/epdc_ED060KC4.fw $wave
+    cp $factory/opt/brcm_4343w/wifi/nvram/nvram_wfo.txt $firmware/brcm/brcmfmac43430-sdio.txt
+    umount $factory
+fi
+rmdir $factory
 modprobe -a phy-mxs-usb max14656_charger_detector lm3695-backlight mxc_epdc 2>/dev/kmsg
 # The panel and backlight finish probing asynchronously after insmod returns.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     if /usr/bin/ereaderosctl panel 2>/dev/null; then
+        rm $wave # 3 MB the display driver now holds itself
         # The console lives on the serial port; on the panel its cursor blinks over the interface.
         # The prebuilt display module still needs the console at probe, so it is unbound here.
         for console in /sys/class/vtconsole/vtcon*; do
