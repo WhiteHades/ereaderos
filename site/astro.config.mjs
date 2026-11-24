@@ -15,6 +15,7 @@ export default defineConfig({
       components: { Head: './src/components/Head.astro', Header: './src/components/Header.astro', Footer: './src/components/Footer.astro', Hero: './src/components/Nothing.astro', Search: './src/components/Nothing.astro' },
       // No search: the site is small, its sidebar names every page, and it saves the index and its WebAssembly.
       pagefind: false,
+      expressiveCode: { emitExternalStylesheet: false },
       head: [
         { tag: 'meta', attrs: { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#fbfbfa' } },
         { tag: 'meta', attrs: { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#151515' } },
