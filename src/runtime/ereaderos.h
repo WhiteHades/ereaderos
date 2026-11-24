@@ -10,6 +10,8 @@
 #define EREADEROS_RUN "/run/ereaderos"
 #define EREADEROS_CONTROL EREADEROS_RUN "/control"
 #define EREADEROS_CONFIG "/mnt/us/ereaderos/config"
+/* Each Kindle's USB link is EREADEROS_USB_NET N.0/24, N from its device id. */
+#define EREADEROS_USB_NET "10.47."
 
 int ereaderos_daemon_main(int argc, char **argv);
 int ereaderos_ctl_main(int argc, char **argv);

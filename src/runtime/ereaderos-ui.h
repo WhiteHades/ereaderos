@@ -19,37 +19,39 @@ enum ui_wave : uint8_t { UI_FAST, UI_CLEAN, UI_FLASH };
 enum ui_gesture : uint8_t { UI_NONE, UI_TAP, UI_HOLD, UI_LEFT_SWIPE, UI_RIGHT_SWIPE, UI_DOWN_SWIPE, UI_UP_SWIPE };
 struct ui_touch { enum ui_gesture gesture; int x, y; };
 
-/* Font Awesome 4 code points in KOReader's symbols font, as UTF-8. */
-#define UI_HOME "\uf015"
-#define UI_BOOKS "\uf02d"
-#define UI_FOLDER "\uf07b"
-#define UI_FILE "\uf016"
-#define UI_MORE "\uf141"
-#define UI_LIGHT "\uf185"
-#define UI_MINUS "\uf068"
-#define UI_PLUS "\uf067"
-#define UI_BOLT "\uf0e7"
-#define UI_BACK "\uf053"
-#define UI_NEXT "\uf054"
-#define UI_DOWN "\uf078"
-#define UI_UP "\uf077"
-#define UI_APPS "\uf009"
-#define UI_GEAR "\uf013"
-#define UI_SEARCH "\uf002"
-#define UI_GRID "\uf00a"
-#define UI_LIST "\uf03a"
-#define UI_TRASH "\uf1f8"
-#define UI_MOON "\uf186"
-#define UI_FONT "\uf031"
-#define UI_CLOCK "\uf017"
-#define UI_INFO "\uf05a"
-#define UI_TERMINAL "\uf120"
-#define UI_RESTART "\uf021"
-#define UI_POWER "\uf011"
-#define UI_BATTERY "\uf240"
-#define UI_ERASE "\uf060"
-/* A text chevron for a row that opens a page, drawn in the interface font. */
-#define UI_NEXT_TEXT "\u203a"
+/* Outline icons from Lucide (ISC), one 12 KB font of only these glyphs:
+ *   pyftsubset lucide.ttf --unicodes=<these code points> --drop-tables+=GSUB,GPOS,GDEF --no-hinting
+ * then every outline moved down 170 units and the line metrics of Noto Sans:
+ * FBInk sets one baseline for all its fonts, so this centres an icon on the
+ * digits and letters beside it, as measured on the panel. */
+#define UI_HOME "\ue0f5"
+#define UI_BOOKS "\ue54e"
+#define UI_BOOK "\ue05f"
+#define UI_FOLDER "\ue0d7"
+#define UI_FILE "\ue0c0"
+#define UI_APPS "\ue0ff"
+#define UI_APP "\ue426"
+#define UI_GEAR "\ue154"
+#define UI_SEARCH "\ue151"
+#define UI_LIST "\ue1d9"
+#define UI_NEXT "\ue06f"
+#define UI_BACK "\ue06e"
+#define UI_DOWN "\ue06d"
+#define UI_MOON "\ue11e"
+#define UI_SUN "\ue178"
+#define UI_SUN_DIM "\ue299"
+#define UI_TIMER "\ue1e0"
+#define UI_POWER "\ue140"
+#define UI_BOLT "\ue1b4"
+#define UI_TRASH "\ue18e"
+#define UI_TERMINAL "\ue20a"
+#define UI_ERASE "\ue0ae"
+#define UI_SHIFT "\ue1e4"
+/* Empty, low, medium and full. */
+#define UI_BATTERY_0 "\ue053"
+#define UI_BATTERY_1 "\ue056"
+#define UI_BATTERY_2 "\ue057"
+#define UI_BATTERY_3 "\ue055"
 
 int ui_open(void);
 /* Dark mode: the panel inverts every update in hardware, at no drawing cost. */
@@ -59,8 +61,10 @@ bool ui_inside(struct ui_box box, int x, int y);
 void ui_fill(struct ui_box box, uint8_t gray);
 /* A rounded rectangle; a radius of half the height gives a pill or a disc. */
 void ui_round(struct ui_box box, int radius, uint8_t gray);
-/* The pressed state: a border inside the box that keeps its label readable. */
-void ui_frame(struct ui_box box, int width, uint8_t gray);
+/* The pressed state: a rounded border inside the box that keeps its label readable. */
+void ui_frame(struct ui_box box, int width, int radius, uint8_t gray);
+/* Rounds an image's corners by painting what lies outside them. */
+void ui_corners(struct ui_box box, int radius, uint8_t gray);
 /* Fits text into at most `lines` lines of the box, ending in an ellipsis when
  * cut; one line is centred vertically. Returns the box the text covers. */
 struct ui_box ui_text(struct ui_box box, const char *text, int px, enum ui_font font,
