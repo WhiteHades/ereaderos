@@ -514,7 +514,7 @@ static void sleep_text(char out[24])
 /* Minutes ahead of UTC, as clocks anywhere are; earlier versions kept whole hours, of any size. */
 static int zone_minutes(void)
 {
-    int offset = setting("utc_minutes", setting("utc_offset", 0) * 60);
+    int hours = setting("utc_offset", 0), offset = setting("utc_minutes", (hours < -12 ? -12 : hours > 14 ? 14 : hours) * 60);
     return offset < -720 ? -720 : offset > 840 ? 840 : offset;
 }
 static bool night_shown;
@@ -547,7 +547,7 @@ static void zone_text(char out[48])
 /* The next offset in use anywhere: half hours, and the three quarter hours. */
 static void next_zone(int step)
 {
-    int offset = zone_minutes();
+    int offset = zone_minutes() / 15 * 15;
     do offset += step * 15;
     while (offset % 30 && offset != 345 && offset != 525 && offset != 765);
     if (offset >= -720 && offset <= 840) set_setting("utc_minutes", offset);
@@ -1298,11 +1298,13 @@ static bool pictures_wait(char ready[320])
 {
     bool wait = false;
     unsigned seen = 0;
+    int more = 0;
     DIR *d = opendir(PICTURES);
     for (struct dirent *e; d && (e = readdir(d));) {
         struct stat from, made;
         char path[320];
         if (e->d_name[0] == '.' || !*extension(e->d_name) || fstatat(dirfd(d), e->d_name, &from, 0) || !S_ISREG(from.st_mode)) continue;
+        --more;
         snprintf(path, sizeof path, PREPARED "/%.255s.gray", e->d_name);
         if (stat(path, &made) || made.st_mtime != from.st_mtime) { wait = true; continue; }
         uint32_t dice;
@@ -1310,7 +1312,11 @@ static bool pictures_wait(char ready[320])
         if (ready && made.st_size == UI_W * UI_H && dice % ++seen == 0) memcpy(ready, path, sizeof path);
     }
     if (d) closedir(d);
-    return wait;
+    /* More made than there are pictures: one was deleted, and its image goes too. */
+    d = opendir(PREPARED);
+    for (struct dirent *e; d && (e = readdir(d));) more += e->d_name[0] != '.';
+    if (d) closedir(d);
+    return wait || more > 0;
 }
 static void start_covers(void);
 
@@ -2348,7 +2354,7 @@ static void on_touch(struct ui_touch t)
 static void start_covers(void)
 {
     bool own = setting("sleep_cover", 1) == 2;
-    if (own) picture_watch = inotify_add_watch(library_watch, PICTURES, IN_MOVED_TO | IN_CLOSE_WRITE);
+    if (own) picture_watch = inotify_add_watch(library_watch, PICTURES, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
     if (cover_job >= 0 || (!coverless && !(own && pictures_wait(nullptr)))) return;
     pid_t pid = fork();
     if (pid == 0) {

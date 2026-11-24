@@ -56,7 +56,8 @@ function M.install(Device)
         end
     end
     local function follow()
-        if os.time() - looked < 10 then return end
+        local gone = os.time() - looked
+        if gone >= 0 and gone < 10 then return end -- a clock set back is a reason to look
         looked = os.time()
         local dark = native.ereaderos_dark()
         if screen.night_mode == dark then return end
