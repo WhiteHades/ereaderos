@@ -76,7 +76,7 @@ enum kind : uint8_t { FOLDER, BOOK, OTHER };
 enum shelf : uint8_t { ALL, READING, NEW, FINISHED };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
 enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE };
-enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET };
+enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE };
 struct item { uint32_t path, title, detail; int16_t progress; enum kind kind; uint8_t format; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
 
@@ -107,6 +107,11 @@ static size_t net_count;
 static char wifi_ssid[33], wifi_note[80], join_ssid[33], password[64];
 static int wpa_events = -1, forget_id = -1;
 static bool join_secured, show_password;
+/* LocalSend asks before it saves what another device on Wi-Fi sends. */
+#define RECEIVE_ASK EREADEROS_RUN "/localsend-ask"
+#define RECEIVE_ANSWER EREADEROS_RUN "/localsend-answer"
+static char receive_note[160];
+static void answer_receive(bool yes) { (void)ereaderos_write_file(RECEIVE_ANSWER, yes ? "yes" : "no"); }
 static char *launch_argv[16];
 
 static const char *at(uint32_t offset) { return list.text + offset; }
@@ -1267,17 +1272,19 @@ static void draw_sheet(void)
 /* A question before anything that cannot be undone. */
 static void draw_dialog(void)
 {
-    static const char *const titles[] = { "", "Restart ereaderOS?", "Power off?", "Delete this book?", "Forget this network?" },
+    static const char *const titles[] = { "", "Restart ereaderOS?", "Power off?", "Delete this book?", "Forget this network?",
+                                          "Receive books?" },
         *const notes[] = { "", "Your reading position is saved.", "Press the power button to turn it on again.",
-                           "Its notes, highlights and reading position go with it.", "You will need its password to join it again." },
-        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget" };
+                           "Its notes, highlights and reading position go with it.", "You will need its password to join it again.",
+                           receive_note },
+        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept" };
     ui_round(DIALOG, CARD_RADIUS, 0x88);
     ui_round((struct ui_box){ DIALOG.x + 2, DIALOG.y + 2, DIALOG.w - 4, DIALOG.h - 4 }, CARD_RADIUS - 2, 255);
     ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 40, DIALOG.w - 80, 64 }, titles[dialog], sz.title, UI_BOLD, UI_CENTER, 0, 1);
     ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 112, DIALOG.w - 80, 96 }, notes[dialog], sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
     ui_fill((struct ui_box){ DIALOG.x + 2, CANCEL.y, DIALOG.w - 4, 1 }, 0xcc);
     ui_fill((struct ui_box){ CONFIRM.x, CANCEL.y + 24, 1, CANCEL.h - 48 }, 0xcc);
-    ui_text(CANCEL, "Cancel", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
+    ui_text(CANCEL, dialog == ASK_RECEIVE ? "Decline" : "Cancel", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
     ui_text(CONFIRM, verbs[dialog], sz.body, UI_BOLD, UI_CENTER, 0, 1);
 }
 
@@ -1387,6 +1394,7 @@ static bool go_back(void)
     ui_fill((struct ui_box){ 0, cue.y, RADIUS, cue.h }, 0);
     ui_text((struct ui_box){ 8, cue.y, 56, cue.h }, UI_BACK, sz.title, UI_ICON, UI_CENTER, 255, 1);
     (void)ui_show(cue, UI_FAST);
+    if (dialog == ASK_RECEIVE) answer_receive(false);
     if (dialog) dialog = NO_DIALOG;
     else if (sheet) sheet = false;
     else if (searching) searching = false, page = 0, refine();
@@ -1397,9 +1405,31 @@ static bool go_back(void)
     return true;
 }
 
+/* The sender and its files, from the question LocalSend left in /run. */
+static void read_receive(void)
+{
+    char text[1024];
+    if (ereaderos_read_file(RECEIVE_ASK, text, sizeof text) <= 0) return;
+    char *sender = strtok(text, "\n"), *count = strtok(nullptr, "\n"), *first = strtok(nullptr, "\n");
+    if (!sender || !count || !first) return;
+    int n = atoi(count);
+    if (n == 1) snprintf(receive_note, sizeof receive_note, "%s wants to send %s.", sender, first);
+    else snprintf(receive_note, sizeof receive_note, "%s wants to send %d files, starting with %s.", sender, n, first);
+    sheet = false;
+    dialog = ASK_RECEIVE;
+}
+
 static void on_dialog(struct ui_touch t)
 {
     char reply[64];
+    if (dialog == ASK_RECEIVE) {
+        bool yes = press_icon(t, CONFIRM);
+        if (!yes && !press_icon(t, CANCEL)) return;
+        answer_receive(yes);
+        dialog = NO_DIALOG;
+        draw(BODY_AREA);
+        return;
+    }
     if (press_icon(t, CONFIRM)) {
         if (dialog == ASK_DELETE) { delete_book(&list.items[details]); details = -1; load(); }
         else if (dialog == ASK_FORGET) {
@@ -1721,6 +1751,8 @@ int ereaderos_home_main(int, char **)
     /* Books that arrive (LocalSend, a copy in Terminal) show up at once. */
     int library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(library_watch, LIBRARY, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
+    int run_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    (void)inotify_add_watch(run_watch, EREADEROS_RUN, IN_MOVED_TO | IN_DELETE);
     grid = setting("library_grid", 1);
     for (;;) {
         int input;
@@ -1736,10 +1768,10 @@ int ereaderos_home_main(int, char **)
             /* poll() skips a negative descriptor: no cover job, no entry. */
             wifi_listen();
             struct pollfd p[] = { { input, POLLIN, 0 }, { signals, POLLIN, 0 }, { cover_job, POLLIN, 0 }, { library_watch, POLLIN, 0 },
-                                  { wpa_events, POLLIN, 0 } };
+                                  { wpa_events, POLLIN, 0 }, { run_watch, POLLIN, 0 } };
             /* Until wpa_supplicant answers after Wi-Fi turns on, look again each second. */
             int wait = wifi_on() && wpa_events < 0 && next_minute() > 1000 ? 1000 : next_minute();
-            int ready = poll(p, 5, wait);
+            int ready = poll(p, 6, wait);
             if (ready < 0) continue;
             if (p[1].revents) { ui_close(); return 0; }
             if (cover_job >= 0 && p[2].revents) {
@@ -1747,6 +1779,18 @@ int ereaderos_home_main(int, char **)
                 close(cover_job);
                 cover_job = -1;
                 if (lists_books()) { load(); draw(BODY_AREA); }
+                continue;
+            }
+            if (p[5].revents) {
+                alignas(struct inotify_event) char events[1024];
+                int asking = -1;
+                for (ssize_t got; (got = read(run_watch, events, sizeof events)) > 0;)
+                    for (char *e = events; e < events + got; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len) {
+                        const struct inotify_event *ev = (const struct inotify_event *)e;
+                        if (ev->len && !strcmp(ev->name, "localsend-ask")) asking = !(ev->mask & IN_DELETE);
+                    }
+                if (asking == 1) { read_receive(); if (dialog == ASK_RECEIVE) draw(BELOW); }
+                else if (asking == 0 && dialog == ASK_RECEIVE) { dialog = NO_DIALOG; draw(BODY_AREA); }
                 continue;
             }
             if (wpa_events >= 0 && p[4].revents) {

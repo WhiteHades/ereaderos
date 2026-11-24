@@ -20,7 +20,9 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/inotify.h>
 #include <sys/syscall.h>
+#include <sys/timerfd.h>
 #include <unistd.h>
 
 #ifndef INBOX
@@ -32,8 +34,14 @@ constexpr size_t HEAD_MAX = 8192, JSON_MAX = 1 << 20, IO = 1 << 16;
 constexpr uint64_t IDLE_MS = 60000;
 
 static char alias[64], fingerprint[33];
-static int udp = -1, tcp = -1, epfd = -1;
+static int udp = -1, tcp = -1, epfd = -1, asked = -1, ask_timer = -1;
 static bool accepting = true;
+static in_addr_t usb_address;
+/* A transfer from another network waits for the owner's answer on the Kindle:
+ * this file names the sender and the files, and Home writes the answer. */
+#define ASK EREADEROS_RUN "/localsend-ask"
+#define ANSWER EREADEROS_RUN "/localsend-answer"
+static struct conn *waiting;
 static int links[LINKS], link_count;
 
 struct file { char id[96], token[17], name[256]; int64_t size, done; bool saved; };
@@ -196,9 +204,18 @@ static void file_entry(void *, const char *, const char *value, const char *end)
     if (members(value, end, f, file_field) && *f->id && *f->name && f->size >= 0) ++session.count;
 }
 
+struct request { bool parsed; char alias[64]; };
+
+static void info_field(void *ctx, const char *key, const char *value, const char *end)
+{
+    if (!strcmp(key, "alias")) (void)string(value, end, ctx, 64);
+}
+
 static void top_field(void *ctx, const char *key, const char *value, const char *end)
 {
-    if (!strcmp(key, "files")) *(bool *)ctx = members(value, end, nullptr, file_entry);
+    struct request *r = ctx;
+    if (!strcmp(key, "files")) r->parsed = members(value, end, nullptr, file_entry);
+    else if (!strcmp(key, "info")) (void)members(value, end, r->alias, info_field);
 }
 
 static void peer_field(void *ctx, const char *key, const char *value, const char *end)
@@ -271,6 +288,7 @@ static void drop(struct conn *c)
     if (c->out >= 0) close(c->out);
     if (*c->temp) unlink(c->temp);
     free(c->json);
+    if (waiting == c) { waiting = nullptr; (void)unlink(ASK); session.id[0] = '\0'; }
     *c = (struct conn){ .fd = -1, .out = -1 };
     /* A slot is free again: take the next queued connection. */
     if (!accepting) accepting = !epoll_ctl(epfd, EPOLL_CTL_MOD, tcp, &(struct epoll_event){ .events = EPOLLIN, .data.u32 = CONNS });
@@ -297,29 +315,10 @@ static bool route(const struct conn *c, const char *name)
            (c->path[18 + n] == '\0' || c->path[18 + n] == '?');
 }
 
-/* A complete JSON request: register, info, prepare-upload or cancel. */
-static void respond(struct conn *c)
+/* The session's tokens: the sender may now upload its files. */
+static void grant(struct conn *c)
 {
-    char out[4096], id[32];
-    const char *end = c->json ? c->json + c->json_len : nullptr;
-    if (route(c, "register") || route(c, "info") || !strncmp(c->path, "/api/localsend/v1/info", 22)) {
-        info(out, sizeof out, false);
-        { reply(c, 200, out); return; }
-    }
-    if (route(c, "cancel")) {
-        if (query(c->path, "sessionId", id, sizeof id) && !strcmp(id, session.id)) session.id[0] = '\0';
-        { reply(c, 200, nullptr); return; }
-    }
-    if (!route(c, "prepare-upload")) { reply(c, 404, nullptr); return; }
-    if (*session.id && ereaderos_now_ms() - session.touched_ms < IDLE_MS) { reply(c, 409, nullptr); return; }
-    bool parsed = false;
-    session.count = 0;
-    if (!c->json || !members(c->json, end, &parsed, top_field) || !parsed) { reply(c, 400, nullptr); return; }
-    if (!session.count) { reply(c, 204, nullptr); return; }
-    int64_t total = 0;
-    for (int i = 0; i < session.count; ++i) total += session.files[i].size;
-    struct statvfs fs;
-    if (statvfs(INBOX, &fs) || (int64_t)fs.f_bavail * (int64_t)fs.f_frsize < total + (16 << 20)) { reply(c, 403, nullptr); return; }
+    char out[4096];
     hex(session.id, 8);
     session.left = session.count;
     session.touched_ms = ereaderos_now_ms();
@@ -327,11 +326,77 @@ static void respond(struct conn *c)
     for (int i = 0; i < session.count && n < sizeof out - 160; ++i) {
         struct file *f = &session.files[i];
         hex(f->token, 8);
-        clean(f->name);
         n += (size_t)snprintf(out + n, sizeof out - n, "%s\"%s\":\"%s\"", i ? "," : "", f->id, f->token);
     }
     snprintf(out + n, sizeof out - n, "}}");
     reply(c, 200, out);
+}
+
+/* The cable is the owner's own link; any other network is asked about first. */
+static bool from_cable(struct conn *c)
+{
+    struct sockaddr_in local;
+    socklen_t length = sizeof local;
+    return !getsockname(c->fd, (struct sockaddr *)&local, &length) && local.sin_addr.s_addr == usb_address;
+}
+
+static void ask(struct conn *c, const char *sender)
+{
+    char text[1024], tmp[] = ASK ".new";
+    int n = snprintf(text, sizeof text, "%s\n%d\n", *sender ? sender : "A device", session.count);
+    for (int i = 0; i < session.count && i < 3 && n < (int)sizeof text; ++i)
+        n += snprintf(text + n, sizeof text - (size_t)n, "%s\n", session.files[i].name);
+    (void)unlink(ANSWER);
+    if (ereaderos_write_file(tmp, text) || rename(tmp, ASK)) { reply(c, 403, nullptr); drop(c); return; }
+    waiting = c;
+    session.id[0] = '-'; /* busy: one question at a time */
+    session.touched_ms = ereaderos_now_ms();
+    (void)timerfd_settime(ask_timer, 0, &(struct itimerspec){ .it_value = { IDLE_MS / 1000, 0 } }, nullptr);
+}
+
+/* The owner answered, or a minute passed without an answer. */
+static void answered(bool yes)
+{
+    struct conn *c = waiting;
+    waiting = nullptr;
+    (void)unlink(ASK);
+    (void)unlink(ANSWER);
+    (void)timerfd_settime(ask_timer, 0, &(struct itimerspec){}, nullptr);
+    session.id[0] = '\0';
+    if (!c) return;
+    if (yes) grant(c); else reply(c, 403, nullptr);
+    drop(c);
+}
+
+/* A complete JSON request: register, info, prepare-upload or cancel. Returns
+ * false while the request waits for the owner's answer. */
+static bool respond(struct conn *c)
+{
+    char out[4096], id[32];
+    const char *end = c->json ? c->json + c->json_len : nullptr;
+    if (route(c, "register") || route(c, "info") || !strncmp(c->path, "/api/localsend/v1/info", 22)) {
+        info(out, sizeof out, false);
+        reply(c, 200, out);
+        return true;
+    }
+    if (route(c, "cancel")) {
+        if (query(c->path, "sessionId", id, sizeof id) && !strcmp(id, session.id)) session.id[0] = '\0';
+        reply(c, 200, nullptr);
+        return true;
+    }
+    if (!route(c, "prepare-upload")) { reply(c, 404, nullptr); return true; }
+    if (*session.id && ereaderos_now_ms() - session.touched_ms < IDLE_MS) { reply(c, 409, nullptr); return true; }
+    struct request r = {};
+    session.count = 0;
+    if (!c->json || !members(c->json, end, &r, top_field) || !r.parsed) { reply(c, 400, nullptr); return true; }
+    if (!session.count) { reply(c, 204, nullptr); return true; }
+    int64_t total = 0;
+    for (int i = 0; i < session.count; ++i) total += session.files[i].size, clean(session.files[i].name);
+    struct statvfs fs;
+    if (statvfs(INBOX, &fs) || (int64_t)fs.f_bavail * (int64_t)fs.f_frsize < total + (16 << 20)) { reply(c, 403, nullptr); return true; }
+    if (!from_cable(c)) { ask(c, r.alias); return false; }
+    grant(c);
+    return true;
 }
 
 /* The upload target, opened before the body arrives. */
@@ -405,7 +470,7 @@ static void complete(struct conn *c)
         bool whole = c->target->done == c->target->size;
         if (whole) finish(c);
         reply(c, whole ? 200 : 400, nullptr);
-    } else respond(c);
+    } else if (!respond(c)) return;
     drop(c);
 }
 
@@ -464,6 +529,12 @@ int ereaderos_localsend_main(int, char **)
     if (ereaderos_config_get("device_name", alias, sizeof alias))
         snprintf(alias, sizeof alias, "Kindle %04X", (unsigned)(id & 0xffff));
     mkdir(INBOX, 0755);
+    char usb[24];
+    snprintf(usb, sizeof usb, EREADEROS_USB_NET "%u.2", (unsigned)(id >> 32 & 0xff));
+    usb_address = inet_addr(usb);
+    (void)unlink(ASK);
+    asked = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    ask_timer = timerfd_create(CLOCK_BOOTTIME, TFD_NONBLOCK | TFD_CLOEXEC);
     for (int i = 0; i < CONNS; ++i) conns[i] = (struct conn){ .fd = -1, .out = -1 };
     int one = 1;
     tcp = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
@@ -480,6 +551,9 @@ int ereaderos_localsend_main(int, char **)
     epoll_ctl(epfd, EPOLL_CTL_ADD, tcp, &(struct epoll_event){ .events = EPOLLIN, .data.u32 = CONNS });
     epoll_ctl(epfd, EPOLL_CTL_ADD, udp, &(struct epoll_event){ .events = EPOLLIN, .data.u32 = CONNS + 1 });
     epoll_ctl(epfd, EPOLL_CTL_ADD, nl, &(struct epoll_event){ .events = EPOLLIN, .data.u32 = CONNS + 2 });
+    (void)inotify_add_watch(asked, EREADEROS_RUN, IN_CLOSE_WRITE | IN_MOVED_TO);
+    epoll_ctl(epfd, EPOLL_CTL_ADD, asked, &(struct epoll_event){ .events = EPOLLIN, .data.u32 = CONNS + 3 });
+    epoll_ctl(epfd, EPOLL_CTL_ADD, ask_timer, &(struct epoll_event){ .events = EPOLLIN, .data.u32 = CONNS + 4 });
     join_links();
     for (;;) {
         struct epoll_event events[16];
@@ -509,6 +583,18 @@ int ereaderos_localsend_main(int, char **)
                     int flags[2] = {};
                     if (members(msg, msg + got, flags, peer_field) && flags[0] && !flags[1]) announce(false);
                 }
+            } else if (tag == CONNS + 3) {
+                alignas(struct inotify_event) char events_buf[1024];
+                bool answer = false;
+                for (ssize_t got; (got = read(asked, events_buf, sizeof events_buf)) > 0;)
+                    for (char *e = events_buf; e < events_buf + got; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len)
+                        answer |= !strcmp(((struct inotify_event *)e)->name, "localsend-answer");
+                char yes[8] = "";
+                if (answer && waiting && ereaderos_read_file(ANSWER, yes, sizeof yes) > 0) answered(!strncmp(yes, "yes", 3));
+            } else if (tag == CONNS + 4) {
+                uint64_t expired;
+                (void)!read(ask_timer, &expired, sizeof expired);
+                answered(false);
             } else {
                 char msg[4096];
                 bool changed = false;
