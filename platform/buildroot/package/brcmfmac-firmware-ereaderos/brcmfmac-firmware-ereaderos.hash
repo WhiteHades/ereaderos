@@ -1,0 +1,4 @@
+# From linux-firmware tag 20261019, checked against git.kernel.org and gitlab.com
+sha256  93f3c40c94340c29a40714cb04e3e89974870fcae42a844b8a4544750159f40d  cyfmac43430-sdio.bin
+sha256  3376b9c9b32d16bf762e21c7fafb665365070ae240d092498d0d1987c22022aa  cyfmac43430-sdio.clm_blob
+sha256  ae0db6cc4db33941148df0f67de53e76a77b1b5a46b3165edb7040aa2750015f  LICENCE.cypress
