@@ -294,6 +294,16 @@ static void wifi_set(bool on)
     wifi_power(on);
 }
 
+/* LocalSend receives only while the owner wants it. */
+static void receive_set(bool on)
+{
+    (void)ereaderos_config_set("localsend", on ? "1" : "0");
+    d.child[SHARE].off = !on;
+    if (!on && d.child[SHARE].pid) kill(-d.child[SHARE].pid, SIGTERM);
+    d.child[SHARE].failures = 0;
+    respawn_due();
+}
+
 /* Network hardening, as the usual baselines set it: no redirects or source
  * routes, reverse path checks, SYN cookies and no replies to broadcast pings. */
 static void harden(void)
@@ -515,6 +525,7 @@ static void on_control(void)
         else if (sscanf(request, "sleep %u", &value) == 1) (void)sleep_now(value, reply, sizeof reply);
         else if (sscanf(request, "idle %u", &value) == 1) { d.idle_minutes = value; idle_rearm(); }
         else if (!strcmp(request, "wifi on") || !strcmp(request, "wifi off")) wifi_set(request[6] == 'n');
+        else if (!strcmp(request, "localsend on") || !strcmp(request, "localsend off")) receive_set(request[11] == 'n');
         else if (!strcmp(request, "restart-ui")) { d.child[UI].failures = 0; stop_ui(); }
         else if (!strcmp(request, "boot-confirm")) snprintf(reply, sizeof reply, "%s",
                      ereaderos_boot_confirm() ? "boot-confirm failed" : "confirmed");
@@ -575,6 +586,7 @@ int ereaderos_daemon_main(int argc, char **argv)
     if (ereaderos_config_get("idle_minutes", value, sizeof value) == 0)
         d.idle_minutes = (unsigned)strtoul(value, NULL, 10);
     harden();
+    d.child[SHARE].off = ereaderos_config_get("localsend", value, sizeof value) == 0 && value[0] == '0';
     d.attach = timer();
     watch(d.attach, TAG_ATTACH);
     for (int i = 0; i < CHILDREN; ++i) if (!d.child[i].off) spawn(&d.child[i]);
