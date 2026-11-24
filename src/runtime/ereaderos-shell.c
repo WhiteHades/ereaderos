@@ -4,6 +4,7 @@
  * Apps are freedesktop desktop entries: a book opens in the default app for
  * its MIME type, or in any other app that declares the type. */
 #include "ereaderos.h"
+#include "ereaderos-books.h"
 #include "ereaderos-ui.h"
 
 #include <dirent.h>
@@ -71,11 +72,13 @@ constexpr size_t FORMATS = sizeof formats / sizeof *formats;
 
 enum tab : uint8_t { HOME, LIBRARY_TAB, FILES, APPS, SETTINGS };
 enum kind : uint8_t { FOLDER, BOOK, OTHER };
-enum shelf : uint8_t { ALL, READING, NEW, FINISHED };
+enum shelf : uint8_t { ALL, READING, NEW, FINISHED, NOTED, COLLECTION };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
 enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE };
-enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE };
-struct item { uint32_t path, title, detail; int16_t progress; enum kind kind; uint8_t format; bool finished; int64_t when, added; };
+enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
+/* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, and its notes. */
+enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES };
+struct item { uint32_t path, title, detail, series; float part; int16_t progress, notes; enum kind kind; uint8_t format; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
 
 /* One list at a time (books or one folder); strings live in one growing arena,
@@ -90,6 +93,9 @@ static enum shelf shelf;
 static enum order order;
 static enum page_id settings_page;
 static enum dialog dialog;
+static enum panel panel;
+static char shelf_name[64], new_name[40], panel_note[64];
+static size_t asked_collection, note_page;
 static size_t page;
 static bool grid, sheet, searching;
 static int refreshes, details = -1;
@@ -160,19 +166,6 @@ static uint8_t format_of(const char *name)
     return FORMATS;
 }
 
-/* A Lua string value after `key` in KOReader's settings file, unescaped. */
-static size_t lua_string(const char *from, const char *end, const char *key, char out[256])
-{
-    size_t n = 0, k = strlen(key);
-    const char *p = from ? memmem(from, (size_t)(end - from), key, k) : nullptr;
-    for (p = p ? p + k : end; p < end && *p != '"' && n < 255; ++p) {
-        if (*p == '\\' && p + 1 < end) ++p;
-        out[n++] = *p == 'n' && p[-1] == '\\' ? ' ' : *p;
-    }
-    out[n] = '\0';
-    return n;
-}
-
 /* Drops trailing release tags: a group with a dot or a single word, such as
  * "(z-lib.org)", "(2018)" or "(Digital)". Stops at a group of words. */
 static void strip_tags(char *title)
@@ -212,10 +205,9 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
     uint8_t format = type == FTW_F && *name != '.' ? format_of(name) : FORMATS;
     if (format == FORMATS) return FTW_CONTINUE;
     struct item *it = add(BOOK, path);
-    char sidecar[4096], title[256] = "", author[256] = "", ext[8];
-    snprintf(ext, sizeof ext, "%s", extension(name));
-    for (char *c = ext; *c; ++c) *c |= 0x20;
-    snprintf(sidecar, sizeof sidecar, "%.*s.sdr/metadata.%s.lua", (int)(extension(path) - path - 1), path, ext);
+    char sidecar[4200], title[256] = "", author[256] = "", series[128] = "";
+    float part = 0;
+    books_sidecar(path, sidecar, sizeof sidecar);
     it->format = format;
     it->when = it->added = st->st_mtime;
     char cover[4128];
@@ -229,12 +221,16 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
             /* Only the document's own properties: the statistics table repeats the file name as a title. */
             const char *end = m + meta.st_size, *props = memmem(m, (size_t)meta.st_size, "[\"doc_props\"] = {\n", 18);
             const char *close = props ? memmem(props, (size_t)(end - props), "\n    }", 6) : nullptr;
-            lua_string(props, close ? close : end, "[\"title\"] = \"", title);
-            lua_string(props, close ? close : end, "[\"authors\"] = \"", author);
+            books_lua_string(props, close ? close : end, "[\"title\"] = \"", title, sizeof title);
+            books_lua_string(props, close ? close : end, "[\"authors\"] = \"", author, sizeof author);
+            books_lua_string(props, close ? close : end, "[\"series\"] = \"", series, sizeof series);
+            const char *number = props ? memmem(props, (size_t)((close ? close : end) - props), "[\"series_index\"] = ", 19) : nullptr;
+            part = number ? strtof(number + 19, nullptr) : 0;
             const char *p = memmem(m, (size_t)meta.st_size, "[\"percent_finished\"] = ", 23);
             double done = p ? strtod(p + 23, nullptr) : -1;
             if (done >= 0 && done <= 1) it->progress = (int16_t)(done * 10000 + 0.5);
             it->finished = memmem(m, (size_t)meta.st_size, "[\"status\"] = \"complete\"", 23) != nullptr;
+            for (const char *d = memmem(m, (size_t)meta.st_size, "[\"drawer\"]", 10); d; d = memmem(d + 10, (size_t)(end - d - 10), "[\"drawer\"]", 10)) ++it->notes;
             it->when = meta.st_mtime + (1LL << 40); /* opened books first, latest first */
             munmap((void *)m, (size_t)meta.st_size);
         }
@@ -253,6 +249,8 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
     it = &list.items[list.count - 1];
     it->title = keep(title, strlen(title));
     it->detail = keep(author, strlen(author));
+    it->series = keep(series, strlen(series));
+    it->part = part;
     return FTW_CONTINUE;
 }
 
@@ -264,6 +262,8 @@ static int compare(const void *a, const void *b)
     if (x->kind != y->kind) return x->kind - y->kind;
     if (order == BY_RECENT && x->when != y->when) return (x->when < y->when) - (x->when > y->when);
     int by = order == BY_AUTHOR ? strcasecmp(at(x->detail), at(y->detail)) : 0;
+    if (!by && order == BY_AUTHOR && x->series && y->series && !(by = strcasecmp(at(x->series), at(y->series))))
+        by = (x->part > y->part) - (x->part < y->part);
     return by ? by : strcasecmp(at(x->title), at(y->title));
 }
 
@@ -277,11 +277,15 @@ static bool matches(const struct item *it)
  * keeps every entry of its folder, by name. */
 static void refine(void)
 {
+    size_t c = 0;
+    while (shelf == COLLECTION && c < collections_count() && strcmp(collections_name(c), shelf_name)) ++c;
+    if (shelf == COLLECTION && c == collections_count()) shelf = ALL;
     list.shown = 0;
     for (uint32_t i = 0; i < list.count; ++i) {
         const struct item *it = &list.items[i];
         bool keep_it = tab == FILES || shelf == ALL || (shelf == READING && opened(it) && !it->finished) ||
-                       (shelf == NEW && !opened(it)) || (shelf == FINISHED && it->finished);
+                       (shelf == NEW && !opened(it) && !it->finished) || (shelf == FINISHED && it->finished) ||
+                       (shelf == NOTED && it->notes) || (shelf == COLLECTION && collections_has(c, at(it->path)));
         if (keep_it && (!searching || matches(it))) list.view[list.shown++] = i;
     }
     enum order saved = order;
@@ -752,6 +756,27 @@ static void duration_text(long seconds, char out[24])
     else snprintf(out, 24, "%ld h %ld min", seconds / 3600, seconds / 60 % 60);
 }
 
+/* Seconds spent in one book, from the same log. */
+static long read_time(const char *path)
+{
+    long total = 0;
+    struct stat st;
+    int fd = open(READING_LOG, O_RDONLY | O_CLOEXEC);
+    const char *m = fd >= 0 && !fstat(fd, &st) && st.st_size ? mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+    if (fd >= 0) close(fd);
+    if (m == MAP_FAILED) return 0;
+    char needle[4100];
+    int k = snprintf(needle, sizeof needle, "\t%s\n", path);
+    for (const char *p = m, *end = m + st.st_size; k < (int)sizeof needle && (p = memmem(p, (size_t)(end - p), needle, (size_t)k)); p += k) {
+        const char *line = p;
+        while (line > m && line[-1] != '\n') --line;
+        line = memchr(line, ' ', (size_t)(p - line));
+        if (line) total += strtol(line, nullptr, 10);
+    }
+    munmap((void *)m, (size_t)st.st_size);
+    return total;
+}
+
 /* Geometry */
 
 static int list_top(void)
@@ -762,7 +787,12 @@ static int list_bottom(void) { return searching ? KEYS_Y : NAV - FOOT; }
 static int row_h(void) { return tab == LIBRARY_TAB ? sz.row * 4 / 3 : sz.row; }
 static struct ui_box row(int i) { return (struct ui_box){ 0, list_top() + i * row_h(), UI_W, row_h() }; }
 /* The book page's actions sit directly under its cover. */
-static struct ui_box action(int i) { return (struct ui_box){ 0, BAR + HEAD + HERO_H + 48 + i * ROW, UI_W, ROW }; }
+static int actions;
+static struct ui_box action(int i)
+{
+    int top = BAR + HEAD + HERO_H + 48, h = actions ? (NAV - 16 - top) / actions : ROW;
+    return (struct ui_box){ 0, top + i * (h < ROW ? h : ROW), UI_W, h < ROW ? h : ROW };
+}
 static size_t per_page(void)
 {
     return tab == LIBRARY_TAB && grid && !searching ? 8 : (size_t)((list_bottom() - list_top()) / row_h());
@@ -952,6 +982,8 @@ static void draw_keys(const char *enter)
     draw_key(ENTER, enter, UI_BOLD, true);
 }
 
+static const char *const shelf_names[] = { "All books", "Reading", "New", "Finished", "With notes" };
+
 static void draw_library(void)
 {
     if (searching) {
@@ -962,13 +994,13 @@ static void draw_library(void)
                 sz.body, UI_REGULAR, UI_LEFT, *query ? 0 : 0x77, 1);
         ui_text(DONE, "Done", sz.body, UI_BOLD, UI_CENTER, 0, 1);
     } else {
-        static const char *const orders[] = { "Recent", "Title", "Author" }, *const names[] = { "All books", "Reading", "New", "Finished" };
+        static const char *const orders[] = { "Recent", "Title", "Author" };
         draw_title("Library", nullptr);
         ui_text(VIEW, grid ? UI_LIST : UI_APPS, sz.title + 4, UI_ICON, UI_CENTER, 0, 1);
         ui_round(FIELD, RADIUS, 0xee);
         ui_text((struct ui_box){ FIELD.x + 24, FIELD.y, 48, FIELD.h }, UI_SEARCH, sz.body, UI_ICON, UI_LEFT, 0x55, 1);
         ui_text((struct ui_box){ FIELD.x + 88, FIELD.y, FIELD.w - 112, FIELD.h }, "Search books", sz.body, UI_REGULAR, UI_LEFT, 0x77, 1);
-        int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M, FILTER.h }, names[shelf], sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
+        int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M - 56, FILTER.h }, shelf == COLLECTION ? shelf_name : shelf_names[shelf], sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
         ui_text((struct ui_box){ M + w + 12, FILTER.y, 40, FILTER.h }, UI_DOWN, sz.body, UI_ICON, UI_LEFT, 0, 1);
         ui_text((struct ui_box){ SORT.x, SORT.y, SORT.w - M - 52, SORT.h }, orders[order], sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
         ui_text((struct ui_box){ UI_W - M - 40, SORT.y, 40, SORT.h }, UI_DOWN, sz.body, UI_ICON, UI_RIGHT, 0, 1);
@@ -1178,14 +1210,35 @@ static void draw_details(void)
     int ty = title.y + title.h + 16;
     if (*at(it->detail)) { ui_text((struct ui_box){ x, ty, w, sz.body * 3 / 2 }, at(it->detail), sz.body, UI_REGULAR, UI_LEFT, 0x55, 1); ty += sz.body * 3 / 2; }
     ui_text((struct ui_box){ x, ty + 16, w, sz.caption * 3 / 2 }, facts, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+    ty += 16 + sz.caption * 3 / 2;
+    char line[128], names[48] = "", count[16];
+    if (it->series && *at(it->series)) {
+        if (it->part > 0) snprintf(line, sizeof line, "%s, book %g", at(it->series), (double)it->part);
+        else snprintf(line, sizeof line, "%s", at(it->series));
+        ui_text((struct ui_box){ x, ty, w, sz.caption * 3 / 2 }, line, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+        ty += sz.caption * 3 / 2;
+    }
+    long seconds = read_time(at(it->path));
+    if (seconds) {
+        duration_text(seconds, names);
+        snprintf(line, sizeof line, "%s of reading", names);
+        ui_text((struct ui_box){ x, ty, w, sz.caption * 3 / 2 }, line, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+    }
     const struct app *choices[4];
     size_t n = book_apps(it, choices);
-    char line[96];
+    actions = (int)n + 3 + (it->notes > 0);
+    *names = '\0';
+    for (size_t i = 0; i < collections_count(); ++i)
+        if (collections_has(i, at(it->path))) snprintf(names + strlen(names), sizeof names - strlen(names), "%s%s", *names ? ", " : "", collections_name(i));
+    snprintf(count, sizeof count, "%d", it->notes);
     for (size_t i = 0; i < n; ++i) {
         snprintf(line, sizeof line, i ? "Open in %s" : "Read in %s", choices[i]->name);
         draw_row(action((int)i), i ? UI_APP : UI_BOOK, nullptr, line, nullptr, nullptr, false);
     }
-    draw_row(action((int)n), UI_TRASH, nullptr, "Delete book", nullptr, nullptr, false);
+    draw_row(action((int)n), UI_FOLDER, nullptr, "Collections", nullptr, names, true);
+    draw_row(action((int)n + 1), UI_CHECK, nullptr, it->finished ? "Mark as reading" : "Mark as finished", nullptr, nullptr, false);
+    if (it->notes) draw_row(action((int)n + 2), UI_LIST, nullptr, "Notes and highlights", nullptr, count, true);
+    draw_row(action(actions - 1), UI_TRASH, nullptr, "Delete book", nullptr, nullptr, false);
 }
 
 /* Settings pages are data: sections and rows, each row with what it does. */
@@ -1432,7 +1485,7 @@ static void draw_switch(struct ui_box r, bool on)
 }
 
 /* The keyboard is up: the search field or a password. */
-static bool typing(void) { return searching || (tab == SETTINGS && settings_page == JOIN_PAGE && details < 0); }
+static bool typing(void) { return searching || panel == NAME_COLLECTION || (tab == SETTINGS && settings_page == JOIN_PAGE && details < 0); }
 
 static constexpr struct ui_box SECRET = { M, BAR + HEAD + 136, UI_W - 2 * M, 96 }, SHOW = { UI_W - M - 160, BAR + HEAD + 136, 160, 96 };
 
@@ -1505,15 +1558,76 @@ static void draw_sheet(void)
     ui_round((struct ui_box){ UI_W / 2 - 40, HANDLE.y + 20, 80, 8 }, 4, 0xaa);
 }
 
+constexpr size_t NOTES_SHOWN = 4;
+
+/* Rows of a panel shrink only when they would overflow. */
+static struct ui_box panel_row(size_t i, size_t n)
+{
+    int h = (NAV - 16 - BAR - HEAD) / (int)n;
+    if (h > ROW) h = ROW;
+    return (struct ui_box){ 0, BAR + HEAD + (int)i * h, UI_W, h };
+}
+
+static void draw_panel(void)
+{
+    if (panel == NAME_COLLECTION) {
+        struct ui_box field = { M, BAR + 24, DONE.x - M - 16, HEAD - 48 };
+        ui_round(field, RADIUS, 0xee);
+        ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *new_name ? new_name : "Collection name", sz.body, UI_REGULAR, UI_LEFT, *new_name ? 0 : 0x77, 1);
+        ui_text(DONE, "Done", sz.body, UI_BOLD, UI_CENTER, 0, 1);
+        draw_keys("Create");
+        return;
+    }
+    if (panel == NOTES) {
+        const struct note *notes;
+        const struct item *it = &list.items[details];
+        size_t n = notes_load(at(it->path), &notes), all = (n + NOTES_SHOWN - 1) / NOTES_SHOWN;
+        draw_title("Notes", "Book");
+        ui_text(DONE, "Save", sz.body, UI_BOLD, UI_CENTER, 0, 1);
+        if (*panel_note) ui_text((struct ui_box){ M, BAR + HEAD - 32, UI_W - 2 * M, 48 }, panel_note, sz.caption, UI_REGULAR, UI_RIGHT, 0x55, 1);
+        int h = (NAV - FOOT - BAR - HEAD - 16) / (int)NOTES_SHOWN;
+        for (size_t i = note_page * NOTES_SHOWN; i < n && i < (note_page + 1) * NOTES_SHOWN; ++i) {
+            int y = BAR + HEAD + 16 + (int)(i % NOTES_SHOWN) * h, lines = *notes[i].note ? 2 : 3;
+            char where[160];
+            ui_fill((struct ui_box){ M, y + 8, 6, h - 72 }, 0x99);
+            struct ui_box text = ui_text((struct ui_box){ M + 28, y, UI_W - 2 * M - 28, h - 56 }, notes[i].text, sz.body, UI_REGULAR, UI_LEFT, 0, lines);
+            if (*notes[i].note) ui_text((struct ui_box){ M + 28, text.y + text.h + 4, UI_W - 2 * M - 28, 56 }, notes[i].note, sz.caption, UI_BOLD, UI_LEFT, 0x22, 1);
+            snprintf(where, sizeof where, "%s%sPage %d", notes[i].chapter, *notes[i].chapter ? ", " : "", notes[i].page);
+            ui_text((struct ui_box){ M + 28, y + h - 60, UI_W - 2 * M - 28, 44 }, where, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+            draw_line(y + h - 6);
+        }
+        if (all < 2) return;
+        char where[32];
+        snprintf(where, sizeof where, "Page %zu of %zu", note_page + 1, all);
+        ui_text(PREVIOUS, UI_BACK, sz.title, UI_ICON, UI_CENTER, note_page ? 0 : 0xcc, 1);
+        ui_text((struct ui_box){ PREVIOUS.x + PREVIOUS.w, NAV - FOOT, NEXT.x - PREVIOUS.x - PREVIOUS.w, FOOT }, where, sz.caption, UI_REGULAR, UI_CENTER, 0x33, 1);
+        ui_text(NEXT, UI_NEXT, sz.title, UI_ICON, UI_CENTER, note_page + 1 < all ? 0 : 0xcc, 1);
+        return;
+    }
+    size_t fixed = panel == PICK_SHELF ? COLLECTION : 0, n = fixed + collections_count() + 1;
+    draw_title(panel == PICK_SHELF ? "Show" : "Collections", panel == PICK_SHELF ? "Library" : "Book");
+    for (size_t i = 0; i < n; ++i) {
+        struct ui_box b = panel_row(i, n);
+        bool collection = i >= fixed && i + 1 < n;
+        char count[16] = "";
+        if (collection) snprintf(count, sizeof count, "%zu", collections_size(i - fixed));
+        draw_row(b, nullptr, nullptr, i + 1 == n ? "New collection" : collection ? collections_name(i - fixed) : shelf_names[i], nullptr,
+                 panel == PICK_SHELF ? count : nullptr, i + 1 == n);
+        bool on = panel == PICK_SHELF ? (collection ? shelf == COLLECTION && !strcmp(shelf_name, collections_name(i - fixed)) : shelf == (enum shelf)i && i < fixed)
+                                      : collection && collections_has(i, at(list.items[details].path));
+        if (on) ui_text((struct ui_box){ UI_W - M - 48 - (*count && panel == PICK_SHELF ? 72 : 0), b.y, 48, b.h }, UI_CHECK, sz.title, UI_ICON, UI_RIGHT, 0, 1);
+    }
+}
+
 /* A question before anything that cannot be undone. */
 static void draw_dialog(void)
 {
     static const char *const titles[] = { "", "Restart ereaderOS?", "Power off?", "Delete this book?", "Forget this network?",
-                                          "Receive books?", "Return to Kindle software?" },
+                                          "Receive books?", "Return to Kindle software?", "Delete this collection?" },
         *const notes[] = { "", "Your reading position is saved.", "Press the power button to turn it on again.",
                            "Its notes, highlights and reading position go with it.", "You will need its password to join it again.",
-                           receive_note, "ereaderOS stays installed. To come back, open KUAL and choose Start ereaderOS." },
-        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept", "Return" };
+                           receive_note, "ereaderOS stays installed. To come back, open KUAL and choose Start ereaderOS.", "Its books stay in the library." },
+        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept", "Return", "Delete" };
     ui_round(DIALOG, CARD_RADIUS, 0x88);
     ui_round((struct ui_box){ DIALOG.x + 2, DIALOG.y + 2, DIALOG.w - 4, DIALOG.h - 4 }, CARD_RADIUS - 2, 255);
     ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 40, DIALOG.w - 80, 64 }, titles[dialog], sz.title, UI_BOLD, UI_CENTER, 0, 1);
@@ -1554,13 +1668,14 @@ static void show(struct ui_box area, bool turned)
 static void draw(struct ui_box area)
 {
     if (*recovered) { draw_recovery(); (void)ui_show(SCREEN, area.h == UI_H ? UI_FLASH : UI_CLEAN); return; }
-    static size_t was[12];
-    const size_t now[] = { sheet, tab, settings_page, dialog, searching, stats_open, grid, shelf, order, page, (size_t)details, strlen(folder) };
+    static size_t was[14];
+    const size_t now[] = { sheet, tab, settings_page, dialog, searching, stats_open, grid, shelf, order, page, (size_t)details, strlen(folder), panel, note_page };
     bool turned = memcmp(was, now, sizeof now);
     if (was[0] != sheet) area = (struct ui_box){ 0, 0, UI_W, area.y + area.h };  /* the status bar's arrow turns */
     memcpy(was, now, sizeof now);
     ui_fill(typing() ? BELOW : BODY_AREA, 255);
-    if (stats_open) draw_stats();
+    if (panel) draw_panel();
+    else if (stats_open) draw_stats();
     else if (details >= 0) draw_details();
     else if (tab == HOME) draw_home();
     else if (tab == LIBRARY_TAB) draw_library();
@@ -1581,6 +1696,7 @@ static void load(void)
     apply_settings();
     if (tab != FILES && !books_stale) { refine_for_tab(); return; }
     load_apps();
+    collections_load();
     if (history.size) munmap((void *)history.text, history.size);
     history.size = 0;
     int fd = open(KO_HOME "/history.lua", O_RDONLY | O_CLOEXEC);
@@ -1675,7 +1791,7 @@ static bool press_back(struct ui_touch t) { return press_shape(t, BACK, (struct 
 static bool go_back(void)
 {
     bool nested = tab == FILES && strcmp(folder, LIBRARY);
-    if (!dialog && !sheet && !searching && details < 0 && settings_page == TOP && !nested && !stats_open) return false;
+    if (!dialog && !sheet && !searching && !panel && details < 0 && settings_page == TOP && !nested && !stats_open) return false;
     struct ui_box cue = { 0, UI_H / 2 - 56, 72, 112 };
     ui_round((struct ui_box){ 0, cue.y, 72, cue.h }, RADIUS, 0);
     ui_fill((struct ui_box){ 0, cue.y, RADIUS, cue.h }, 0);
@@ -1684,6 +1800,7 @@ static bool go_back(void)
     if (dialog == ASK_RECEIVE) answer_receive(false);
     if (dialog) dialog = NO_DIALOG;
     else if (sheet) sheet = false;
+    else if (panel) panel = panel == NAME_COLLECTION ? (details >= 0 ? PICK_COLLECTIONS : PICK_SHELF) : NO_PANEL;
     else if (searching) searching = false, page = 0, refine();
     else if (stats_open) stats_open = false;
     else if (details >= 0) details = -1;
@@ -1720,6 +1837,7 @@ static void on_dialog(struct ui_touch t)
     }
     if (press_icon(t, CONFIRM)) {
         if (dialog == ASK_DELETE) { delete_book(&list.items[details]); details = -1; books_stale = true; load(); }
+        else if (dialog == ASK_COLLECTION) { (void)collections_remove(asked_collection); refine(); }
         else if (dialog == ASK_FORGET) {
             char command[32];
             snprintf(command, sizeof command, "REMOVE_NETWORK %d", forget_id);
@@ -1745,7 +1863,61 @@ static void on_details(struct ui_touch t)
     if (press_back(t)) { details = -1; draw(BODY_AREA); return; }
     for (size_t i = 0; i < n; ++i)
         if (press(t, action((int)i))) { open_book(it, choices[i]); return; }
-    if (press(t, action((int)n))) { dialog = ASK_DELETE; draw(BODY_AREA); }
+    if (press(t, action((int)n))) { panel = PICK_COLLECTIONS; draw(BODY_AREA); }
+    else if (press(t, action((int)n + 1))) {
+        struct item *marked = &list.items[details];
+        if (!books_mark(at(marked->path), !marked->finished)) marked->finished = !marked->finished, books_stale = true;
+        draw(BODY_AREA);
+    } else if (it->notes && press(t, action((int)n + 2))) { panel = NOTES; note_page = 0; *panel_note = '\0'; draw(BODY_AREA); }
+    else if (press(t, action(actions - 1))) { dialog = ASK_DELETE; draw(BODY_AREA); }
+}
+
+/* Panels */
+
+static int key_hit(struct ui_touch t, char *text, size_t size);
+
+static void on_panel(struct ui_touch t)
+{
+    if (panel == NAME_COLLECTION) {
+        int k = key_hit(t, new_name, sizeof new_name);
+        if (k == 2 || press_icon(t, DONE)) {
+            if (*new_name && !collections_add(new_name) && details >= 0) (void)collections_toggle(collections_count() - 1, at(list.items[details].path));
+            panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF;
+            draw(BELOW);
+        } else if (k) draw(BELOW);
+        return;
+    }
+    if (press_back(t)) { panel = NO_PANEL; draw(BODY_AREA); return; }
+    if (panel == NOTES) {
+        const struct note *notes;
+        size_t n = notes_load(at(list.items[details].path), &notes);
+        if (press_icon(t, DONE)) {
+            snprintf(panel_note, sizeof panel_note, notes_save(at(list.items[details].title), at(list.items[details].detail)) ? "Could not save" : "Saved in ereaderos/notes");
+            draw(BODY_AREA);
+            return;
+        }
+        if ((t.gesture == UI_LEFT_SWIPE || press_icon(t, NEXT)) && (note_page + 1) * NOTES_SHOWN < n) ++note_page, draw(BODY_AREA);
+        else if ((t.gesture == UI_RIGHT_SWIPE || press_icon(t, PREVIOUS)) && note_page) --note_page, draw(BODY_AREA);
+        return;
+    }
+    size_t fixed = panel == PICK_SHELF ? COLLECTION : 0, n = fixed + collections_count() + 1;
+    for (size_t i = 0; i < n; ++i) {
+        struct ui_box b = panel_row(i, n);
+        bool collection = i >= fixed && i + 1 < n;
+        if (collection && hold(t, b)) { asked_collection = i - fixed; dialog = ASK_COLLECTION; draw(BODY_AREA); return; }
+        if (!press(t, b)) continue;
+        if (i + 1 == n) { panel = NAME_COLLECTION; *new_name = '\0'; key_layer = 1; draw(BELOW); return; }
+        if (panel == PICK_COLLECTIONS) (void)collections_toggle(i, at(list.items[details].path));
+        else {
+            shelf = collection ? COLLECTION : (enum shelf)i;
+            if (collection) snprintf(shelf_name, sizeof shelf_name, "%s", collections_name(i - fixed));
+            panel = NO_PANEL;
+            page = 0;
+            refine();
+        }
+        draw(BODY_AREA);
+        return;
+    }
 }
 
 static void show_details(uint32_t index)
@@ -1805,7 +1977,7 @@ static void on_library(struct ui_touch t)
     if (searching) { on_keys(t); return; }
     if (on_pages(t)) return;
     if (press(t, FIELD)) { searching = true; *query = '\0'; page = 0; refine(); draw(BELOW); return; }
-    if (press_shape(t, FILTER, (struct ui_box){ M - 16, FILTER.y + 8, 340, FILTER.h - 16 }, RADIUS)) { shelf = (enum shelf)((shelf + 1) % 4); page = 0; refine(); draw(BODY_AREA); return; }
+    if (press_shape(t, FILTER, (struct ui_box){ M - 16, FILTER.y + 8, 340, FILTER.h - 16 }, RADIUS)) { panel = PICK_SHELF; draw(BODY_AREA); return; }
     if (press_icon(t, VIEW)) { grid = !grid; set_setting("library_grid", grid); page = 0; draw(BODY_AREA); return; }
     if (press_shape(t, SORT, (struct ui_box){ UI_W - M - 260, SORT.y + 8, 276, SORT.h - 16 }, RADIUS)) { order = (enum order)((order + 1) % 3); page = 0; refine(); draw(BODY_AREA); return; }
     size_t first = page * per_page();
@@ -1998,6 +2170,7 @@ static void on_touch(struct ui_touch t)
     }
     if (dialog) { on_dialog(t); return; }
     if (sheet) { on_sheet(t); return; }
+    if (panel == NOTES && t.gesture == UI_RIGHT_SWIPE && t.x < EDGE) { panel = NO_PANEL; draw(BELOW); return; }
     if (t.gesture == UI_RIGHT_SWIPE && t.x < EDGE && go_back()) return;
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
     if (!typing() && ((touch && ui_inside(STATUS, t.x, t.y)) || (t.gesture == UI_DOWN_SWIPE && t.y < 300))) {
@@ -2014,6 +2187,7 @@ static void on_touch(struct ui_touch t)
         page = 0;
         details = -1;
         stats_open = false;
+        panel = NO_PANEL;
         settings_page = TOP;
         snprintf(folder, sizeof folder, LIBRARY);
         load();
@@ -2029,6 +2203,7 @@ static void on_touch(struct ui_touch t)
         draw(BELOW);
         return;
     }
+    if (panel) { on_panel(t); return; }
     if (stats_open) { if (press_back(t)) stats_open = false, draw(BODY_AREA); return; }
     if (details >= 0) on_details(t);
     else if (tab == HOME) on_home(t);
@@ -2063,7 +2238,7 @@ static int next_minute(void)
 }
 
 /* A list that a new book changes, while nothing covers it. */
-static bool lists_books(void) { return !sheet && !dialog && details < 0 && !searching && tab != SETTINGS && tab != APPS; }
+static bool lists_books(void) { return !sheet && !panel && !dialog && details < 0 && !searching && tab != SETTINGS && tab != APPS; }
 
 int ereaderos_home_main(int, char **)
 {
@@ -2085,6 +2260,7 @@ int ereaderos_home_main(int, char **)
         apply_settings();
         if (signals < 0 || ui_open() < 0 || (input = ui_input_open()) < 0) return 125;
         launching = sheet = searching = false;
+        panel = NO_PANEL;
         if (ereaderos_read_file(EREADEROS_RECOVERED, recovered, sizeof recovered) < 0) *recovered = '\0';
         dialog = NO_DIALOG;
         details = -1;
