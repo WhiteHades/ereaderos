@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds one ereaderOS release for the Kindle Paperwhite 4 into
-# build/kindle-paperwhite-4/release/SLOT: the kernel from Linux 7.2.9 and
+# build/kindle-paperwhite-4/release/SLOT: the kernel from stable Linux and
 # kernel/kindle-paperwhite-4, the system from platform/buildroot, then the
 # read-only system image, the initramfs and the U-Boot slot that loads them.
 # No root needed (fakeroot).
@@ -15,20 +15,27 @@ br=$k/buildroot
 work=$root/.tmp/release-$slot
 kernel=$k/kernel
 kin=$root/kernel/kindle-paperwhite-4
-release=7.2.9-ereaderos-native-display1
+linux=7.2.9
+release=$linux-ereaderos-native-display1
 export SOURCE_DATE_EPOCH=0 E2FSPROGS_FAKE_TIME=1 LC_ALL=C TZ=UTC PATH=$root/build/bin:$PATH
 export BR2_DL_DIR=$root/build/downloads BR2_EXTERNAL=$root/platform/buildroot
 
-# The kernel is rebuilt only when its inputs change (about 8 minutes). The two
-# display modules are prebuilt: their ported sources were not kept.
+# The kernel builds only when its inputs change, and then incrementally: the
+# patched tree is staged with hard links and synced by content, so only files
+# whose bytes changed get a new time and recompile. The two display modules are
+# prebuilt until their drivers build from source.
 build_kernel() {
-    local src=$k/linux obj=$k/linux-obj
+    local src=$k/linux-$linux obj=$k/linux-$linux-obj pristine=$k/linux-$linux-pristine stage=$k/linux-stage
     local x=$root/build/c23-toolchain-v2/arm-kindlehf-linux-gnueabihf/bin/arm-kindlehf-linux-gnueabihf-
     local kmake=(make -s -C "$src" O="$obj" ARCH=arm CROSS_COMPILE="$x" LOCALVERSION= PAHOLE=false RUSTC=false)
-    rm -rf "$src" "$obj" "$kernel.new" && mkdir -p "$obj" "$kernel.new/modules"
-    tar -xJf "$root/build/downloads/linux/linux-7.2.9.tar.xz" -C "$k" && mv "$k/linux-7.2.9" "$src"
-    for patch in "$kin"/patches/*.patch; do patch -s -p1 -d "$src" < "$patch"; done
-    cp -r "$kin/source/." "$src/"
+    if [ ! -d "$pristine" ]; then
+        rm -rf "$k"/linux-[0-9]* "$k/linux-$linux" && tar -xJf "$root/build/downloads/linux/linux-$linux.tar.xz" -C "$k"
+        mv "$k/linux-$linux" "$pristine"
+    fi
+    rm -rf "$stage" "$kernel.new" && cp -al "$pristine" "$stage" && mkdir -p "$obj" "$kernel.new/modules"
+    for patch in "$kin"/patches/*.patch; do patch -s -p1 -d "$stage" < "$patch"; done
+    cp -r --remove-destination "$kin/source/." "$stage/"
+    rsync -rlc --delete "$stage/" "$src/" && rm -rf "$stage"
     cp "$kin/defconfig" "$obj/.config"
     "${kmake[@]}" olddefconfig savedefconfig
     cmp -s "$kin/defconfig" "$obj/defconfig" || { echo "kernel defconfig is not minimal: use savedefconfig" >&2; return 1; }
@@ -42,22 +49,49 @@ build_kernel() {
     dtc -q -I dts -O dtb -o "$kernel.new/board-inner.dtb" "$kin/board.dts"
     printf '/dts-v1/;\n/ { fdts { moonshine { platform_name = "imx6sll-moonshine-wfo.dtb"; data = /incbin/("%s"); }; }; };\n' \
         "$kernel.new/board-inner.dtb" | dtc -q -p 4096 -I dts -O dtb -o "$kernel.new/board.dtb"
-    rm -rf "$src" "$obj" "$kernel.new/board-inner.dtb" "$kernel"
+    rm -rf "$kernel.new/board-inner.dtb" "$kernel"
     echo "$1" > "$kernel.new/inputs" && mv "$kernel.new" "$kernel"
 }
-inputs=$( { sha256sum "$root/build/downloads/linux/linux-7.2.9.tar.xz" "$root"/private/assets/kindle-paperwhite-4/modules/*.ko | cut -c1-64
+inputs=$( { sha256sum "$root/build/downloads/linux/linux-$linux.tar.xz" "$root"/private/assets/kindle-paperwhite-4/modules/*.ko | cut -c1-64
             (cd "$kin" && find defconfig board.dts patches source -type f | sort | xargs sha256sum); declare -f build_kernel; } |
           sha256sum | cut -c1-16)
 
-# A clean Buildroot build each release (about 3 minutes): no stale target files.
-rm -rf "$work" "$out" "$br"
+# Buildroot's output is kept while Buildroot, the defconfig and the board files
+# are unchanged. An ereaderOS package rebuilds only when its recipe or source
+# changes, after its old files leave the target tree, so nothing stale ships.
+brkey=$( { echo buildroot-2025.02.18; cat "$root"/platform/buildroot/configs/kindle-paperwhite-4_defconfig
+           find "$root/platform/buildroot/board" -type f | sort | xargs cat; } | sha256sum | cut -c1-16)
+[ "$(cat "$br/key" 2>/dev/null)" = "$brkey" ] || rm -rf "$br"
+rm -rf "$work" "$out"
 mkdir -p "$work" "$out/boot"
+rebuild=() changed=
+for pkg in fbink koreader-ereaderos jetbrains-mono-ereaderos ereaderos-runtime; do
+    sources=$root/platform/buildroot/package/$pkg
+    [ "$pkg" = ereaderos-runtime ] && sources="$sources $root/src/runtime"
+    key=$(find $sources -type f ! -name ereaderos ! -name '*.so' ! -name '*.o' | sort | xargs sha256sum | sha256sum | cut -c1-16)
+    # The runtime links FBInk statically, so it follows FBInk.
+    [ "$(cat "$br/$pkg.key" 2>/dev/null)" = "$key" ] && ! { [ "$pkg" = ereaderos-runtime ] && [ -n "$changed" ]; } && continue
+    rebuild+=("$pkg:$key") changed=1
+done
 kernel_job=
 if [ "$(cat "$kernel/inputs" 2>/dev/null)" != "$inputs" ]; then
     build_kernel "$inputs" > "$work/kernel.log" 2>&1 & kernel_job=$!
 fi
-make -s -C "$root/build/buildroot-2025.02.18" O="$br" kindle-paperwhite-4_defconfig >/dev/null
-make -s -C "$br" -j"$(nproc)" > "$work/buildroot.log" 2>&1 || { tail -30 "$work/buildroot.log" >&2; exit 1; }
+if [ ! -f "$br/key" ]; then
+    make -s -C "$root/build/buildroot-2025.02.18" O="$br" kindle-paperwhite-4_defconfig >/dev/null
+fi
+# Buildroot spends 8 s parsing its makefiles on every call, so it runs only
+# when a package must rebuild; a package's dirclean is its build folder.
+if [ ${#rebuild[@]} -gt 0 ] || [ ! -f "$br/images/rootfs.tar" ]; then
+    for entry in "${rebuild[@]}"; do
+        pkg=${entry%%:*}
+        [ -f "$br/build/packages-file-list.txt" ] && sed -n "s|^$pkg,\./|$br/target/|p" "$br/build/packages-file-list.txt" | xargs -r rm -f
+        rm -rf "$br/build/$pkg-"*
+    done
+    make -s -C "$br" -j"$(nproc)" > "$work/buildroot.log" 2>&1 || { tail -30 "$work/buildroot.log" >&2; exit 1; }
+fi
+for entry in "${rebuild[@]}"; do echo "${entry#*:}" > "$br/${entry%%:*}.key"; done
+echo "$brkey" > "$br/key"
 [ -z "$kernel_job" ] || wait "$kernel_job" || { tail -30 "$work/kernel.log" >&2; exit 1; }
 
 fakeroot -- bash -euo pipefail -c '

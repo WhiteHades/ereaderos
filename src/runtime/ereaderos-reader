@@ -9,6 +9,14 @@ mkdir -p "$KO_HOME"
 log=$KO_HOME/crash.log
 [ -f "$log" ] && [ "$(wc -c < "$log")" -gt 262144 ] && mv -f "$log" "$log.old"
 cd /opt/koreader
+if [ "${1:-}" = --covers ]; then
+    exec nice -n 19 ./luajit -e '
+        require("setupkoenv")
+        G_defaults = require("luadefaults"):open()
+        G_reader_settings = require("luasettings"):open(require("datastorage"):getDataDir() .. "/settings.reader.lua")
+        dofile("/usr/share/ereaderos/ereaderos-frontlight.lua").prepare()
+        dofile("/usr/share/ereaderos/ereaderos-covers.lua").all("/mnt/us/documents")' >>"$log" 2>&1
+fi
 # KOReader exits with 85 to ask for a restart (after an update or a font change).
 while :; do
     ./luajit reader.lua "$@" >>"$log" 2>&1 && exit 0

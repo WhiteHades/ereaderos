@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=A Linux shell
+Exec=/usr/bin/ereaderos-terminal
+Categories=System;TerminalEmulator;
