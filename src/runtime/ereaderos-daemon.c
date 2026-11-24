@@ -586,6 +586,8 @@ int ereaderos_daemon_main(int argc, char **argv)
     if (ereaderos_config_get("idle_minutes", value, sizeof value) == 0)
         d.idle_minutes = (unsigned)strtoul(value, NULL, 10);
     harden();
+    /* Apps that talk to themselves over localhost need the loopback link. */
+    if (ereaderos_net_up("lo", "127.0.0.1", 8)) log_line("ereaderosd: loopback failed: %m");
     d.child[SHARE].off = ereaderos_config_get("localsend", value, sizeof value) == 0 && value[0] == '0';
     d.attach = timer();
     watch(d.attach, TAG_ATTACH);
