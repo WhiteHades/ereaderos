@@ -29,8 +29,8 @@
 #include <unistd.h>
 
 enum { WATCHDOG_TIMEOUT_S = 16, WATCHDOG_PING_S = 4, TRIAL_CONFIRM_S = 30 };
-enum { SSH, DHCP, SHARE, UI, WPA, DHCPC, CHILDREN };
-enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM, TAG_WPA, TAG_ATTACH, TAG_POWER, TAG_NOTICE };
+enum { SSH, DHCP, SHARE, UI, WPA, DHCPC, FILES, CHILDREN };
+enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM, TAG_WPA, TAG_ATTACH, TAG_POWER, TAG_NOTICE, TAG_USB };
 
 struct child {
     const char *const *argv;
@@ -55,18 +55,20 @@ static const char *const wpa_argv[] = { "/usr/sbin/wpa_supplicant", "-i", "wlan0
 /* The network's DHCP lease, with its time server; a wait of 60 s between failed
  * rounds, cut short by SIGUSR1 the moment wpa_supplicant reports a connection. */
 static const char *const dhcpc_argv[] = { "/sbin/udhcpc", "-f", "-i", "wlan0", "-A", "60", "-O", "ntpsrv", NULL };
+/* The books partition as files on the cable, beside the network link. */
+static const char *const files_argv[] = { "/usr/sbin/umtprd", "-conf", EREADEROS_RUN "/umtprd.conf", NULL };
 static const char *const ui_argv[] = { "/usr/bin/ereaderos-home", NULL };
 
 static struct {
-    int epoll, signal, watchdog, ping, idle, respawn, key, control, confirm, wpa, attach, power, notice;
+    int epoll, signal, watchdog, ping, idle, respawn, key, control, confirm, wpa, attach, power, notice, usb;
     struct child child[CHILDREN];
     unsigned idle_minutes;
     unsigned long touch_irqs;
     uint64_t key_ignore_until_ms, key_down_ms;
     bool stopping, wifi, empty;
 } d = { .epoll = -1, .watchdog = -1, .key = -1, .control = -1, .confirm = -1, .wpa = -1,
-        .child = { { .argv = ssh_argv }, { .argv = dhcp_argv }, { .argv = share_argv }, { .argv = ui_argv },
-                   { .argv = wpa_argv, .off = true }, { .argv = dhcpc_argv, .off = true } },
+        .child = { { .argv = ssh_argv, .off = true }, { .argv = dhcp_argv, .off = true }, { .argv = share_argv }, { .argv = ui_argv },
+                   { .argv = wpa_argv, .off = true }, { .argv = dhcpc_argv, .off = true }, { .argv = files_argv } },
         .idle_minutes = 10 };
 
 static void log_line(const char *format, ...)
@@ -212,18 +214,44 @@ static void usb_start(void)
     text[3] = '1';
     (void)ereaderos_write_file(GADGET "/functions/ncm.usb0/dev_addr", text);
     (void)symlink(GADGET "/functions/ncm.usb0", GADGET "/configs/c.1/ncm.usb0");
-    if (ereaderos_write_file(GADGET "/UDC", ereaderos_device()->udc)) log_line("ereaderosd: USB gadget bind failed: %m");
+    /* no_disconnect: the cable's network survives a restart of the file server. */
+    (void)mkdir("/dev/ffs-mtp", 0700);
+    if (mkdir(GADGET "/functions/ffs.mtp", 0755) || mount("mtp", "/dev/ffs-mtp", "functionfs", MS_NOSUID | MS_NOEXEC, "no_disconnect=1") ||
+        symlink(GADGET "/functions/ffs.mtp", GADGET "/configs/c.1/ffs.mtp")) { log_line("ereaderosd: no USB files: %m"); d.child[FILES].off = true; }
+    char conf[768];
+    snprintf(conf, sizeof conf, "loop_on_disconnect 1\nstorage \"/mnt/us\" \"Kindle\" \"rw\"\nshow_hidden_files 0x0\numask 022\n"
+             "manufacturer \"ereaderOS\"\nproduct \"Kindle %02X%02X\"\nserial \"%016llx\"\nfirmware_version \"0.0.1\"\ninterface \"MTP\"\n"
+             "usb_vendor_id 0x0525\nusb_product_id 0xa4a1\nusb_class 0x6\nusb_subclass 0x1\nusb_protocol 0x1\nusb_dev_version 0x3008\n"
+             "usb_functionfs_mode 0x1\nusb_dev_path \"/dev/ffs-mtp/ep0\"\nusb_epin_path \"/dev/ffs-mtp/ep1\"\nusb_epout_path \"/dev/ffs-mtp/ep2\"\n"
+             "usb_epint_path \"/dev/ffs-mtp/ep3\"\nusb_max_packet_size 0x200\n", b[1], b[0], (unsigned long long)id);
     /* The computer gets one address, with no router or DNS, so its own internet
      * route stays untouched. The lease lives in RAM. */
     (void)mkdir(EREADEROS_RUN, 0700);
+    (void)ereaderos_write_file(EREADEROS_RUN "/umtprd.conf", conf);
     (void)unlink(EREADEROS_RUN "/udhcpd.conf");
     snprintf(text, sizeof text, "interface usb0\nstart " EREADEROS_USB_NET "%u.1\nend " EREADEROS_USB_NET "%u.1\nmax_leases 1\nauto_time 0\n"
              "lease_file " EREADEROS_RUN "/udhcpd.leases\noption subnet 255.255.255.0\noption lease 864000\n", b[4], b[4]);
     (void)ereaderos_write_file(EREADEROS_RUN "/udhcpd.conf", text);
-    char address[16];
-    snprintf(address, sizeof address, EREADEROS_USB_NET "%u.2", b[4]);
-    snprintf(ssh_listen, sizeof ssh_listen, "%s:2233", address);
-    if (ereaderos_net_up("usb0", address, 24)) log_line("ereaderosd: usb0 address failed: %m");
+    snprintf(ssh_listen, sizeof ssh_listen, EREADEROS_USB_NET "%u.2:2233", b[4]);
+}
+
+/* The gadget binds once the file server has described itself, at most 3 s
+ * after the start; without it the cable still brings the network. The network
+ * link exists from then on, so its address, SSH and DHCP follow. */
+static void usb_bind(void)
+{
+    static int tries;
+    if (!ereaderos_write_file(GADGET "/UDC", ereaderos_device()->udc)) {
+        char address[24];
+        snprintf(address, sizeof address, "%.*s", (int)strcspn(ssh_listen, ":"), ssh_listen);
+        if (ereaderos_net_up("usb0", address, 24)) log_line("ereaderosd: usb0 address failed: %m");
+        d.child[SSH].off = d.child[DHCP].off = false;
+        respawn_due();
+        return;
+    }
+    if (++tries == 30) { (void)unlink(GADGET "/configs/c.1/ffs.mtp"); d.child[FILES].off = true; log_line("ereaderosd: no USB files"); }
+    if (tries < 40) arm(d.usb, 100, 0);
+    else log_line("ereaderosd: USB gadget bind failed: %m");
 }
 
 /* ---- Wi-Fi --------------------------------------------------------------- */
@@ -475,14 +503,10 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     if (ereaderos_sleep_screen(false) < 0) log_line("ereaderosd: screen restore failed");
     long after = rtc_seconds();
     (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
-    char irq[16] = "?";
-    (void)ereaderos_read_file("/sys/power/pm_wakeup_irq", irq, sizeof irq);
-    irq[strcspn(irq, "\n")] = 0;
     drain(d.key);
     d.key_ignore_until_ms = ereaderos_now_ms() + 800;
     idle_rearm();
-    snprintf(report, size, "%s slept=%lds wake_irq=%s", result ? "failed" : "awake",
-             before >= 0 && after >= before ? after - before : -1L, irq);
+    snprintf(report, size, "%s slept=%lds", result ? "failed" : "awake", before >= 0 && after >= before ? after - before : -1L);
     log_line("ereaderosd: %s", report);
     return result;
 }
@@ -666,6 +690,9 @@ int ereaderos_daemon_main(int argc, char **argv)
     d.attach = timer();
     watch(d.attach, TAG_ATTACH);
     for (int i = 0; i < CHILDREN; ++i) if (!d.child[i].off) spawn(&d.child[i]);
+    d.usb = timer();
+    watch(d.usb, TAG_USB);
+    arm(d.usb, 60, 0);
     d.wifi = ereaderos_config_get("wifi", value, sizeof value) == 0 && value[0] == '1';
     wifi_power(d.wifi);
     idle_rearm();
@@ -689,6 +716,7 @@ int ereaderos_daemon_main(int argc, char **argv)
             case TAG_WPA: on_wpa(); break;
             case TAG_ATTACH: drain(d.attach); wpa_attach(); break;
             case TAG_POWER: on_power(); break;
+            case TAG_USB: drain(d.usb); usb_bind(); break;
             case TAG_NOTICE: drain(d.notice); (void)ereaderos_notice(NULL); break;
             }
         }
