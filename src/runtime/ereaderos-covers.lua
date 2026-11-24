@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-or-later
 -- Saves each book's cover once, as raw 240x320 8-bit gray beside KOReader's
--- own sidecar: <book>.sdr/ereaderos-cover.gray. Home, Books and the sleep
+-- own sidecar: <book>.sdr/ereaderos-cover-fill.gray. Home, Books and the sleep
 -- screen map that file; KOReader's metadata gives everything else.
 local Blitbuffer = require("ffi/blitbuffer")
 local ffi = require("ffi")
@@ -10,7 +10,7 @@ local M = {}
 
 local function coverPath(file)
     local stem = type(file) == "string" and file:match("^(/mnt/us/.+)%.[^./]+$")
-    return stem and stem .. ".sdr/ereaderos-cover.gray"
+    return stem and stem .. ".sdr/ereaderos-cover-fill.gray"
 end
 
 function M.save(document)
@@ -22,19 +22,19 @@ function M.save(document)
     if not image then return none() end
     local canvas, scaled = Blitbuffer.new(W, H, Blitbuffer.TYPE_BB8, nil, W)
     local ok, err = pcall(function()
-        -- Letterbox on white so every cover keeps its shape at 3:4.
-        local ratio = math.min(W / image:getWidth(), H / image:getHeight())
-        local w = math.max(1, math.floor(image:getWidth() * ratio))
-        local h = math.max(1, math.floor(image:getHeight() * ratio))
+        -- Fill the 3:4 frame and crop the overflow evenly, as a printed cover is.
+        local ratio = math.max(W / image:getWidth(), H / image:getHeight())
+        local w = math.max(W, math.ceil(image:getWidth() * ratio))
+        local h = math.max(H, math.ceil(image:getHeight() * ratio))
         scaled = require("ui/renderimage"):scaleBlitBuffer(image, w, h, false)
-        canvas:fill(Blitbuffer.COLOR_WHITE)
-        canvas:blitFrom(scaled, math.floor((W - w) / 2), math.floor((H - h) / 2), 0, 0, w, h)
+        canvas:blitFrom(scaled, 0, 0, math.floor((w - W) / 2), math.floor((h - H) / 2), W, H)
         lfs.mkdir(path:match("^(.*)/"))
         local temp = path .. ".tmp"
         local file = assert(io.open(temp, "wb"))
         file:write(ffi.string(canvas.data, W * H))
         assert(file:close())
         assert(os.rename(temp, path))
+        os.remove(path:gsub("%-fill%.gray$", ".gray")) -- the earlier letterboxed cover
     end)
     if scaled and scaled ~= image then scaled:free() end
     image:free()

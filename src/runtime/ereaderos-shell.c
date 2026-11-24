@@ -43,7 +43,7 @@
 constexpr int M = 48, BAR = 96, NAV = 1312, HEAD = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5, EDGE = 64,
     TAB = (UI_W - 32) / TABS, MAX_LIGHT = 24, LABEL_H = 64, ROW = 120,
     COVER_W = 180, COVER_H = 240, COLUMN = (UI_W - 2 * M - COVER_W) / 3, CAPTION_H = 56, SHELF_H = COVER_H + CAPTION_H,
-    RADIUS = 16, CARD_RADIUS = 24, COVER_RADIUS = 8, HERO_W = 300, HERO_H = 400, KEYCAP = 112, KEYS_Y = UI_H - 5 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
+    RADIUS = 16, CARD_RADIUS = 24, HERO_W = 300, HERO_H = 400, KEYCAP = 112, KEYS_Y = UI_H - 5 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
 static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, UI_W, BAR },
     BODY_AREA = { 0, BAR, UI_W, NAV - BAR }, BELOW = { 0, BAR, UI_W, UI_H - BAR }, NAVBAR = { 0, NAV, UI_W, UI_H - NAV },
     BACK = { 0, BAR, 400, HEAD }, PREVIOUS = { 296, NAV - FOOT, 120, FOOT }, NEXT = { 656, NAV - FOOT, 120, FOOT },
@@ -99,6 +99,9 @@ static char folder[4096] = LIBRARY, status_text[64], query[48];
 static bool launching;
 static size_t coverless;
 static int cover_job = -1;
+/* The book list stays until a change can make it wrong: a new or removed book,
+ * a cover, a return from an app, or the Files tab reusing the list. */
+static bool books_stale = true;
 static char launch_text[4352];
 /* Wi-Fi as wpa_supplicant reports it, read again whenever one of its events arrives. */
 struct network { char ssid[33]; int signal, id; bool secured, current; };
@@ -217,7 +220,7 @@ static int visit(const char *path, const struct stat *st, int type, struct FTW *
     it->format = format;
     it->when = it->added = st->st_mtime;
     char cover[4128];
-    snprintf(cover, sizeof cover, "%.*s.sdr/ereaderos-cover.gray", (int)(extension(path) - path - 1), path);
+    snprintf(cover, sizeof cover, "%.*s.sdr/ereaderos-cover-fill.gray", (int)(extension(path) - path - 1), path);
     coverless += access(cover, F_OK) != 0;
     int fd = open(sidecar, O_RDONLY | O_CLOEXEC);
     struct stat meta;
@@ -705,14 +708,15 @@ static void draw_cover(struct ui_box b, const char *path, const char *title)
 {
     char file[4128];
     struct stat st;
-    snprintf(file, sizeof file, "%.*s.sdr/ereaderos-cover.gray", (int)(extension(path) - path - 1), path);
+    snprintf(file, sizeof file, "%.*s.sdr/ereaderos-cover-fill.gray", (int)(extension(path) - path - 1), path);
     int fd = open(file, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     const uint8_t *cover = fd >= 0 && !fstat(fd, &st) && st.st_size == 240 * 320
         ? mmap(nullptr, 240 * 320, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
     if (fd >= 0) close(fd);
     if (cover != MAP_FAILED) ui_image(b, cover, 240, 320), munmap((void *)cover, 240 * 320);
     else ui_fill(b, 0xee);
-    ui_corners(b, COVER_RADIUS, 255);
+    /* A full-bleed cover with rounded corners, as a book is. */
+    ui_corners(b, b.w / 16, 255);
     if (cover != MAP_FAILED) return;
     if (b.w < 160) ui_text(b, UI_BOOK, b.w / 3, UI_ICON, UI_CENTER, 0x99, 1);
     else
@@ -1331,9 +1335,11 @@ static void draw(struct ui_box area)
 }
 
 /* Reads settings, apps and KOReader's history, then the books or a folder. */
+static void refine_for_tab(void);
 static void load(void)
 {
     apply_settings();
+    if (tab != FILES && !books_stale) { refine_for_tab(); return; }
     load_apps();
     if (history.size) munmap((void *)history.text, history.size);
     history.size = 0;
@@ -1345,6 +1351,12 @@ static void load(void)
     }
     if (fd >= 0) close(fd);
     if (tab == FILES) scan_folder(); else scan_books();
+    books_stale = tab == FILES;
+    refine_for_tab();
+}
+
+static void refine_for_tab(void)
+{
     enum shelf saved = shelf;
     enum order kept = order;
     if (tab == HOME) shelf = ALL, order = BY_RECENT;
@@ -1354,11 +1366,13 @@ static void load(void)
 
 /* Input */
 
-/* A tap acknowledged at once: a rounded border inside the target, in the
- * fast black and white mode. A target that spans the screen keeps the margins. */
+/* A tap or a hold acknowledged at once: a rounded border inside the target, in
+ * the fast black and white mode. A target that spans the screen keeps the
+ * margins. A hold does what a tap does wherever it has no meaning of its own,
+ * so no control ignores a long press; those with one check for it first. */
 static bool press_shape(struct ui_touch t, struct ui_box hit, struct ui_box shape, int radius)
 {
-    if (t.gesture != UI_TAP || !ui_inside(hit, t.x, t.y)) return false;
+    if ((t.gesture != UI_TAP && t.gesture != UI_HOLD) || !ui_inside(hit, t.x, t.y)) return false;
     if (shape.w == UI_W) shape = (struct ui_box){ M / 2, shape.y + 4, UI_W - M, shape.h - 8 };
     ui_frame(shape, 4, radius, 0);
     (void)ui_show(shape, UI_FAST);
@@ -1371,11 +1385,15 @@ static bool press_icon(struct ui_touch t, struct ui_box b) { return press_shape(
 /* A cover: an outline that follows its rounded corners. */
 static bool press_cover(struct ui_touch t, struct ui_box hit, int x, int y, int w, int h)
 {
-    return press_shape(t, hit, (struct ui_box){ x - 8, y - 8, w + 16, h + 16 }, COVER_RADIUS + 8);
+    return press_shape(t, hit, (struct ui_box){ x - 8, y - 8, w + 16, h + 16 }, w / 16 + 8);
 }
 static bool press_key(struct ui_touch t, struct ui_box k) { return press_shape(t, k, key_face(k), 12); }
 
-static bool hold(struct ui_touch t, struct ui_box b) { return t.gesture == UI_HOLD && ui_inside(b, t.x, t.y); }
+static bool hold(struct ui_touch t, struct ui_box b) { return t.gesture == UI_HOLD && press(t, b); }
+static bool hold_cover(struct ui_touch t, struct ui_box hit, int x, int y, int w, int h)
+{
+    return t.gesture == UI_HOLD && press_cover(t, hit, x, y, w, h);
+}
 
 /* An action that takes seconds says so where the pull-down handle sits. */
 static void busy(const char *what)
@@ -1455,7 +1473,7 @@ static void on_dialog(struct ui_touch t)
         return;
     }
     if (press_icon(t, CONFIRM)) {
-        if (dialog == ASK_DELETE) { delete_book(&list.items[details]); details = -1; load(); }
+        if (dialog == ASK_DELETE) { delete_book(&list.items[details]); details = -1; books_stale = true; load(); }
         else if (dialog == ASK_FORGET) {
             char command[32];
             snprintf(command, sizeof command, "REMOVE_NETWORK %d", forget_id);
@@ -1546,7 +1564,7 @@ static void on_library(struct ui_touch t)
     size_t first = page * per_page();
     for (size_t i = first; i < list.shown && i < first + per_page(); ++i) {
         struct ui_box b = grid ? cell(i - first) : row((int)(i - first));
-        if (hold(t, b)) { show_details(list.view[i]); return; }
+        if (grid ? hold_cover(t, b, b.x, b.y, COVER_W, COVER_H) : hold(t, b)) { show_details(list.view[i]); return; }
         if (grid ? press_cover(t, b, b.x, b.y, COVER_W, COVER_H) : press(t, b)) { open_book(&list.items[list.view[i]], nullptr); return; }
     }
 }
@@ -1571,6 +1589,12 @@ static void on_apps(struct ui_touch t)
 {
     for (size_t i = 0; i < app_count && (int)i < (list_bottom() - list_top()) / sz.row; ++i)
         if (press(t, row((int)i))) { busy("Opening…"); start(&apps[i], nullptr); return; }
+}
+
+static void open_terminal(void)
+{
+    busy("Opening…");
+    for (size_t a = 0; a < app_count && !launching; ++a) if (apps[a].terminal) start(&apps[a], nullptr);
 }
 
 static void wifi_toggle(void)
@@ -1618,7 +1642,7 @@ static void on_settings(struct ui_touch t)
         case NETWORK: {
             const struct network *w = &nets[e[i].arg];
             char command[32];
-            if (w->current) { forget_id = w->id; dialog = ASK_FORGET; break; }
+            if (w->current || (t.gesture == UI_HOLD && w->id >= 0)) { forget_id = w->id; dialog = ASK_FORGET; break; }
             if (w->id >= 0) {
                 snprintf(command, sizeof command, "SELECT_NETWORK %d", w->id);
                 (void)ereaderos_wpa(command, reply, sizeof reply);
@@ -1651,11 +1675,7 @@ static void on_settings(struct ui_touch t)
             apply_settings();
             draw(SCREEN);
             return;
-        case TERMINAL:
-            busy("Opening…");
-            for (size_t a = 0; a < app_count && !launching; ++a) if (apps[a].terminal) start(&apps[a], nullptr);
-            if (launching) return;
-            break;
+        case TERMINAL: open_terminal(); if (launching) return; break;
         case REFRESH: draw(SCREEN); return;
         case RESTART: dialog = ASK_RESTART; break;
         case POWER_OFF: dialog = ASK_POWER_OFF; break;
@@ -1670,14 +1690,26 @@ static void on_sheet(struct ui_touch t)
 {
     char reply[64];
     int level = light_level();
-    if (t.gesture == UI_UP_SWIPE || (t.gesture == UI_TAP && ui_inside(HANDLE, t.x, t.y)) || (t.gesture == UI_TAP && !ui_inside(SHEET, t.x, t.y))) {
+    bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
+    if (t.gesture == UI_UP_SWIPE || (touch && ui_inside(HANDLE, t.x, t.y)) || (touch && !ui_inside(SHEET, t.x, t.y))) {
         sheet = false;
         draw(BODY_AREA);
         return;
     }
-    if (press_shape(t, DIMMER, shrink(DIMMER, 0, 12), RADIUS)) level -= 1;
-    else if (press_shape(t, BRIGHTER, shrink(BRIGHTER, 0, 12), RADIUS)) level += 1;
-    else if (t.gesture == UI_TAP && ui_inside(SLIDER, t.x, t.y))
+    static const enum page_id behind[] = { WIFI_PAGE, DISPLAY_PAGE, SLEEP, TOP, ADVANCED };
+    for (int i = 0; i < 5 && t.gesture == UI_HOLD; ++i)
+        if (press_shape(t, toggle_box(i), toggle_face(i), 52)) {
+            sheet = false;
+            if (i == 3) { dialog = ASK_POWER_OFF; draw(BODY_AREA); return; }
+            details = -1, tab = SETTINGS, settings_page = behind[i];
+            if (i == 0) wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
+            load();
+            draw(BELOW);
+            return;
+        }
+    if (press_shape(t, DIMMER, shrink(DIMMER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? 0 : level - 1;
+    else if (press_shape(t, BRIGHTER, shrink(BRIGHTER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? MAX_LIGHT : level + 1;
+    else if (touch && ui_inside(SLIDER, t.x, t.y))
         level = ((t.x - SLIDER.x - 24) * MAX_LIGHT + (SLIDER.w - 48) / 2) / (SLIDER.w - 48);
     else if (press_shape(t, toggle_box(0), toggle_face(0), 52)) { wifi_toggle(); draw(OPEN_SHEET); return; }
     else if (press_shape(t, toggle_box(1), toggle_face(1), 52)) { flip("dark", 0); apply_settings(); draw(SCREEN); return; }
@@ -1695,11 +1727,11 @@ static void on_home(struct ui_touch t)
     uint32_t books[4], lead;
     bool reading;
     size_t n = recent_books(books, &lead, &reading);
-    if (hold(t, HERO)) { show_details(lead); return; }
+    if (hold_cover(t, HERO, M, HERO.y, HERO_W, HERO_H)) { show_details(lead); return; }
     if (press_cover(t, HERO, M, HERO.y, HERO_W, HERO_H)) { open_book(&list.items[lead], nullptr); return; }
     for (size_t i = 0; i < n; ++i) {
         struct ui_box b = cover_box(SHELF_Y + LABEL_H + 8, i);
-        if (hold(t, b)) { show_details(books[i]); return; }
+        if (hold_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { show_details(books[i]); return; }
         if (press_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { open_book(&list.items[books[i]], nullptr); return; }
     }
 }
@@ -1714,12 +1746,13 @@ static void on_touch(struct ui_touch t)
     if (dialog) { on_dialog(t); return; }
     if (sheet) { on_sheet(t); return; }
     if (t.gesture == UI_RIGHT_SWIPE && t.x < EDGE && go_back()) return;
-    if (!typing() && ((t.gesture == UI_TAP && ui_inside(STATUS, t.x, t.y)) || (t.gesture == UI_DOWN_SWIPE && t.y < 300))) {
+    bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
+    if (!typing() && ((touch && ui_inside(STATUS, t.x, t.y)) || (t.gesture == UI_DOWN_SWIPE && t.y < 300))) {
         sheet = true;
         draw(OPEN_SHEET);
         return;
     }
-    if (!typing() && t.gesture == UI_TAP && ui_inside(NAVBAR, t.x, t.y)) {
+    if (!typing() && touch && ui_inside(NAVBAR, t.x, t.y)) {
         int next = (t.x - 16) / TAB;
         next = next < 0 ? 0 : next >= TABS ? TABS - 1 : next;
         (void)press_shape(t, NAVBAR, tab_tile(next), RADIUS);
@@ -1730,6 +1763,15 @@ static void on_touch(struct ui_touch t)
         settings_page = TOP;
         snprintf(folder, sizeof folder, LIBRARY);
         load();
+        /* A hold on a tab is its shortcut: Home clears the screen, Library
+         * searches, Apps opens the terminal, Settings opens Wi-Fi. */
+        if (t.gesture == UI_HOLD) {
+            char reply[16];
+            if (tab == HOME) { draw(SCREEN); return; }
+            if (tab == LIBRARY_TAB) searching = true, *query = '\0', key_layer = 0, refine();
+            if (tab == APPS) { open_terminal(); if (launching) return; }
+            if (tab == SETTINGS) settings_page = WIFI_PAGE, wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
+        }
         draw(BELOW);
         return;
     }
@@ -1808,6 +1850,7 @@ int ereaderos_home_main(int, char **)
                 while (waitpid(-1, nullptr, WNOHANG) > 0) {}
                 close(cover_job);
                 cover_job = -1;
+                books_stale = true;
                 if (lists_books()) { load(); draw(BODY_AREA); }
                 continue;
             }
@@ -1847,6 +1890,7 @@ int ereaderos_home_main(int, char **)
                 for (ssize_t n; (n = read(library_watch, events, sizeof events)) > 0;)
                     for (char *e = events; e < events + n; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len)
                         books |= ((struct inotify_event *)e)->len && ((struct inotify_event *)e)->name[0] != '.';
+                books_stale |= books;
                 if (books && lists_books()) { load(); draw(BODY_AREA); start_covers(); }
                 continue;
             }
@@ -1867,6 +1911,7 @@ int ereaderos_home_main(int, char **)
         close(input);
         ui_close();
         (void)ereaderos_app_run(launch_argv);
+        books_stale = true;
     }
 }
 
