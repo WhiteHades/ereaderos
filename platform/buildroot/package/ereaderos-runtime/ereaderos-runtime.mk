@@ -7,7 +7,7 @@ EREADEROS_RUNTIME_SITE_METHOD = local
 EREADEROS_RUNTIME_LICENSE = GPL-3.0-or-later, AGPL-3.0-or-later (Lua hooks)
 EREADEROS_RUNTIME_LICENSE_FILES = COPYING
 # Owns /etc/fstab, /etc/inittab and the KOReader hooks.
-EREADEROS_RUNTIME_DEPENDENCIES = fbink
+EREADEROS_RUNTIME_DEPENDENCIES = fbink libopenssl
 
 # The pinned Clang 23 cross compiler, against the external glibc 2.20 SDK.
 EREADEROS_RUNTIME_CLANG = /usr/bin/clang-23

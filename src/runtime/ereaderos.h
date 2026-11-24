@@ -50,6 +50,8 @@ bool ereaderos_boot_is_trial(void);
 int ereaderos_boot_confirm(void);
 /* create: start an environment when none is saved; the assignments must then be complete. */
 int ereaderos_boot_env_update(const char *assignments, bool create);
+/* The whole environment as name=value lines; its length or -1. */
+ssize_t ereaderos_boot_env_read(char *text, size_t size);
 int ereaderos_boot_env_get(const char *name, char *value, size_t size);
 /* One field of IDME, the factory data, read only; 0 when found. */
 int ereaderos_idme_get(const char *name, char *value, size_t size);

@@ -11,10 +11,14 @@ SOURCES = ereaderos-main.c ereaderos-daemon.c ereaderos-ctl.c ereaderos-system.c
 	ereaderos-shell.c ereaderos-localsend.c ereaderos-ui.c $(LIBRARY_SOURCES)
 LIBRARY_SOURCES = ereaderos-device.c ereaderos-config.c
 
-all: ereaderos libereaderos.so
+all: ereaderos libereaderos.so ereaderos-update
 
 ereaderos: $(SOURCES) $(wildcard *.h)
 	$(CC) $(C23) -I$(FBINK)/include/fbink $(LDFLAGS) -o $@ $(SOURCES) $(FBINK)/lib/libfbink.a -lm
+
+# On its own, so only an update loads OpenSSL.
+ereaderos-update: ereaderos-update.c ereaderos-system.c $(LIBRARY_SOURCES) $(wildcard *.h)
+	$(CC) $(C23) -idirafter $(FBINK)/include $(LDFLAGS) -o $@ ereaderos-update.c ereaderos-system.c $(LIBRARY_SOURCES) -L$(FBINK)/lib -lssl -lcrypto
 
 libereaderos.so: $(LIBRARY_SOURCES) $(wildcard *.h)
 	$(CC) $(C23) -fPIC -shared -Wl,-soname,$@ $(LDFLAGS) -o $@ $(LIBRARY_SOURCES)
@@ -23,6 +27,7 @@ install: all
 	install -D -m 0755 ereaderos $(DESTDIR)/usr/bin/ereaderos
 	for applet in $(APPLETS); do ln -sf ereaderos $(DESTDIR)/usr/bin/$$applet; done
 	install -D -m 0755 libereaderos.so $(DESTDIR)/usr/lib/ereaderos/libereaderos.so
+	install -D -m 0755 ereaderos-update $(DESTDIR)/usr/bin/ereaderos-update
 	install -D -m 0755 ereaderos-reader $(DESTDIR)/usr/bin/ereaderos-reader
 	install -D -m 0755 ereaderos-terminal $(DESTDIR)/usr/bin/ereaderos-terminal
 	for app in koreader terminal; do install -D -m 0644 $$app.desktop $(DESTDIR)/usr/share/applications/$$app.desktop; done
@@ -36,6 +41,6 @@ install: all
 	mkdir -p $(DESTDIR)/mnt/us
 
 clean:
-	rm -f ereaderos libereaderos.so
+	rm -f ereaderos ereaderos-update libereaderos.so
 
 .PHONY: all install clean

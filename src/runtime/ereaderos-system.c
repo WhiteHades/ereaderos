@@ -126,8 +126,7 @@ int ereaderos_idme_get(const char *name, char *value, size_t size)
     return -1;
 }
 
-/* Copies the value of one variable of the stored environment; 0 when found. */
-int ereaderos_boot_env_get(const char *name, char *value, size_t size)
+ssize_t ereaderos_boot_env_read(char *text, size_t size)
 {
     uint8_t env[ENV_SIZE];
     uint32_t stored;
@@ -137,13 +136,30 @@ int ereaderos_boot_env_get(const char *name, char *value, size_t size)
     close(fd);
     memcpy(&stored, env, 4);
     if (!ok || crc32_bytes(env + 4, ENV_SIZE - 4) != stored) return -1;
-    size_t n = strlen(name);
+    size_t used = 0;
     for (size_t at = 4; at < ENV_SIZE && env[at];) {
-        const char *entry = (const char *)env + at;
-        size_t length = strnlen(entry, ENV_SIZE - at);
-        if (!strncmp(entry, name, n) && entry[n] == '=') { snprintf(value, size, "%.*s", (int)(length - n - 1), entry + n + 1); return 0; }
+        size_t length = strnlen((const char *)env + at, ENV_SIZE - at);
+        if (used + length + 2 > size) return -1;
+        memcpy(text + used, env + at, length);
+        used += length;
+        text[used++] = '\n';
         at += length + 1;
     }
+    if (size) text[used] = '\0';
+    return (ssize_t)used;
+}
+
+/* Copies the value of one variable of the stored environment; 0 when found. */
+int ereaderos_boot_env_get(const char *name, char *value, size_t size)
+{
+    char text[ENV_SIZE];
+    size_t n = strlen(name);
+    if (ereaderos_boot_env_read(text, sizeof text) < 0) return -1;
+    for (char *line = text; *line; line += strcspn(line, "\n") + 1)
+        if (!strncmp(line, name, n) && line[n] == '=') {
+            snprintf(value, size, "%.*s", (int)(strcspn(line, "\n") - n - 1), line + n + 1);
+            return 0;
+        }
     return -1;
 }
 
