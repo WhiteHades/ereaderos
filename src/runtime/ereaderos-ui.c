@@ -40,7 +40,7 @@ int ui_open(void)
     if (state.screen_width != UI_W || state.screen_height != UI_H || state.bpp != 8 ||
         fbink_add_ot_font(FONTS "noto/NotoSans-Regular.ttf", FNT_REGULAR) < 0 ||
         fbink_add_ot_font(FONTS "noto/NotoSans-Bold.ttf", FNT_BOLD) < 0 ||
-        fbink_add_ot_font(FONTS "nerdfonts/symbols.ttf", FNT_ITALIC) < 0 ||
+        fbink_add_ot_font("/usr/share/ereaderos/ereaderos-icons.ttf", FNT_ITALIC) < 0 ||
         !(px = fbink_get_fb_pointer(fb, &size)) || size < stride * UI_H) goto fail;
     return 0;
 fail:
@@ -72,21 +72,41 @@ void ui_fill(struct ui_box b, uint8_t gray)
     for (int y = 0; y < b.h; ++y) memset(px + (size_t)(b.y + y) * stride + b.x, gray, (size_t)b.w);
 }
 
+/* How far row y of a box with corner radius r starts in from its side. */
+static int inset(int y, int h, int r)
+{
+    int d = y < r ? r - y : y >= h - r ? y - h + r + 1 : 0;
+    return d ? (int)(r - sqrt(r * r - (d - 0.5) * (d - 0.5)) + 0.5) : 0;
+}
+
 void ui_round(struct ui_box b, int r, uint8_t gray)
 {
     for (int y = 0; y < b.h; ++y) {
-        int d = y < r ? r - y : y >= b.h - r ? y - b.h + r + 1 : 0;
-        int in = d ? (int)(r - sqrt(r * r - (d - 0.5) * (d - 0.5)) + 0.5) : 0;
+        int in = inset(y, b.h, r);
         memset(px + (size_t)(b.y + y) * stride + b.x + in, gray, (size_t)(b.w - 2 * in));
     }
 }
 
-void ui_frame(struct ui_box b, int w, uint8_t gray)
+void ui_frame(struct ui_box b, int w, int r, uint8_t gray)
 {
-    ui_fill((struct ui_box){ b.x, b.y, b.w, w }, gray);
-    ui_fill((struct ui_box){ b.x, b.y + b.h - w, b.w, w }, gray);
-    ui_fill((struct ui_box){ b.x, b.y, w, b.h }, gray);
-    ui_fill((struct ui_box){ b.x + b.w - w, b.y, w, b.h }, gray);
+    for (int y = 0; y < b.h; ++y) {
+        uint8_t *row = px + (size_t)(b.y + y) * stride + b.x;
+        int out = inset(y, b.h, r);
+        if (y < w || y >= b.h - w) { memset(row + out, gray, (size_t)(b.w - 2 * out)); continue; }
+        int in = w + inset(y - w, b.h - 2 * w, r > w ? r - w : 0), n = in - out;
+        memset(row + out, gray, (size_t)n);
+        memset(row + b.w - in, gray, (size_t)n);
+    }
+}
+
+void ui_corners(struct ui_box b, int r, uint8_t gray)
+{
+    for (int y = 0; y < r; ++y) {
+        int in = inset(y, b.h, r);
+        uint8_t *top = px + (size_t)(b.y + y) * stride + b.x, *bottom = px + (size_t)(b.y + b.h - 1 - y) * stride + b.x;
+        memset(top, gray, (size_t)in), memset(top + b.w - in, gray, (size_t)in);
+        memset(bottom, gray, (size_t)in), memset(bottom + b.w - in, gray, (size_t)in);
+    }
 }
 
 /* Fixed point with 8-bit weights: every product stays inside 32 bits. */
@@ -120,6 +140,12 @@ struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font 
     size_t n = strnlen(text, sizeof s - 4);
     const struct ui_box none = { b.x + b.w, b.y, 0, 0 };
     if (!n) return none;
+    /* One line always gets its line height, grown evenly around the box's
+     * centre, so a larger interface size never drops a label. */
+    int need = size * 7 / 5 + 2;
+    if (lines == 1 && b.h < need) { b.y -= (need - b.h) / 2; b.h = need; }
+    if (b.y < 0) b.y = 0;
+    if (b.y + b.h > UI_H) b.y = UI_H - b.h;
     memcpy(s, text, n);
     s[n] = '\0';
     FBInkOTConfig ot = {
