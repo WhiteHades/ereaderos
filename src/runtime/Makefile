@@ -8,7 +8,7 @@ FBINK ?= /usr
 
 APPLETS = ereaderosd ereaderosctl ereaderos-home ereaderos-localsend
 SOURCES = ereaderos-main.c ereaderos-daemon.c ereaderos-ctl.c ereaderos-system.c \
-	ereaderos-shell.c ereaderos-localsend.c ereaderos-ui.c $(LIBRARY_SOURCES)
+	ereaderos-shell.c ereaderos-books.c ereaderos-localsend.c ereaderos-ui.c $(LIBRARY_SOURCES)
 LIBRARY_SOURCES = ereaderos-device.c ereaderos-config.c
 
 all: ereaderos libereaderos.so ereaderos-update
