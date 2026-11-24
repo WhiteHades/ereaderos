@@ -52,9 +52,9 @@ static const char *const dhcp_argv[] = { "/usr/sbin/udhcpd", "-f", EREADEROS_RUN
 static const char *const share_argv[] = { "/usr/bin/ereaderos-localsend", NULL };
 #define WIFI_CONFIG "/mnt/us/ereaderos/wifi.conf"
 static const char *const wpa_argv[] = { "/usr/sbin/wpa_supplicant", "-i", "wlan0", "-D", "nl80211", "-c", WIFI_CONFIG, NULL };
-/* The network's DHCP lease; a wait of 60 s between failed rounds, cut short
- * by SIGUSR1 the moment wpa_supplicant reports a connection. */
-static const char *const dhcpc_argv[] = { "/sbin/udhcpc", "-f", "-i", "wlan0", "-A", "60", NULL };
+/* The network's DHCP lease, with its time server; a wait of 60 s between failed
+ * rounds, cut short by SIGUSR1 the moment wpa_supplicant reports a connection. */
+static const char *const dhcpc_argv[] = { "/sbin/udhcpc", "-f", "-i", "wlan0", "-A", "60", "-O", "ntpsrv", NULL };
 static const char *const ui_argv[] = { "/usr/bin/ereaderos-home", NULL };
 
 static struct {
