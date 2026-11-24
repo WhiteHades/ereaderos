@@ -4,3 +4,5 @@
 # CONFIG_WATCHDOG is not set
 # CONFIG_CROND is not set
 # CONFIG_CRONTAB is not set
+# The computer on the USB cable gets its address from udhcpd.
+CONFIG_UDHCPD=y
