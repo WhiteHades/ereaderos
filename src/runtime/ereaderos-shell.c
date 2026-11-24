@@ -2422,10 +2422,13 @@ int ereaderos_home_main(int, char **)
     }
 }
 
+/* An icon over a title, and how to go on at the foot; the mark stands larger. */
 static void draw_note(int y, const char *icon, const char *title, const char *note)
 {
-    ui_text((struct ui_box){ 0, y, UI_W, 88 }, icon, 64, UI_ICON, UI_CENTER, 0x33, 1);
-    ui_text((struct ui_box){ 0, y + 96, UI_W, 72 }, title, sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
+    bool mark = !strcmp(icon, UI_LOGO);
+    int size = mark ? 208 : 64, gap = mark ? 0 : 32;
+    ui_text((struct ui_box){ 0, y, UI_W, size + 24 }, icon, size, UI_ICON, UI_CENTER, mark ? 0x11 : 0x33, 1);
+    ui_text((struct ui_box){ 0, y + size + gap, UI_W, 72 }, title, sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
     ui_text((struct ui_box){ 0, UI_H - 200, UI_W, 72 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 1);
 }
 
@@ -2436,7 +2439,7 @@ int ereaderos_off_screen(bool empty)
     if (result < 0) return result;
     ui_fill(SCREEN, 255);
     if (empty) draw_note(560, UI_BATTERY_0, "Battery empty", "Charge it, then press power to start");
-    else draw_note(560, UI_POWER, "Powered off", "Press power to start");
+    else draw_note(480, UI_LOGO, "Powered off", "Press power to start");
     result = ui_show(SCREEN, UI_FLASH);
     ui_close();
     return result;
@@ -2476,8 +2479,8 @@ int ereaderos_notice(const char *text)
     return result;
 }
 
-/* The sleep screen: the cover of the book being read, or a plain page, a
- * moon and how to wake; the saved screen returns on wake. */
+/* The sleep screen: the cover of the book being read, or a plain page with the
+ * mark, and how to wake; the saved screen returns on wake. */
 int ereaderos_sleep_screen(bool show)
 {
     static uint8_t *saved;
@@ -2496,7 +2499,7 @@ int ereaderos_sleep_screen(bool show)
         load(); /* this process never leaves Home: the current book leads */
         ui_fill(SCREEN, 255);
         bool cover = list.shown && setting("sleep_cover", 1);
-        int y = cover ? 1000 : 560;
+        int y = cover ? 1000 : 480;
         if (cover) {
             struct ui_box c = { UI_W / 2 - 270, 220, 540, 720 };
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
@@ -2504,7 +2507,7 @@ int ereaderos_sleep_screen(bool show)
             (void)recent_books(shelf_books, &lead); /* the book Home leads with */
             draw_cover(c, at(list.items[lead].path), at(list.items[lead].title));
         }
-        draw_note(y, UI_MOON, "Sleeping", "Press power to wake");
+        draw_note(y, cover ? UI_MOON : UI_LOGO, "Sleeping", "Press power to wake");
     } else {
         memcpy(pixels, saved, bytes);
         free(saved);
