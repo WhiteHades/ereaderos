@@ -35,6 +35,9 @@ int ereaderos_config_set(const char *key, const char *value);
 bool ereaderos_boot_is_trial(void);
 int ereaderos_boot_confirm(void);
 int ereaderos_boot_env_update(const char *assignments);
+int ereaderos_boot_env_get(const char *name, char *value, size_t size);
+/* Set while a trial boot ran; seen again by a normal boot, it means the trial failed. */
+#define EREADEROS_RECOVERED EREADEROS_RUN "/recovered"
 
 /* Sends one request to ereaderosd and reads its reply; returns 0 on a reply. */
 int ereaderos_request(const char *request, char *reply, size_t size);

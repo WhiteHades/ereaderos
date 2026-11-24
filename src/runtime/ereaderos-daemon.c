@@ -582,6 +582,14 @@ int ereaderos_daemon_main(int argc, char **argv)
         watch(d.key, TAG_KEY);
     } else log_line("ereaderosd: power key missing");
     control_open();
+    /* A normal boot that still finds a trial recorded follows a failed update:
+     * Home says the previous system was restored, once. */
+    char tried[64];
+    if (!ereaderos_boot_is_trial() && !ereaderos_boot_env_get("ereaderos_trying", tried, sizeof tried) && *tried) {
+        log_line("ereaderosd: trial %s failed; the previous system runs", tried);
+        (void)ereaderos_write_file(EREADEROS_RECOVERED, tried);
+        (void)ereaderos_boot_env_update("ereaderos_trying=\n");
+    }
     char value[16];
     if (ereaderos_config_get("idle_minutes", value, sizeof value) == 0)
         d.idle_minutes = (unsigned)strtoul(value, NULL, 10);
