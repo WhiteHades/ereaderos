@@ -729,9 +729,9 @@
 				pinctrl-names = "default";
 				pinctrl-0 = <0x20>;
 				non-removable;
-				no-1-8-v;
 				keep-power-in-suspend;
 				mmc-pwrseq = <0x21>;
+				vqmmc-supply = <0x2e>;
 				#address-cells = <0x01>;
 				#size-cells = <0x00>;
 
@@ -1098,5 +1098,16 @@
 		regulator-max-microvolt = <0x1b7740>;
 		regulator-boot-on;
 		phandle = <0x23>;
+	};
+
+	/* The Wi-Fi module's I/O runs at 1.8 V, as stock sets VSELECT from the
+	 * first command: a fixed 1.8 V supply makes the host start there. */
+	regulator-wifi-vccq {
+		compatible = "regulator-fixed";
+		regulator-name = "WIFI_VCCQ";
+		regulator-min-microvolt = <0x1b7740>;
+		regulator-max-microvolt = <0x1b7740>;
+		regulator-always-on;
+		phandle = <0x2e>;
 	};
 };
