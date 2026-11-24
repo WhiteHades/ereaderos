@@ -1,0 +1,5 @@
+#!/bin/sh
+# udhcpc hook: each new or renewed Wi-Fi lease sets the clock, and the RTC that
+# keeps it while the Kindle is off, from the network's time server (DHCP option
+# 42) or the NTP pool. It runs beside udhcpc, which does not wait for it.
+case $1 in bound|renew) /usr/bin/ereaderosctl time-sync ${ntpsrv%% *} >/dev/null 2>&1 & ;; esac

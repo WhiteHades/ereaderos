@@ -21,7 +21,6 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/inotify.h>
-#include <sys/syscall.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
 
@@ -65,8 +64,7 @@ static struct conn conns[CONNS];
 static void hex(char *out, size_t bytes)
 {
     uint8_t raw[32];
-    /* glibc 2.20 has no getrandom(); the syscall is in every supported kernel. */
-    if (syscall(SYS_getrandom, raw, bytes, 0) != (long)bytes) for (size_t i = 0; i < bytes; ++i) raw[i] = (uint8_t)rand();
+    ereaderos_random(raw, bytes);
     for (size_t i = 0; i < bytes; ++i) sprintf(out + 2 * i, "%02x", raw[i]);
 }
 
