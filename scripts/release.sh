@@ -2,7 +2,7 @@
 # Builds one ereaderOS release for the Kindle Paperwhite 4 into
 # build/kindle-paperwhite-4/release/SLOT: the kernel from stable Linux and
 # kernel/kindle-paperwhite-4, the system from platform/buildroot, then the
-# read-only system image, the initramfs and the U-Boot slot that loads them.
+# compressed read-only system image, the initramfs and the U-Boot slot that loads them.
 # No root needed (fakeroot).
 #   scripts/release.sh SLOT
 set -euo pipefail
@@ -112,11 +112,8 @@ install -D -m 0644 "$root/private/assets/kindle-paperwhite-4/firmware/brcmfmac43
 printf "NAME=ereaderOS\nID=ereaderos\nVERSION_ID=0.0.1\nPRETTY_NAME=\"ereaderOS 0.0.1 alpha\"\n" > "$tree/usr/lib/os-release"
 chown -R 0:0 "$tree/lib/modules" "$tree/lib/firmware" "$tree/usr/lib/os-release"
 find "$tree" -exec touch -h -d @0 {} +
-size=$(( ($(du -sk --apparent-size "$tree" | cut -f1) * 115 / 100 / 1024 + 8) ))
-mke2fs -q -t ext4 -O ^has_journal,^metadata_csum_seed -b 4096 -L ereaderos \
-    -U 6e7f0000-0000-4000-8000-000000000001 -E hash_seed=6e7f0000-0000-4000-8000-000000000002,root_owner=0:0 \
-    -d "$tree" "$work/system.ext4" "${size}M"
-e2fsck -fn "$work/system.ext4" >/dev/null
+mkfs.erofs --quiet -T0 -x-1 -U 6e7f0000-0000-4000-8000-000000000001 -zlz4hc,12 -C16384 -Eztailpacking,fragments \
+    "$work/system.erofs" "$tree" >/dev/null
 
 # Initramfs: BusyBox, glibc and fsck.fat from the same build and the PMIC drivers.
 ird=$work/initramfs
@@ -131,9 +128,10 @@ find "$ird" -exec touch -h -d @0 {} +
 ( cd "$ird" && find . -mindepth 1 | sort | cpio -o -H newc -R 0:0 --quiet --reproducible ) | zstd -19 -q > "$work/initramfs.cpio.zst"
 ' _ "$work" "$br" "$root" "$kernel" "$release"
 
-hash=$(sha256sum "$work/system.ext4" | cut -d" " -f1)
-image=system-$hash.ext4
-mv "$work/system.ext4" "$out/$image"
+hash=$(sha256sum "$work/system.erofs" | cut -d" " -f1)
+image=system-$hash.erofs
+mv "$work/system.erofs" "$out/$image"
+install -m 0755 "$br/target/usr/bin/ereaderos" "$out/ereaderosctl"
 mv "$work/initramfs.cpio.zst" "$out/boot/initramfs.cpio.zst"
 cp "$kernel/zImage" "$kernel/board.dtb" "$out/boot/"
 

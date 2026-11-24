@@ -20,7 +20,7 @@ battery=$(gasgauge-info -c 2>/dev/null | tr -dc 0-9)
 say "2 of 6  Checking the download"
 (cd "$payload" && sha256sum -c -s SHA256SUMS) || stop "the download is incomplete. Copy it to the Kindle again."
 slot=$(cat "$payload/slot")
-image=$(cd "$payload" && ls system-*.ext4)
+image=$(cd "$payload" && ls system-*)
 need=$(( $(wc -c < "$payload/$image") / 1024 + 51200 ))
 free=$(( $(df -k /mnt/us | awk 'NR == 2 { print $4 }') + $(du -sk "$store" 2>/dev/null | cut -f1 || echo 0) ))
 [ "$free" -ge "$need" ] || stop "free $((need / 1024)) MB on the Kindle first."

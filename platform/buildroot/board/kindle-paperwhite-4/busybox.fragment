@@ -6,3 +6,34 @@
 # CONFIG_CRONTAB is not set
 # The computer on the USB cable gets its address from udhcpd.
 CONFIG_UDHCPD=y
+# EROFS mounts the system image from its file, with no loop device between.
+# CONFIG_FEATURE_MOUNT_LOOP is not set
+# No network servers but DHCP on the cable, no mail, no print, no login tools.
+# CONFIG_TELNETD is not set
+# CONFIG_HTTPD is not set
+# CONFIG_FTPD is not set
+# CONFIG_TFTPD is not set
+# CONFIG_INETD is not set
+# CONFIG_NTPD is not set
+# CONFIG_LPD is not set
+# CONFIG_SENDMAIL is not set
+# CONFIG_POPMAILDIR is not set
+# CONFIG_TCPSVD is not set
+# CONFIG_UDPSVD is not set
+# CONFIG_DNSD is not set
+# CONFIG_FAKEIDENTD is not set
+# CONFIG_SYSLOGD is not set
+# CONFIG_KLOGD is not set
+# CONFIG_LOGIN is not set
+# CONFIG_SU is not set
+# CONFIG_SULOGIN is not set
+# CONFIG_PASSWD is not set
+# CONFIG_ADDUSER is not set
+# CONFIG_ADDGROUP is not set
+# CONFIG_DELUSER is not set
+# CONFIG_DELGROUP is not set
+# CONFIG_GETTY is not set
+# CONFIG_RUNSVDIR is not set
+# CONFIG_SVLOGD is not set
+# CONFIG_LINUXRC is not set
+# CONFIG_FDISK is not set
