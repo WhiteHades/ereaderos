@@ -14,7 +14,7 @@ if [ "${1:-}" = --covers ]; then
         require("setupkoenv")
         G_defaults = require("luadefaults"):open()
         G_reader_settings = require("luasettings"):open(require("datastorage"):getDataDir() .. "/settings.reader.lua")
-        dofile("/usr/share/ereaderos/ereaderos-frontlight.lua").prepare()
+        dofile("/usr/share/ereaderos/ereaderos-device.lua").prepare()
         dofile("/usr/share/ereaderos/ereaderos-covers.lua").all("/mnt/us/documents")' >>"$log" 2>&1
 fi
 # KOReader exits with 85 to ask for a restart (after an update or a font change).

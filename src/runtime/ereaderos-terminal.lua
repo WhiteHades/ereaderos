@@ -44,15 +44,10 @@ local function run_terminal()
         G_reader_settings:nilOrFalse("dev_no_c_blitter"))
     G_reader_settings:saveSetting("dev_no_c_blitter", not use_c_blitter)
 
-    dofile("/usr/share/ereaderos/ereaderos-frontlight.lua").prepare{
-    }
+    local adapter = dofile("/usr/share/ereaderos/ereaderos-device.lua")
+    adapter.prepare()
     Device = require("device")
-    local touchguard = dofile("/usr/share/ereaderos/ereaderos-touchguard.lua")
-    local guard, guard_error = touchguard.install(Device)
-    if not guard or guard_error then
-        error("terminal touch recovery unavailable: " .. tostring(guard_error))
-    end
-    dofile("/usr/share/ereaderos/ereaderos-device.lua").install(Device)
+    adapter.install(Device)
     require("document/canvascontext"):init(Device)
 
     local Bidi = require("ui/bidi")

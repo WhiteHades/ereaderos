@@ -17,7 +17,6 @@ int ereaderos_daemon_main(int argc, char **argv);
 int ereaderos_ctl_main(int argc, char **argv);
 int ereaderos_home_main(int argc, char **argv);
 int ereaderos_localsend_main(int argc, char **argv);
-int ereaderos_device_profile_main(int argc, char **argv);
 
 uint64_t ereaderos_now_ms(void);
 void ereaderos_random(void *out, size_t size);
@@ -31,6 +30,20 @@ int ereaderos_net_up(const char *interface, const char *address, int prefix);
 /* key=value lines in EREADEROS_CONFIG; returns 0 when the key is found. */
 int ereaderos_config_get(const char *key, char *value, size_t size);
 int ereaderos_config_set(const char *key, const char *value);
+
+/* The device this runs on: its names in /dev and /sys, as data. */
+enum { EREADEROS_LIGHT_MAX = 24 };
+struct ereaderos_device {
+    const char *compatible, *name, *panel, *touch, *touch_irq, *power_key, *light, *battery, *rtc, *udc;
+    const char *wifi_driver, *wifi_host, *wifi_module;
+    short levels[EREADEROS_LIGHT_MAX + 1];
+};
+const struct ereaderos_device *ereaderos_device(void);
+int ereaderos_light_get(void);
+int ereaderos_light_set(int level);
+struct ereaderos_battery { int percent, millivolts; bool charging, draining; };
+bool ereaderos_battery(struct ereaderos_battery *battery);
+int ereaderos_panel_portrait(int fd);
 
 /* A/B boot: the kernel command line names a trial slot until it is confirmed. */
 bool ereaderos_boot_is_trial(void);
