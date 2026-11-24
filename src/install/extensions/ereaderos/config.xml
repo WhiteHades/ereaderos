@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<extension>
+  <information>
+    <name>ereaderOS</name>
+    <version>0.0.1</version>
+    <author>ereaderOS</author>
+    <id>ereaderos</id>
+  </information>
+  <menus>
+    <menu type="json" dynamic="false">menu.json</menu>
+  </menus>
+</extension>

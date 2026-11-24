@@ -34,7 +34,5 @@ $bb mount -t vfat -o rw,nosuid,nodev,noatime /dev/loop0 /mnt/us || fail "data mo
 $bb losetup -r /dev/loop1 "/mnt/us/.ereaderos/$root" || fail "system loop"
 $bb mount -t ext4 -o ro,noload /dev/loop1 /newroot || fail "system mount"
 $bb mkdir -p /run/ereaderos
-$bb cp /etc/ereaderos/host-key /etc/ereaderos/authorized_keys /run/ereaderos/ || fail "keys"
-$bb chmod 600 /run/ereaderos/host-key /run/ereaderos/authorized_keys
 for mount in proc sys dev run mnt/us; do $bb mount --move "/$mount" "/newroot/$mount" || fail "move $mount"; done
 exec $bb switch_root /newroot /sbin/init
