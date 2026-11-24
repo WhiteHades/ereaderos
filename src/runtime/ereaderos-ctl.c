@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* ereaderosctl: drive the device from a shell, locally or over SSH.
  *   status | sleep [SECONDS] | idle MINUTES | wifi on|off | localsend on|off
- *   restart-ui | boot-confirm
+ *   restart-ui | boot-confirm | kindle-software
  *   reboot | poweroff        go to ereaderosd
  *   tap X Y                  one touch at screen pixels, sent to every reader
  *   hold X Y                 one touch held still for 0.8 s
  *   swipe X Y TO_X TO_Y      one contact moved across the screen
  *   light [LEVEL]            the reading light, 0 to 24; prints the level
- *   boot-env FILE            apply name=value lines to the U-Boot environment
+ *   idme NAME                print one field of the factory data
+ *   boot-env [--create] FILE apply name=value lines to the U-Boot environment;
+ *                            --create starts one when none is saved
  *   screenshot               the visible screen as a PGM image on stdout */
 #include "ereaderos.h"
 #include "ereaderos-frontlight.h"
@@ -111,16 +113,23 @@ int ereaderos_ctl_main(int argc, char **argv)
     if (argc == 4 && !strcmp(argv[1], "hold")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 800000);
     if (argc == 6 && !strcmp(argv[1], "swipe"))
         return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), 60000);
-    if (argc == 3 && !strcmp(argv[1], "boot-env")) {
+    if (argc == 3 && !strcmp(argv[1], "idme")) {
+        char value[256];
+        if (ereaderos_idme_get(argv[2], value, sizeof value)) return 1;
+        puts(value);
+        return 0;
+    }
+    bool create = argc == 4 && !strcmp(argv[2], "--create");
+    if ((argc == 3 || create) && !strcmp(argv[1], "boot-env")) {
         char lines[6144];
-        if (ereaderos_read_file(argv[2], lines, sizeof lines) <= 0 || ereaderos_boot_env_update(lines)) {
+        if (ereaderos_read_file(argv[argc - 1], lines, sizeof lines) <= 0 || ereaderos_boot_env_update(lines, create)) {
             perror("ereaderosctl: boot-env");
             return 1;
         }
         return 0;
     }
     if (argc < 2) {
-        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|boot-env FILE|screenshot\n", stderr);
+        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot\n", stderr);
         return 2;
     }
     char request[256] = "";
