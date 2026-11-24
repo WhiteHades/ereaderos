@@ -1,7 +1,6 @@
 # ereaderOS: BusyBox init starts one supervisor and restarts it if it exits.
 ::sysinit:/bin/mkdir -p /dev/pts /dev/shm
 ::sysinit:/bin/mount -a
-::sysinit:/bin/hostname -F /etc/hostname
 ::sysinit:/usr/bin/ereaderos-boot
 ::respawn:/usr/bin/ereaderosd
 ::shutdown:/bin/sync

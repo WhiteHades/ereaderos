@@ -31,7 +31,7 @@ constexpr int CONNS = 16, FILES = 64, LINKS = 8;
 constexpr size_t HEAD_MAX = 8192, JSON_MAX = 1 << 20, IO = 1 << 16;
 constexpr uint64_t IDLE_MS = 60000;
 
-static char alias[64] = "Kindle", fingerprint[33];
+static char alias[64], fingerprint[33];
 static int udp = -1, tcp = -1, epfd = -1;
 static bool accepting = true;
 static int links[LINKS], link_count;
@@ -458,12 +458,11 @@ static void readable(struct conn *c)
 
 int ereaderos_localsend_main(int, char **)
 {
-    char value[40];
-    if (!ereaderos_config_get("device_name", value, sizeof value)) snprintf(alias, sizeof alias, "%s", value);
-    if (ereaderos_config_get("localsend_id", fingerprint, sizeof fingerprint) || strlen(fingerprint) != 32) {
-        hex(fingerprint, 16);
-        (void)ereaderos_config_set("localsend_id", fingerprint);
-    }
+    uint64_t id = ereaderos_device_id();
+    snprintf(fingerprint, sizeof fingerprint, "%016llx%016llx", (unsigned long long)id,
+             (unsigned long long)(id * 0x9e3779b97f4a7c15ULL));
+    if (ereaderos_config_get("device_name", alias, sizeof alias))
+        snprintf(alias, sizeof alias, "Kindle %04X", (unsigned)(id & 0xffff));
     mkdir(INBOX, 0755);
     for (int i = 0; i < CONNS; ++i) conns[i] = (struct conn){ .fd = -1, .out = -1 };
     int one = 1;
