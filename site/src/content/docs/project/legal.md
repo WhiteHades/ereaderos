@@ -1,0 +1,40 @@
+---
+title: "Legal and licenses"
+description: "Independence, trademarks, licenses and your responsibility."
+---
+
+## Independence
+
+ereaderOS is an independent, free and open source project. It is not affiliated with, endorsed by or sponsored by Amazon or any device maker. Kindle is a trademark of Amazon.com, Inc. or its affiliates. Device names are used only to say which hardware is supported.
+
+## What is not here
+
+- ereaderOS contains no Amazon software, firmware, fonts or artwork.
+- It does not remove copy protection and does not open protected books.
+- It does not include, provide or explain a way to gain access to a device. Access is the owner's choice, and the law differs by country.
+- Files that belong to a device, such as its screen waveform, are read on that device and never distributed.
+
+## Licenses
+
+| Part | License |
+| --- | --- |
+| ereaderOS runtime and interface | GPL-3.0-or-later |
+| ereaderOS hooks in KOReader | AGPL-3.0-or-later |
+| KOReader | AGPL-3.0 |
+| Linux and its drivers | GPL-2.0 |
+| FBInk | GPL-3.0-or-later |
+| BusyBox, Buildroot recipes | GPL-2.0 |
+| OpenSSL | Apache-2.0 |
+| Wi-Fi radio firmware from linux-firmware | Redistributable, its own terms |
+| Noto and JetBrains Mono fonts | SIL OFL 1.1 |
+| Lucide icons | ISC |
+
+The source for every release is published with it.
+
+## Your responsibility
+
+Installing software on your device may affect its warranty. ereaderOS comes without any warranty, as its licenses say. The factory software and your books stay on the device, but keep a copy of what matters to you.
+
+## Questions
+
+A rights holder with a concern can open an issue on the project's repository.
