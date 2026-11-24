@@ -1076,7 +1076,7 @@
 		};
 
 		epdc@9b000000 {
-			reg = <0x9b000000 0x300000>;
+			reg = <0x9b000000 0x400000>; /* whole 2 MiB blocks, so the memory above stays mapped */
 			no-map;
 			phandle = <0x1c>;
 		};
