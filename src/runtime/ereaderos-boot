@@ -18,12 +18,14 @@ printf %s $firmware > /sys/module/firmware_class/parameters/path || incomplete "
 stage() {
     for file in "$@"; do
         [ -f "$file" ] || continue
+        rm -f $wave.bad
         case $file in
-            *.gz) zcat "$file" 2>/dev/null | head -c 4194305 > $wave.new ;;
+            # A stream whose own check fails leaves a mark the pipe would hide.
+            *.gz) { zcat "$file" 2>/dev/null || : > $wave.bad; } | head -c 4194305 > $wave.new ;;
             *) head -c 4194305 "$file" > $wave.new ;;
         esac
-        /usr/bin/ereaderosctl waveform $wave.new && mv $wave.new $wave && return
-        rm -f $wave.new
+        [ ! -e $wave.bad ] && /usr/bin/ereaderosctl waveform $wave.new && mv $wave.new $wave && return
+        rm -f $wave.new $wave.bad
     done
     return 1
 }
@@ -34,13 +36,13 @@ if mount -t vfat -o ro /dev/mmcblk1p2 $factory; then
 fi
 if mount -t ext4 -o ro,noload /dev/mmcblk1p8 $factory; then
     [ -f $wave ] || stage $factory/lib/firmware/imx/epdc/epdc_ED060KC4.fw $factory/lib/firmware/imx/epdc/epdc_default_wfm.fw
-    cp $factory/opt/brcm_4343w/wifi/nvram/nvram_wfo.txt $radio
+    cp $factory/opt/brcm_4343w/wifi/nvram/nvram_wfo.txt $radio || rm -f $radio
     umount $factory
 fi
 rmdir $factory
 # A calibration names the board and carries its power tables.
 for key in boardtype sromrev ccode pa2ga0 maxp2ga0; do
-    grep -q "^$key=" $radio 2>/dev/null || { incomplete "no radio calibration"; break; }
+    grep -q "^$key=." $radio 2>/dev/null || { incomplete "no radio calibration"; break; }
 done
 
 modprobe -a phy-mxs-usb max14656_charger_detector lm3695-backlight mxc_epdc 2>/dev/kmsg
