@@ -37,5 +37,5 @@ int ereaderos_request(const char *request, char *reply, size_t size);
 int ereaderos_sleep_screen(bool show);
 
 /* Launches an app in the foreground and waits; returns its exit status. */
-int ereaderos_app_run(const char *program, const char *argument);
+int ereaderos_app_run(char *const argv[]);
 #endif

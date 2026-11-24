@@ -144,7 +144,9 @@ int ereaderos_boot_confirm(void)
 
 /* ---- apps ---------------------------------------------------------------- */
 
-int ereaderos_app_run(const char *program, const char *argument)
+/* Apps get the XDG base directories on the user partition, as any Linux app
+ * expects, then own the screen and input until they exit. */
+int ereaderos_app_run(char *const argv[])
 {
     pid_t pid = fork();
     if (pid < 0) return 125;
@@ -153,7 +155,12 @@ int ereaderos_app_run(const char *program, const char *argument)
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, NULL);
         signal(SIGCHLD, SIG_DFL);
-        execl(program, program, argument, (char *)NULL);
+        setenv("HOME", "/mnt/us", 0);
+        setenv("XDG_CONFIG_HOME", "/mnt/us/.config", 0);
+        setenv("XDG_DATA_HOME", "/mnt/us/.local/share", 0);
+        setenv("XDG_CACHE_HOME", "/mnt/us/.cache", 0);
+        setenv("XDG_DATA_DIRS", "/usr/share", 0);
+        execvp(argv[0], argv);
         _exit(127);
     }
     int status;

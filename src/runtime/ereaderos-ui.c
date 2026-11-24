@@ -21,6 +21,7 @@ static int fb = -1;
 static uint8_t *px;
 static size_t stride;
 static FBInkConfig base;
+static bool night;
 
 int ui_open(void)
 {
@@ -33,6 +34,7 @@ int ui_open(void)
     size_t size = 0;
     if (ereaderos_device_profile_read_mode(fb, &mode) < 0 || !mode.active_y8 || mode.rotate != 3 ||
         fbink_init_ereaderos_native_pw4(fb, &base) < 0) goto fail;
+    base.is_nightmode = night;
     fbink_get_state(&base, &state);
     stride = state.scanline_stride;
     if (state.screen_width != UI_W || state.screen_height != UI_H || state.bpp != 8 ||
@@ -44,6 +46,11 @@ int ui_open(void)
 fail:
     ui_close();
     return -EIO;
+}
+
+void ui_night(bool on)
+{
+    night = base.is_nightmode = on;
 }
 
 void ui_close(void)
@@ -123,8 +130,8 @@ struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font 
     };
     FBInkConfig c = base;
     /* White text is black text inverted; the palette has no white foreground. */
-    c.fg_color = (FG_COLOR_INDEX_T)(gray > 127 ? 0 : gray / 17);
-    c.is_inverted = gray > 127;
+    c.fg_color = (FG_COLOR_INDEX_T)(gray == 255 ? 0 : gray / 17);
+    c.is_inverted = gray == 255;
     c.is_centered = align == UI_CENTER;
     c.is_halfway = lines == 1;
     FBInkOTFit fit = {};
@@ -168,7 +175,7 @@ uint8_t *ui_pixels(size_t *bytes)
     return px;
 }
 
-static struct { int x, y, x0, y0, slot; bool down, started, up, multi; } touch;
+static struct { int x, y, x0, y0, slot; bool down, started, up, multi; int64_t since_us; } touch;
 
 /* The kernel keeps each slot's last position and sends only changes, so a new
  * reader starts from the panel's current slot and coordinates. */
@@ -212,12 +219,13 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
     if (e->type != EV_SYN) return false;
     if (e->code == SYN_DROPPED) { touch.down = touch.up = false; return false; }
     if (e->code != SYN_REPORT || !touch.down) return false;
-    if (!touch.started) touch.started = true, touch.x0 = touch.x, touch.y0 = touch.y;
+    int64_t now_us = (int64_t)e->time.tv_sec * 1000000 + e->time.tv_usec;
+    if (!touch.started) touch.started = true, touch.x0 = touch.x, touch.y0 = touch.y, touch.since_us = now_us;
     if (!touch.up) return false;
     touch.down = touch.up = false;
     int dx = touch.x - touch.x0, dy = touch.y - touch.y0, ax = abs(dx), ay = abs(dy);
     enum ui_gesture g = touch.multi ? UI_NONE
-        : ax < 40 && ay < 40 ? UI_TAP
+        : ax < 40 && ay < 40 ? (now_us - touch.since_us >= 500000 ? UI_HOLD : UI_TAP)
         : ax > ay ? (dx < 0 ? UI_LEFT_SWIPE : UI_RIGHT_SWIPE)
         : (dy > 0 ? UI_DOWN_SWIPE : UI_UP_SWIPE);
     *out = (struct ui_touch){ g, touch.x0, touch.y0 };
