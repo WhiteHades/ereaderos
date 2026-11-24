@@ -12,10 +12,19 @@
 #define DOCSETTINGS "/mnt/us/koreader/docsettings"
 #define NOTES_DIR "/mnt/us/ereaderos/notes"
 
+/* The next place key is. A key that starts a line is never inside a string: there
+ * KOReader writes a line break as a backslash before it. */
+static const char *find(const char *from, const char *end, const char *key)
+{
+    const char *p = from;
+    while (p && p < end && (p = memmem(p, (size_t)(end - p), key, strlen(key))) && *p == '\n' && p > from && p[-1] == '\\') ++p;
+    return p && p < end ? p : nullptr;
+}
+
 size_t books_lua_string(const char *from, const char *end, const char *key, char *out, size_t size)
 {
     size_t n = 0, k = strlen(key);
-    const char *p = from ? memmem(from, (size_t)(end - from), key, k) : nullptr;
+    const char *p = find(from, end, key);
     for (p = p ? p + k : end; p < end && *p != '"' && n + 1 < size; ++p) {
         if (*p == '\\' && p + 1 < end && *++p == 'n') { out[n++] = ' '; continue; }
         out[n++] = *p;
@@ -27,7 +36,7 @@ size_t books_lua_string(const char *from, const char *end, const char *key, char
 bool books_lua_number(const char *from, const char *end, const char *key, double *out)
 {
     size_t k = strlen(key);
-    const char *p = from ? memmem(from, (size_t)(end - from), key, k) : nullptr;
+    const char *p = find(from, end, key);
     char digits[32] = "", *rest = digits;
     if (p) snprintf(digits, sizeof digits, "%.*s", end - p - (ptrdiff_t)k < 31 ? (int)(end - p - (ptrdiff_t)k) : 31, p + k);
     *out = strtod(digits, &rest);
@@ -109,7 +118,7 @@ const char *collections_name(size_t i) { return strcmp(coll[i].name, "favorites"
 static const char *entry(size_t i, const char *p, char out[4096])
 {
     static const char key[] = "[\"file\"] = \"";
-    p = memmem(p, (size_t)(coll[i].end - p), key, sizeof key - 1);
+    p = find(p, coll[i].end, key);
     if (p) books_lua_string(p, coll[i].end, key, out, 4096);
     return p ? p + sizeof key - 1 : nullptr;
 }
@@ -147,9 +156,8 @@ static const char drawer[] = "\n            [\"drawer\"] = ";
 
 static const char *annotations(const char *text, size_t size, const char **end)
 {
-    static const char key[] = "\n    [\"annotations\"] = {\n";
-    const char *p = memmem(text, size, key, sizeof key - 1);
-    *end = p ? memmem(p + 1, (size_t)(text + size - p - 1), "\n    }", 6) : nullptr;
+    const char *p = find(text, text + size, "\n    [\"annotations\"] = {\n");
+    *end = p ? find(p + 1, text + size, "\n    }") : nullptr;
     return *end ? p : nullptr;
 }
 
@@ -157,7 +165,7 @@ uint16_t notes_count(const char *text, size_t size)
 {
     uint16_t n = 0;
     const char *end, *p = annotations(text, size, &end);
-    while (p && n < UINT16_MAX && (p = memmem(p, (size_t)(end - p), drawer, sizeof drawer - 1))) ++n, ++p;
+    while (p && n < UINT16_MAX && (p = find(p, end, drawer))) ++n, ++p;
     return n;
 }
 
@@ -176,14 +184,14 @@ int notes_load(const char *book)
     const char *end = nullptr, *p = text ? annotations(text, size, &end) : nullptr;
     size_t room = p ? (size_t)(end - p) + 1 : 0;
     note_text = room ? malloc(room) : nullptr;
-    while (note_text && (p = memmem(p + 1, (size_t)(end - p - 1), "\n        [", 10))) {
-        const char *close = memmem(p, (size_t)(end - p), "\n        }", 10);
+    while (note_text && (p = find(p + 1, end, "\n        ["))) {
+        const char *close = find(p, end, "\n        }");
         /* An entry closes before the next one opens, or the list is damaged. */
-        const char *next = memmem(p + 1, (size_t)(end - p - 1), "\n        [", 10);
+        const char *next = find(p + 1, end, "\n        [");
         if (!close || (next && next < close)) goto broken;
         const char *from = p;
         p = close;
-        if (!memmem(from, (size_t)(close - from), drawer, sizeof drawer - 1)) continue;
+        if (!find(from, close, drawer)) continue;
         if (note_count == cap) {
             struct note *more = realloc(notes, (cap = cap ? cap * 2 : 16) * sizeof *notes);
             if (!more) { note_count = 0, free(text); return -1; } /* never a part of them as if it were all */
