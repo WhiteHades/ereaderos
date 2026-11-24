@@ -23,13 +23,14 @@ This is the user's standing direction for ereaderOS. It overrides older workflow
 Each PR delivers one roadmap component and also moves the whole system forward. Its definition of done:
 
 1. The feature, complete, with its user flow working on the Kindle.
-2. A measured gain in boot time, latency, memory, storage, image or binary size, in the touched code and, step by step, across the system. Measure before and after on the device with the same state, and report before, after and N× (time: before divided by after).
+2. A measured gain in boot time, latency, memory, storage, image or binary size, in the touched code and, step by step, across the system. Any gain counts, whatever its size. Measure before and after on the device with the same state and repeated runs, keep the functional checks identical, and report before, after and N× (time: before divided by after).
 3. A low-level, hardware-aware improvement: fewer processes, syscalls and wakeups, event-driven waits instead of polling, single writes, smaller binaries, fewer copies and allocations.
-4. A dedicated cleanup commit that deletes dead, redundant or verbose code and files. Two clear lines beat a hundred.
-5. Checks: the cross build with `-Werror`, `scripts/release.sh`, install through `scripts/install.sh` as a trial, and the touched user flows on the device by `ereaderosctl tap` and screenshots. Add at most a few short C checks for a real risk. State every verification limit plainly.
+4. A dedicated cleanup commit that deletes dead, redundant or verbose code and files and simplifies. Two clear lines beat a hundred. Quality over quantity.
+5. Checks: the cross build with `-Werror`, `scripts/release.sh`, install through `scripts/install.sh` as a trial, and the touched user flows on the device by `ereaderosctl tap` and screenshots. Every visual change ships with device screenshots of each touched page, in light and night mode. Add at most a few short C checks for a real risk; no new test packages, gates or Python test runners. State every verification limit plainly.
 6. The roadmap's Next block updated with the PR number, status and the next step.
-7. Unification: every feature, setting, store and pipeline lives once. Power and sleep live in `ereaderosd`, settings in `/mnt/us/ereaderos/config`, U-Boot environment edits in `ereaderos_boot_env_update`, device access in `scripts/kindle.py`, images in `scripts/release.sh`. Fold or delete any parallel implementation in the same PR.
-8. A closing cleanup: delete the merged branch locally and on GitHub, `.tmp/` work of merged PRs, release outputs that are not the device's current or fallback slot.
+7. Unification (non-negotiable): ereaderOS is one cohesive system. Every feature, setting, store and pipeline lives once, and nothing is extra, duplicated or redundant. Before each PR, check its feature against the whole codebase, not only the touched files. Power and sleep live in `ereaderosd`, settings in `/mnt/us/ereaderos/config`, U-Boot environment edits in `ereaderos_boot_env_update`, device access in `scripts/kindle.py`, images in `scripts/release.sh`. Fold or delete any parallel implementation in the same PR.
+8. A closing cleanup, reported in the PR's chat summary: delete the branch merged before this one, locally and on GitHub; delete `.tmp/` work, logs and screenshots of merged PRs; delete release outputs that are not the device's current or fallback slot.
+9. Credit every third-party source of ideas, code or assets by name in the same PR that uses it; copied files keep their upstream license beside them.
 
 ### Device and data safety
 
@@ -44,10 +45,14 @@ Each PR delivers one roadmap component and also moves the whole system forward. 
 
 ### Branches, commits and pull requests
 
-- Branch each component from current `origin/main`; one branch for the component in progress.
-- Commit in natural groups (feat, fix, perf, refactor, chore) with short lowercase conventional subjects. No attribution of any kind; write "to", not arrows.
-- Create, push and stack PRs through `gh stack`, base `main`. Title: a short lowercase conventional subject.
-- PR body: a `this pr adds:` line, then one short lowercase plain bullet per change naming the change and the surface it touches, with no em dashes or arrows. The last bullets name the measured gain, the low-level change and the cleanup. Below the bullets, one small table of before, after and N×. Nothing else.
+- One PR per category of change (non-negotiable): a feature, a fix, a performance step, a cleanup or a docs change each get their own stack layer. Branch each from current `origin/main` or the layer below it; one branch for the component in progress.
+- One of everything: one checkout, no extra worktrees, clones, scratch or backup branches, or parallel evidence folders.
+- No hanging diffs (non-negotiable): commit each finished change at once, push it and open or update its PR in the same working session. Nothing stays uncommitted between tasks.
+- Commit in natural groups (feat, fix, perf, refactor, docs, chore) with short lowercase conventional subjects. No attribution of any kind, no Co-Authored-By or generated-by lines; write "to", not arrows.
+- Create, push, restack and merge only through the official `gh stack` extension, base `main`. Title: a short lowercase conventional subject that says what the user gets, such as `feat: books arrive over localsend on the usb cable`.
+- PR body: a `this pr adds:` line, then one short lowercase plain bullet per change naming the change and the surface it touches, with no em dashes or arrows. The last bullets name the measured gain, the low-level change and the cleanup. Below the bullets, one small table with the columns measure, before, after and change (N×). Nothing else. Verify the remote body after writing it.
+- Mark a PR ready as soon as its checks and self-review pass; the user merges with merge commits, so every stack layer may be ready at once and keeps `main` as its base. Link every PR to the T3 thread.
+- GitHub issue and PR comments are minimal, lowercase plain English, humble, without dash punctuation.
 - The repository stays private until the alpha passes; no tags or releases until then.
 
 ### Communication
