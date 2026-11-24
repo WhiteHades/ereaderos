@@ -93,7 +93,7 @@ echo "$brkey" > "$br/key"
 [ -z "$kernel_job" ] || wait "$kernel_job" || { tail -30 "$work/kernel.log" >&2; exit 1; }
 
 fakeroot -- bash -euo pipefail -c '
-work=$1 br=$2 root=$3 kernel=$4 release=$5
+work=$1 br=$2 root=$3 kernel=$4 release=$5 slot=$6
 tree=$work/system
 mkdir "$tree" && tar -xpf "$br/images/rootfs.tar" -C "$tree"
 # Board drivers and the panel waveform; the PMIC drivers load from the initramfs.
@@ -109,7 +109,7 @@ depmod -b "$tree" "$release"
 install -D -m 0644 "$root/private/assets/kindle-paperwhite-4/firmware/brcmfmac43430-sdio.txt" \
     "$tree/lib/firmware/brcm/brcmfmac43430-sdio.txt"
 # Buildroot stamps its own git state here; the image names only its content.
-printf "NAME=ereaderOS\nID=ereaderos\nVERSION_ID=0.0.1\nPRETTY_NAME=\"ereaderOS 0.0.1 alpha\"\n" > "$tree/usr/lib/os-release"
+printf "NAME=ereaderOS\nID=ereaderos\nVERSION_ID=0.0.1\nBUILD_ID=%s\nPRETTY_NAME=\"ereaderOS 0.0.1 alpha\"\n" "$slot" > "$tree/usr/lib/os-release"
 chown -R 0:0 "$tree/lib/modules" "$tree/lib/firmware" "$tree/usr/lib/os-release"
 find "$tree" -exec touch -h -d @0 {} +
 mkfs.erofs --quiet -T0 -x-1 -U 6e7f0000-0000-4000-8000-000000000001 -zlz4hc,12 -C16384 -Eztailpacking,fragments \
@@ -126,7 +126,7 @@ mknod -m 600 "$ird/dev/console" c 5 1
 chown -R 0:0 "$ird"
 find "$ird" -exec touch -h -d @0 {} +
 ( cd "$ird" && find . -mindepth 1 | sort | cpio -o -H newc -R 0:0 --quiet --reproducible ) | zstd -19 -q > "$work/initramfs.cpio.zst"
-' _ "$work" "$br" "$root" "$kernel" "$release"
+' _ "$work" "$br" "$root" "$kernel" "$release" "$slot"
 
 hash=$(sha256sum "$work/system.erofs" | cut -d" " -f1)
 image=system-$hash.erofs
