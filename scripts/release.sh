@@ -41,9 +41,7 @@ build_kernel() {
     KBUILD_BUILD_TIMESTAMP=1970-01-01T00:00:00Z KBUILD_BUILD_USER=ereaderos KBUILD_BUILD_HOST=builder \
         KBUILD_BUILD_VERSION=1 "${kmake[@]}" -j"$(nproc)" zImage modules
     cp "$obj/arch/arm/boot/zImage" "$kernel.new/"
-    find "$obj" \( -name bd71827.ko -o -name bd71827-regulator.ko -o -name rtc-bd71827.ko -o -name lm3695-backlight.ko \
-        -o -name max14656_charger_detector.ko -o -name phy-mxs-usb.ko -o -name cfg80211.ko -o -name 'brcm*.ko' \
-        -o -name mxc_epdc.ko -o -name pxp_dma_v3.ko \) -exec cp {} "$kernel.new/modules/" \;
+    find "$obj" -name '*.ko' -exec cp {} "$kernel.new/modules/" \;
     # U-Boot loads the board tree from Amazon's container, padded as the original.
     dtc -q -I dts -O dtb -o "$kernel.new/board-inner.dtb" "$kin/board.dts"
     printf '/dts-v1/;\n/ { fdts { moonshine { platform_name = "imx6sll-moonshine-wfo.dtb"; data = /incbin/("%s"); }; }; };\n' \
@@ -156,7 +154,9 @@ steps=() i=0
     done
     initrd=$(printf %x "$(stat -c %s "$out/boot/initramfs.cpio.zst")")
     args="console=ttymxc0,115200 rdinit=/init quiet panic=5 watchdog.open_timeout=90 ereaderos.root=$image"
-    boot="setenv fdt_high ffffffff; setenv initrd_high ffffffff; setenv bootargs $args"
+    # The i.MX watchdog starts here, 128 s, so even a kernel that hangs before its
+    # own watchdog driver ends in a reset, and a reset starts the previous slot.
+    boot="mw.w 20bc000 ff3d; mw.w 20bc002 5555; mw.w 20bc002 aaaa; setenv fdt_high ffffffff; setenv initrd_high ffffffff; setenv bootargs $args"
     echo "${slot}_files=run ${steps[*]}"
     echo "${slot}_boot=$boot; bootz 83008000 88100000:$initrd 88010000"
     echo "${slot}_trial=$boot ereaderos.trial=$slot; bootz 83008000 88100000:$initrd 88010000"
