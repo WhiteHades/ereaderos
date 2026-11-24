@@ -22,8 +22,7 @@ export BR2_DL_DIR=$root/build/downloads BR2_EXTERNAL=$root/platform/buildroot
 
 # The kernel builds only when its inputs change, and then incrementally: the
 # patched tree is staged with hard links and synced by content, so only files
-# whose bytes changed get a new time and recompile. The two display modules are
-# prebuilt until their drivers build from source.
+# whose bytes changed get a new time and recompile.
 build_kernel() {
     local src=$k/linux-$linux obj=$k/linux-$linux-obj pristine=$k/linux-$linux-pristine stage=$k/linux-stage
     local x=$root/build/c23-toolchain-v2/arm-kindlehf-linux-gnueabihf/bin/arm-kindlehf-linux-gnueabihf-
@@ -43,9 +42,8 @@ build_kernel() {
         KBUILD_BUILD_VERSION=1 "${kmake[@]}" -j"$(nproc)" zImage modules
     cp "$obj/arch/arm/boot/zImage" "$kernel.new/"
     find "$obj" \( -name bd71827.ko -o -name bd71827-regulator.ko -o -name rtc-bd71827.ko -o -name lm3695-backlight.ko \
-        -o -name max14656_charger_detector.ko -o -name phy-mxs-usb.ko -o -name cfg80211.ko -o -name 'brcm*.ko' \) \
-        -exec cp {} "$kernel.new/modules/" \;
-    cp "$root"/private/assets/kindle-paperwhite-4/modules/*.ko "$kernel.new/modules/"
+        -o -name max14656_charger_detector.ko -o -name phy-mxs-usb.ko -o -name cfg80211.ko -o -name 'brcm*.ko' \
+        -o -name mxc_epdc.ko -o -name pxp_dma_v3.ko \) -exec cp {} "$kernel.new/modules/" \;
     # U-Boot loads the board tree from Amazon's container, padded as the original.
     dtc -q -I dts -O dtb -o "$kernel.new/board-inner.dtb" "$kin/board.dts"
     printf '/dts-v1/;\n/ { fdts { moonshine { platform_name = "imx6sll-moonshine-wfo.dtb"; data = /incbin/("%s"); }; }; };\n' \
@@ -53,7 +51,7 @@ build_kernel() {
     rm -rf "$kernel.new/board-inner.dtb" "$kernel"
     echo "$1" > "$kernel.new/inputs" && mv "$kernel.new" "$kernel"
 }
-inputs=$( { sha256sum "$root/build/downloads/linux/linux-$linux.tar.xz" "$root"/private/assets/kindle-paperwhite-4/modules/*.ko | cut -c1-64
+inputs=$( { sha256sum "$root/build/downloads/linux/linux-$linux.tar.xz" | cut -c1-64
             (cd "$kin" && find defconfig board.dts patches source -type f | sort | xargs sha256sum); declare -f build_kernel; } |
           sha256sum | cut -c1-16)
 
