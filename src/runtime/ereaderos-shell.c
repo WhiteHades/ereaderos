@@ -835,8 +835,8 @@ static void draw_book(struct ui_box b, const struct item *it)
 
 static void draw_line(int y) { ui_fill((struct ui_box){ M, y, UI_W - 2 * M, 2 }, 0xdd); }
 
-/* Time on the left, a small arrow that says the bar pulls down, charge on
- * the right. A tap or a swipe down on it opens Quick controls. */
+/* Time on the left, a small arrow that says the bar pulls down, or up while
+ * Quick controls are open, charge on the right. A tap or a swipe down on it opens Quick controls. */
 static void draw_status(void)
 {
     struct ereaderos_pw4_battery b;
@@ -853,7 +853,7 @@ static void draw_status(void)
     snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, charging, *wifi_ssid != '\0');
     ui_fill(STATUS, 255);
     ui_text((struct ui_box){ M, 0, 240, BAR }, clock, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
-    ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, UI_DOWN, sz.caption, UI_ICON, UI_CENTER, 0x88, 1);
+    ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, sheet ? UI_UP : UI_DOWN, sz.caption, UI_ICON, UI_CENTER, 0x88, 1);
     int x = ui_text((struct ui_box){ UI_W - M - 64, 0, 64, BAR }, cells[level > 3 ? 3 : level], 56, UI_ICON, UI_RIGHT, 0, 1).x;
     if (charging) x = ui_text((struct ui_box){ x - 44, 0, 40, BAR }, UI_BOLT, sz.body, UI_ICON, UI_RIGHT, 0, 1).x;
     x = ui_text((struct ui_box){ x - 160, 0, 148, BAR }, battery, sz.body, UI_REGULAR, UI_RIGHT, 0, 1).x;
@@ -1471,12 +1471,23 @@ static void draw_recovery(void)
     else ui_text(WHY, "Details", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
 }
 
-/* Draws the body, then the bars the area reaches, and refreshes the area;
- * the whole screen or every eighth update flashes to clear ghosting. */
+/* A page that replaces another flashes, so nothing of the old one stays on the
+ * panel; a change within a page does not, until the sixth. */
+static void show(struct ui_box area, bool turned)
+{
+    (void)ui_show(area, turned || ++refreshes % 6 == 0 ? UI_FLASH : UI_CLEAN);
+}
+
+/* Draws the body, then the bars the area reaches, and refreshes the area. */
 static void draw(struct ui_box area)
 {
     if (*recovered) { draw_recovery(); (void)ui_show(SCREEN, area.h == UI_H ? UI_FLASH : UI_CLEAN); return; }
-    ui_fill(typing() ? (struct ui_box){ 0, BAR, UI_W, UI_H - BAR } : BODY_AREA, 255);
+    static size_t was[12];
+    const size_t now[] = { sheet, tab, settings_page, dialog, searching, stats_open, grid, shelf, order, page, (size_t)details, strlen(folder) };
+    bool turned = memcmp(was, now, sizeof now);
+    if (was[0] != sheet) area = (struct ui_box){ 0, 0, UI_W, area.y + area.h };  /* the status bar's arrow turns */
+    memcpy(was, now, sizeof now);
+    ui_fill(typing() ? BELOW : BODY_AREA, 255);
     if (stats_open) draw_stats();
     else if (details >= 0) draw_details();
     else if (tab == HOME) draw_home();
@@ -1488,7 +1499,7 @@ static void draw(struct ui_box area)
     if (dialog) draw_dialog();
     if (area.y < BAR) draw_status();
     if (area.y + area.h > NAV && !typing()) draw_nav();
-    (void)ui_show(area, area.h == UI_H || ++refreshes % 8 == 0 ? UI_FLASH : UI_CLEAN);
+    show(area, turned || area.h == UI_H);
 }
 
 /* Reads settings, apps and KOReader's history, then the books or a folder. */
@@ -1858,7 +1869,7 @@ static void on_sheet(struct ui_touch t)
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
     if (t.gesture == UI_UP_SWIPE || (touch && ui_inside(HANDLE, t.x, t.y)) || (touch && !ui_inside(SHEET, t.x, t.y))) {
         sheet = false;
-        draw(BODY_AREA);
+        draw(tab == SETTINGS ? SCREEN : OPEN_SHEET);  /* Settings shows what the sheet changed */
         return;
     }
     static const enum page_id behind[] = { WIFI_PAGE, DISPLAY_PAGE, SLEEP, TOP, ADVANCED };
@@ -2048,7 +2059,7 @@ int ereaderos_home_main(int, char **)
                 if (changed) {
                     wifi_refresh();
                     if (tab == SETTINGS && (settings_page == WIFI_PAGE || settings_page == TOP) && !sheet && !dialog && details < 0) draw(BODY_AREA);
-                    else draw_status(), (void)ui_show(STATUS, UI_CLEAN);
+                    else draw_status(), show(STATUS, false);
                 }
                 continue;
             }
@@ -2066,7 +2077,7 @@ int ereaderos_home_main(int, char **)
                 char before[sizeof status_text];
                 memcpy(before, status_text, sizeof before);
                 draw_status();
-                if (strcmp(before, status_text)) (void)ui_show(STATUS, UI_CLEAN);
+                if (strcmp(before, status_text)) show(STATUS, false);
                 continue;
             }
             struct input_event events[64];
