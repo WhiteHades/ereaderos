@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <linux/fb.h>
 #include <unistd.h>
 
 #define FONTS "/opt/koreader/fonts/"
@@ -21,7 +22,7 @@ static int fb = -1;
 static uint8_t *px;
 static size_t stride;
 static FBInkConfig base;
-static bool night;
+static bool night, flipped; /* the panel itself inverts while a reader in night mode has the screen */
 
 int ui_open(void)
 {
@@ -33,7 +34,9 @@ int ui_open(void)
     size_t size = 0;
     if (ereaderos_panel_portrait(fb) ||
         fbink_init_ereaderos_native_pw4(fb, &base) < 0) goto fail;
-    base.is_nightmode = night;
+    struct fb_var_screeninfo var;
+    flipped = !ioctl(fb, FBIOGET_VSCREENINFO, &var) && var.grayscale == 2;
+    base.is_nightmode = night != flipped;
     fbink_get_state(&base, &state);
     stride = state.scanline_stride;
     if (state.screen_width != UI_W || state.screen_height != UI_H || state.bpp != 8 ||
@@ -49,7 +52,8 @@ fail:
 
 void ui_night(bool on)
 {
-    night = base.is_nightmode = on;
+    night = on;
+    base.is_nightmode = on != flipped;
 }
 
 void ui_close(void)
