@@ -52,6 +52,18 @@ SET = {
  'SHIFT': (0xe1e4, ['M11.1 4.4 4.3 11.2a1 1 0 0 0 .7 1.7h2.75v4.6a1.75 1.75 0 0 0 1.75 1.75h5a1.75 1.75 0 0 0 1.75-1.75v-4.6H19a1 1 0 0 0 .7-1.7l-6.8-6.8a1.25 1.25 0 0 0-1.8 0z'], []),
 }
 
+# Drawn for the site so far: they join the font when the interface needs them.
+MORE = {
+ 'COVER': [rect(5, 3.25, 14, 17.5, 2.75), 'M9 3.25v17.5'],
+ 'TYPE': ['M3.5 18.75 9.2 5.5a.85.85 0 0 1 1.6 0l5.7 13.25', 'M5.6 14.25h8.8', 'M20.25 9.5v9.25M18 9.5h4.5'],
+ 'PEN': ['M14.6 5.4l4 4L8.6 19.4l-4.85.85.85-4.85z', 'M12.5 7.5l4 4'],
+ 'INBOX': ['M12 3.75v10', 'M7.75 9.75 12 14l4.25-4.25', 'M4 15v2.25a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V15'],
+ 'SPEED': ['M4.1 17.2a8.75 8.75 0 1 1 15.8 0', 'M12 14.5 16.2 9.2'],
+ 'CLOCK': [c(12, 12, 8.25), 'M12 7.25V12l3.1 1.85'],
+ 'SHIELD': ['M12 3.4c2.2 1.5 4.6 2.2 7.25 2.3v5.6c0 4.5-2.8 7.6-7.25 9.3-4.45-1.7-7.25-4.8-7.25-9.3V5.7c2.65-.1 5.05-.8 7.25-2.3z', 'M8.9 12l2.2 2.2 4-4.4'],
+ 'QUIET': [c(12, 12, 8.25), 'M6.3 6.3l11.4 11.4'],
+}
+
 def tenths(n):
     x, y, r = 2.6, 7.6, 2.55 # under the outline, so no seam shows
     w, h, full = round(1.63 * n, 2), 8.8, 16.3
@@ -71,6 +83,13 @@ bolt = 'M11.5 8.45 7.8 12.2a.35.35 0 0 0 .24.6h2.16l-.55 2.75c-.08.38.38.62.65.3
 for n in range(11):
     SET[f'BATTERY_{n}'] = (0xf010 + n, [body, 'M21.9 10.75v2.5'], tenths(n))
     SET[f'CHARGING_{n}'] = (0xf01b + n, [body, 'M21.9 10.75v2.5'], tenths(n), bolt, n < 7)
+
+def site():
+    """The set as SVG for the site: site/src/icons.json."""
+    import json, os
+    out = {n.lower(): [list(d) if isinstance(d, tuple) else d for d in s] + [{'fill': d} for d in f] for n, (_, s, f, *_) in SET.items() if not n.startswith(('BATTERY', 'CHARGING'))}
+    out |= {n.lower(): s for n, s in MORE.items()}
+    json.dump(out, open(os.path.join(os.path.dirname(__file__), '../../site/src/icons.json'), 'w'), separators=(',', ':'))
 
 def main():
     import os
@@ -131,4 +150,6 @@ def main():
     font.save(name)
     print(len(cmap), 'glyphs', os.path.getsize(name), 'bytes')
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+    import sys
+    site() if sys.argv[1:] == ['site'] else main()

@@ -3,7 +3,7 @@ import Default from '@astrojs/starlight/components/Header.astro';
 import Mascot from './Mascot.astro';
 // The front page floats one centered pill; every other page keeps the docs header.
 const front = Astro.locals.starlightRoute.entry.data.template === 'splash';
-const links = [['/start/install/', 'Install'], ['/start/first-steps/', 'Use'], ['/start/devices/', 'Devices'], ['/contribute/build/', 'Source']];
+const links = [['/start/install/', 'Install'], ['/start/first-steps/', 'Use'], ['/start/devices/', 'Devices'], ['https://github.com/WhiteHades/ereaderos', 'GitHub']];
 ---
 {front ? (
   <nav class="pill" aria-label="Main">
@@ -12,5 +12,24 @@ const links = [['/start/install/', 'Install'], ['/start/first-steps/', 'Use'], [
       <span>ereaderOS</span>
     </a>
     {links.map(([href, label]) => <a href={href}>{label}</a>)}
+    <button class="theme" type="button" data-theme-choice aria-label="Theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle class="auto" cx="12" cy="12" r="7.25" /><path class="half" d="M12 4.75a7.25 7.25 0 0 1 0 14.5z" /><path class="rays" d="M12 1.75v2M12 20.25v2M1.75 12h2M20.25 12h2M4.75 4.75l1.4 1.4M17.85 17.85l1.4 1.4M4.75 19.25l1.4-1.4M17.85 6.15l1.4-1.4" /><circle class="sun" cx="12" cy="12" r="4.25" /><path class="moon" d="M19.25 14.1A7.6 7.6 0 0 1 9.9 4.75a7.6 7.6 0 1 0 9.35 9.35z" /></svg>
+    </button>
   </nav>
 ) : <Default><slot /></Default>}
+<script>
+  // Auto, light, dark: the same choice, kept in the same place, as on the docs pages.
+  const button = document.querySelector<HTMLButtonElement>('[data-theme-choice]');
+  const light = matchMedia('(prefers-color-scheme: light)');
+  const kept = () => { try { return localStorage.getItem('starlight-theme') || 'auto'; } catch { return 'auto'; } };
+  const set = (theme: string) => {
+    try { localStorage.setItem('starlight-theme', theme === 'auto' ? '' : theme); } catch { /* a private window keeps none */ }
+    document.documentElement.dataset.theme = theme === 'auto' ? (light.matches ? 'light' : 'dark') : theme;
+    if (button) { button.dataset.now = theme; button.setAttribute('aria-label', `Theme: ${theme}`); button.title = `Theme: ${theme}`; }
+  };
+  if (button) {
+    set(kept());
+    button.addEventListener('click', () => set({ auto: 'light', light: 'dark', dark: 'auto' }[kept()] ?? 'auto'));
+    light.addEventListener('change', () => { if (kept() === 'auto') set('auto'); });
+  }
+</script>

@@ -1,5 +1,7 @@
 ---
 import { Image } from 'astro:assets';
+import Icon from './Icon.astro';
+import { titles } from '../scripts/live';
 import Mascot from './Mascot.astro';
 import home from '../assets/screens/home.png';
 import library from '../assets/screens/library.png';
@@ -33,19 +35,24 @@ const screens = [
   { src: sleep, name: 'Sleep', text: 'The cover of the book you are reading, until you press power.' },
 ];
 const formats = ['EPUB', 'PDF', 'MOBI', 'AZW', 'AZW3', 'FB2', 'CBZ', 'DjVu', 'TXT', 'HTML', 'RTF', 'DOCX'];
+// What readers ask for, in the order they ask: from surveys, reviews and forums, not from us.
 const features = [
-  ['Books in', 'LocalSend over Wi‑Fi or the USB cable, or the device as a drive of files on any computer.'],
-  ['Wi‑Fi', 'WPA2 and WPA3, a private address for each network, and the clock set from the network.'],
-  ['Updates', 'Signed updates over Wi‑Fi, from a file or over the cable. An update that does not start returns to the previous system by itself.'],
-  ['Your library', 'Collections, read marks, series, and every note and highlight, saved as Markdown when you want them.'],
-  ['Comfort', 'Night mode, the front light, three text sizes, and a sleep timer you set once.'],
-  ['Touch', 'Swipe from the left edge to go back. Hold anything for more.'],
-  ['Reading time', 'Counted by the system, so it works with KOReader or any reader app you add.'],
-  ['Owner access', 'SSH with your own key, a terminal on the device, and your own apps and update keys.'],
+  ['quiet', 'No ads. Anywhere.', 'Home shows your books. The sleep screen shows your cover. Nothing is for sale, and nobody is recommending.'],
+  ['book', 'EPUB just opens', 'So do PDF, MOBI, AZW3, CBZ and seven more. No converting, and no emailing files to yourself.'],
+  ['books', 'Your own books come first', 'Every book you add keeps its cover, its place and its collections, wherever you got it.'],
+  ['type', 'The page, your way', 'Any font you own, and real control of size, weight, spacing, margins and columns.'],
+  ['speed', 'Quick, even on an old device', 'The whole system is 52 MB and uses about 40 MB of memory, so the rest is there for your book.'],
+  ['asleep', 'Your cover on the sleep screen', 'Edge to edge, whole or framed. Or your own pictures, or a plain page.'],
+  ['moon', 'Easy on the eyes at night', 'Dark pages by the clock or with one tap, and the front light a swipe away.'],
+  ['pen', 'Notes you can take with you', 'Highlights and notes from every book, saved as plain Markdown files you can open anywhere.'],
+  ['inbox', 'Books in without a fuss', 'From your phone or computer over Wi‑Fi, over the cable, or as a drive of files. No account in between.'],
+  ['clock', 'Always know where you are', 'Progress, time left in the chapter, today’s reading, your week and your days in a row.'],
+  ['shield', 'It keeps working', 'No account can be closed and no store can be switched off. Updates come when you ask, and one that fails undoes itself.'],
 ];
 const facts = [
-  ['Yours', 'No account, no store, no ads and no telemetry.'],
+  ['Yours', 'SSH with your own key, a terminal, and your own apps and update keys. No account and no telemetry.'],
   ['Small', 'The system image is 52 MB. About 40 MB of memory is in use at Home.'],
+  ['Linux inside', 'The newest stable Linux kernel, so what Linux is good at comes built in: security, speed, real files, SSH, and the tools you already know.'],
   ['Open', 'Linux, KOReader and ereaderOS are free software, and every release comes with their source.'],
   ['Reversible', 'It starts beside the factory software, which stays. Go back for a day or for good.'],
 ];
@@ -55,7 +62,7 @@ const facts = [
     <div class="flow">
       <p class="greet"><Mascot size="3.5rem" label="The ereaderOS mascot" /></p>
       <h1 id="_top" class="arrive">{headline.map((w, i) => <><span style={`--i: ${i}`}>{w}</span>{i < headline.length - 1 && ' '}</>)}</h1>
-      <p class="lead">A small and fast, open system that starts on your books, runs your apps, and answers to nobody else.</p>
+      <p class="lead">A small and fast, open operating system that starts on your books, runs your apps, and answers to nobody else.</p>
       <p class="actions">
         <a class="action main" href="/start/install/">Install</a>
         <a class="action" href="/start/devices/">Check your device</a>
@@ -64,7 +71,7 @@ const facts = [
     <div class="reader">
       <div class="seat"><div class="face" data-device>
         <button class="frame" type="button" data-look aria-haspopup="dialog" aria-label="Look closer"></button>
-        <div class="screen" tabindex="0" role="application" aria-label="ereaderOS, running. Keys 1 to 5 open the tabs, the arrows turn pages, h is Home and p is power." data-screen>
+        <div class="screen" tabindex="0" role="application" aria-label="ereaderOS, running. Keys 1 to 5 open the five places, the arrows turn pages, h is Home and p is power. Buttons for the places and the books follow." data-screen>
           <Image src={home} alt={homeAlt} widths={[400, 700, 1072]} sizes="(max-width: 30rem) 90vw, 23rem" loading="eager" fetchpriority="high" quality={85} />
           <canvas aria-hidden="true"></canvas>
         </div>
@@ -72,27 +79,38 @@ const facts = [
         <div class="glare"></div>
       </div></div>
       <p class="hint" role="status" data-hint></p>
+      <p class="unseen" role="status" data-aloud></p>
+      <ul class="unseen" aria-label="On the Kindle above" data-keys>
+        {['Home', 'Library', 'Files', 'Apps', 'Settings'].map((name) => <li><button type="button" data-place={name}>Show {name}</button></li>)}
+        {titles.map((title, i) => <li><button type="button" data-book={i}>Read {title}</button></li>)}
+      </ul>
     </div>
   </section>
 
   <section class="flow">
     <h2>Reads the books you have.</h2>
     <ul class="formats" aria-label="File formats">{formats.map((f) => <li>{f}</li>)}</ul>
-    <p class="aside">Books with copy protection do not open.</p>
   </section>
 
   <section class="flow">
     <h2>Everything a reader needs, and nothing that pulls you away.</h2>
-    <ul class="screens">
-      {screens.map((s) => (
-        <li><Image src={s.src} alt="" widths={[300, 600]} sizes="(max-width: 30rem) 45vw, 14rem" quality={80} /><div><strong>{s.name}</strong><span>{s.text}</span></div></li>
-      ))}
-    </ul>
+    <div class="reel">
+      <ul tabindex="0" role="list" aria-label="Screens" data-reel>
+        {screens.map((s) => (
+          <li><button type="button" data-show={s.name} aria-label={`Open ${s.name} on the running Kindle`}><Image src={s.src} alt="" widths={[300, 600]} sizes="(max-width: 30rem) 60vw, 17rem" quality={80} /></button><p><strong>{s.name}</strong><span>{s.text}</span></p></li>
+        ))}
+      </ul>
+      <div class="steps">
+        <button type="button" aria-label="Previous screen" data-step="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.75 5.25 8 12l6.75 6.75" /></svg></button>
+        <div class="line" style={`--n: ${screens.length}`} aria-hidden="true"><i></i></div>
+        <button type="button" aria-label="Next screen" data-step="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.25 5.25 16 12l-6.75 6.75" /></svg></button>
+      </div>
+    </div>
   </section>
 
   <section class="flow">
-    <h2>What it does.</h2>
-    <ul class="facts">{features.map(([name, text]) => <li><strong>{name}</strong><span>{text}</span></li>)}</ul>
+    <h2>What readers ask for, built in.</h2>
+    <ul class="wants">{features.map(([icon, name, text]) => <li><Icon name={icon} /><div><strong>{name}</strong><span>{text}</span></div></li>)}</ul>
   </section>
 
   <section class="flow">
@@ -102,8 +120,8 @@ const facts = [
 
   <section class="flow">
     <h2>One device today. More with help.</h2>
-    <p class="lead">The Kindle Paperwhite 4 runs today. A device is a short entry, a device tree and a kernel configuration, so owners can add theirs.</p>
-    <p class="actions"><a class="action" href="/contribute/add-a-device/">Add a device</a></p>
+    <p class="lead">The Kindle Paperwhite 4 runs today. Every kind of help is welcome: code, designs, words, a device of yours, and most of all test results, so ereaderOS works for everyone.</p>
+    <p class="actions"><a class="action main" href="/contribute/help/">Ways to help</a> <a class="action" href="https://github.com/WhiteHades/ereaderos">GitHub</a></p>
   </section>
 </div>
 
@@ -124,9 +142,15 @@ const facts = [
   const pick = <T extends HTMLElement>(of: string) => document.querySelector<T>(of)!;
   const dialog = pick<HTMLDialogElement>('.viewer'), device = pick('.viewer .device'), seat = pick('.seat');
   const face = pick('[data-device]'), screen = pick('[data-screen]'), glare = pick('.glare'), hint = pick('[data-hint]');
-  live(screen, pick<HTMLButtonElement>('[data-power]'), hint);
-
   const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const kindle = live(screen, pick<HTMLButtonElement>('[data-power]'), hint);
+  screen.addEventListener('says', (e) => { pick('[data-aloud]').textContent = (e as CustomEvent<string>).detail; });
+  pick('[data-keys]').addEventListener('click', (e) => {
+    const { place, book } = (e.target as HTMLElement).dataset;
+    if (place) void kindle.show(place);
+    if (book) void kindle.open(Number(book));
+  });
+
   const TILT = 16, W = (2 * Math.PI) / 0.35, Z = 0.8;
   let x = 0, y = 0, vx = 0, vy = 0, tx = 0, ty = 0, frame = 0, last = 0;
 
@@ -150,13 +174,46 @@ const facts = [
     if (!frame) { last = performance.now(); frame = requestAnimationFrame(step); }
   };
 
-  pick('[data-look]').addEventListener('click', () => {
+  let from: HTMLElement | null = null;
+  const look = (by: HTMLElement) => {
     if (dialog.open) return;
+    from = by;
     device.append(face);
+    pick<HTMLButtonElement>('[data-look]').disabled = true; // it is looked at closely
     pick('.viewer .stage').append(hint);
     dialog.showModal();
     screen.focus({ preventScroll: true });
+  };
+  pick('[data-look]').addEventListener('click', (e) => look(e.currentTarget as HTMLElement));
+
+  // The reel: native scrolling does the work; this only says where it is. A
+  // picture at the center opens that screen on the running Kindle.
+  const reel = pick('[data-reel]'), line = pick('.reel .line i');
+  const cards = [...reel.children] as HTMLElement[];
+  let now = 0;
+  const go = (i: number, behavior: ScrollBehavior = still.matches ? 'auto' : 'smooth') => {
+    const card = cards[Math.max(0, Math.min(cards.length - 1, i))];
+    reel.scrollTo({ left: card.offsetLeft - (reel.clientWidth - card.offsetWidth) / 2, behavior });
+  };
+  const seen = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) {
+      now = cards.indexOf(e.target as HTMLElement);
+      line.style.transform = `translateX(${now * 100}%)`;
+      document.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => { b.disabled = now + Number(b.dataset.step) < 0 || now + Number(b.dataset.step) >= cards.length; });
+    }
+  }, { root: reel, rootMargin: '0px -49% 0px -49%' });
+  go(5, 'instant'); // both sides full from the start
+  cards.forEach((card, i) => {
+    seen.observe(card);
+    const button = card.querySelector('button')!;
+    button.addEventListener('click', () => {
+      if (i !== now) { go(i); return; }
+      look(button);
+      void kindle.show(button.dataset.show!);
+    });
+    button.addEventListener('focus', () => { if (button.matches(':focus-visible')) go(i); });
   });
+  document.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => b.addEventListener('click', () => go(now + Number(b.dataset.step))));
   dialog.addEventListener('pointermove', (e) => {
     if (screen.contains(e.target as Node)) aim(0, 0);
     else aim((e.clientX / innerWidth - 0.5) * 2, (e.clientY / innerHeight - 0.5) * 2);
@@ -169,6 +226,6 @@ const facts = [
     x = y = vx = vy = tx = ty = 0;
     device.style.transform = glare.style.transform = glare.style.opacity = '';
   };
-  dialog.addEventListener('close', () => { rest(); seat.append(face); pick('.reader').append(hint); pick('[data-look]').focus({ preventScroll: true }); });
+  dialog.addEventListener('close', () => { rest(); seat.append(face); pick<HTMLButtonElement>('[data-look]').disabled = false; pick('.reader').append(hint); from?.focus({ preventScroll: true }); });
   still.addEventListener('change', () => { if (still.matches) rest(); });
 </script>

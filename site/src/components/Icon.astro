@@ -1,0 +1,9 @@
+---
+// One of ereaderOS's own icons, from tools/icons.
+import icons from '../icons.json';
+type Part = string | [string, number] | { fill: string };
+const { name } = Astro.props;
+const parts = (icons as Record<string, Part[]>)[name];
+---
+<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">{parts.map((p) =>
+  typeof p === 'string' ? <path d={p} /> : Array.isArray(p) ? <path d={p[0]} stroke-width={p[1]} /> : <path class="full" d={p.fill} />)}</svg>

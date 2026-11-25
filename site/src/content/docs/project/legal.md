@@ -27,7 +27,7 @@ ereaderOS is an independent, free and open source project. It is not affiliated 
 | OpenSSL | Apache-2.0 |
 | Wi-Fi radio firmware from linux-firmware | Redistributable, its own terms |
 | Noto and JetBrains Mono fonts; Allo on this site | SIL OFL 1.1: [Allo](/licenses/allo-OFL.txt), [JetBrains Mono](/licenses/jetbrains-mono-OFL.txt), [Noto](/licenses/noto-OFL.txt) |
-| The running Kindle on the front page | The runtime above, with stb_truetype and stb_image (public domain) and wasi-libc (MIT) |
+| The running Kindle on the front page | The runtime above, with stb_truetype and stb_image (public domain) and wasi-libc ([MIT](/licenses/wasi-libc.txt)) |
 | The books in its pictures, from Standard Ebooks | Public domain, CC0 |
 
 The source for every release is published with it.

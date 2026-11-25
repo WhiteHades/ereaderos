@@ -5,13 +5,15 @@
 .sl-markdown-content p { text-wrap: pretty; }
 .site-title { font-weight: 600; letter-spacing: -0.01em; }
 
-.note { margin-block-start: var(--space-l); padding-block-start: var(--space-m); border-block-start: 1px solid var(--line); color: var(--ink-soft); font-size: 0.8125rem; line-height: 1.6; max-inline-size: 70ch; }
+.made { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem var(--space-m); margin-block-start: var(--space-l); padding-block-start: var(--space-m); border-block-start: 1px solid var(--line); }
+.made svg { inline-size: 1em; block-size: 1em; vertical-align: -0.12em; fill: currentColor; }
+.note { margin-block-start: var(--space-m); color: var(--ink-soft); font-size: 0.8125rem; line-height: 1.6; max-inline-size: 70ch; }
 
 /* ---- front page ---- */
 [data-has-hero] .page { --sl-content-width: 72rem; }
 [data-has-hero] .content-panel { border: 0; }
 [data-has-hero] .sl-container { max-inline-size: min(72rem, 100%); }
-.front { display: grid; row-gap: var(--space-xl); }
+.front { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: var(--space-xl); }
 .front :is(h1, h2, p, ul) { margin: 0; }
 .front h1 { font-size: var(--text-display); font-weight: 560; letter-spacing: -0.022em; line-height: 1.02; text-wrap: balance; }
 .front h2 { font-size: var(--text-title); font-weight: 560; letter-spacing: -0.012em; line-height: 1.15; text-wrap: balance; }
@@ -45,14 +47,49 @@
 .power { position: absolute; inset-block-end: 0; inset-inline-start: 50%; translate: -50% 0; inline-size: 4rem; block-size: 2rem; padding: 0; border: 0; background: transparent; cursor: pointer; touch-action: manipulation; }
 .power::after { content: ""; position: absolute; inset-inline: 22%; inset-block-end: 0; block-size: 0.3rem; border-radius: 0.3rem 0.3rem 0 0; background: oklch(0.45 0 none); }
 .power:active::after { background: oklch(0.6 0 none); }
+.unseen:not(:focus-within) { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; padding: 0; overflow: clip; clip-path: inset(50%); white-space: nowrap; }
+ul.unseen:focus-within { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; margin-block-start: var(--space-s); padding: 0; list-style: none; }
+ul.unseen:focus-within button { min-block-size: 2.75rem; padding-inline: 0.875rem; border: 1px solid currentColor; border-radius: 0.625rem; background: none; color: inherit; font: inherit; }
 .hint { margin-block-start: var(--space-s); min-block-size: 1.5em; color: var(--ink-soft); font-size: 0.875rem; text-align: center; text-wrap: balance; }
 .formats { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; list-style: none; }
 .formats li { margin: 0; padding: 0.35rem 0.85rem; border: 1px solid var(--line); border-radius: 999px; font-weight: 560; font-variant-numeric: tabular-nums; }
 .front .aside { color: var(--ink-soft); }
-.screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(8rem, 5rem + 12vw, 13rem)), 1fr)); gap: var(--space-l) var(--space-m); padding: 0; list-style: none; }
-.screens li { display: grid; gap: var(--space-s); align-content: start; margin: 0; }
-.screens img { inline-size: 100%; block-size: auto; aspect-ratio: 1072 / 1448; border: 1px solid var(--line); border-radius: 0.5rem; margin: 0; }
-.screens strong { display: block; font-weight: 560; }
+/* The reel: one row on native scrolling. Where the browser can tie motion to scroll, pictures turn away and dim
+   as they leave the center, and only the one there speaks. After React Bits' Depth Carousel. */
+.reel ul { --card: clamp(11rem, 8rem + 12vw, 16rem); display: flex; gap: clamp(0.75rem, 0.4rem + 1.4vw, 1.5rem); margin: 0; padding: 0.5rem calc(50% - var(--card) / 2) 0; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; list-style: none; perspective: 1200px; outline-offset: 4px; }
+.reel li { flex: none; inline-size: var(--card); margin: 0; scroll-snap-align: center; display: grid; gap: var(--space-s); align-content: start; view-timeline: --card inline; }
+.reel li button { padding: 0; border: 0; border-radius: 0.75rem; background: transparent; cursor: pointer; touch-action: manipulation; }
+.reel li button:active { scale: 0.98; }
+.reel img { display: block; inline-size: 100%; block-size: auto; aspect-ratio: 1072 / 1448; border: 1px solid var(--line); border-radius: 0.75rem; margin: 0; }
+.reel p { text-align: center; text-wrap: balance; }
+.reel strong { display: block; font-weight: 560; }
+.reel p span { color: var(--ink-soft); line-height: 1.5; }
+.steps { display: flex; align-items: center; justify-content: center; gap: var(--space-s); margin-block-start: var(--space-s); }
+.steps button { display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink); cursor: pointer; touch-action: manipulation; }
+.steps button:disabled { opacity: 0.3; cursor: default; }
+.steps button:active:not(:disabled) { scale: 0.95; }
+.steps svg { inline-size: 1.5rem; block-size: 1.5rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) and (pointer: fine) { .steps button:hover:not(:disabled) { background: var(--paper-soft); } }
+.line { inline-size: min(16rem, 50%); block-size: 2px; background: var(--line); overflow: clip; }
+.line i { display: block; inline-size: calc(100% / var(--n)); block-size: 100%; background: var(--ink); }
+@keyframes turn { from { transform: translateX(-18%) rotateY(-32deg) scale(0.82); opacity: 0.35; } 50% { transform: none; opacity: 1; } to { transform: translateX(18%) rotateY(32deg) scale(0.82); opacity: 0.35; } }
+@keyframes speak { from, 36%, 64%, to { opacity: 0; } 50% { opacity: 1; } }
+@keyframes dim { from, to { opacity: 0.35; } 50% { opacity: 1; } }
+@supports (animation-timeline: view()) {
+  .reel li button { animation: dim linear both; }
+  .reel li p { animation: speak linear both; }
+  .reel ul li > * { animation-timeline: --card; } /* apart: the minifier would fold it into the shorthand, which takes none */
+}
+@media (prefers-reduced-motion: no-preference) {
+  .line i { transition: transform 250ms var(--ease-out); }
+  .steps button, .reel li button { transition: scale var(--press); }
+  @supports (animation-timeline: view()) { .reel li button { animation-name: turn; } }
+}
+.icon { flex: none; inline-size: 1.75rem; block-size: 1.75rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.icon .full { fill: currentColor; stroke: none; }
+.wants { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: var(--space-m) var(--space-l); padding: 0; list-style: none; }
+.wants li { display: flex; gap: var(--space-s); margin: 0; }
+.wants strong { display: block; font-weight: 560; margin-block-end: 0.25rem; line-height: 1.75rem; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-l) var(--space-m); padding: 0; list-style: none; }
 .facts li { margin: 0; border-block-start: 1px solid var(--line); padding-block-start: var(--space-s); }
 .facts strong { display: block; font-weight: 560; margin-block-end: 0.35rem; }
@@ -125,13 +162,21 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) { .pill a { transition: transform var(--press), background-color 150ms ease; } }
 @media (prefers-reduced-transparency: reduce) { .pill { background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; } }
 @media (prefers-contrast: more) { .pill { background: var(--paper); border-color: var(--ink); } }
-@container (width < 29.5rem) { .pill .brand span { position: absolute; inline-size: 1px; block-size: 1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; } }
+.pill .theme { flex: none; display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink); cursor: pointer; touch-action: manipulation; }
+.theme svg { inline-size: 1.25rem; block-size: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.theme .half { fill: currentColor; stroke: none; }
+.theme:not([data-now='light']) :is(.rays, .sun), .theme:not([data-now='dark']) .moon, .theme:is([data-now='light'], [data-now='dark']) :is(.auto, .half) { display: none; }
+.pill .theme:active { transform: scale(0.97); }
+.pill .theme:focus-visible { outline-offset: -3px; }
+@media (hover: hover) and (pointer: fine) { .pill .theme:hover { background: color-mix(in oklch, var(--ink) 7%, transparent); } }
+@container (width < 34rem) { .pill .brand span { position: absolute; inline-size: 1px; block-size: 1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; } }
+@container (width < 24rem) { .pill a[href='/start/first-steps/'] { display: none; } }
 @container (width < 18rem) { .pill { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } }
 
 /* Docs: headings step up gently, and notices stay in the gray scale. */
 .sl-markdown-content { --sl-text-h2: 1.5rem; --sl-text-h3: 1.2rem; }
 .sl-markdown-content .starlight-aside { --sl-color-asides-border: var(--ink); --sl-color-asides-text-accent: var(--ink); background: var(--paper-soft); border-color: var(--ink); }
 .sl-markdown-content .starlight-aside__title { color: var(--ink); }
-.note a { color: inherit; }
+.note a, .made a { color: inherit; }
 .site-title { gap: 0.5rem; }
 .site-title img { block-size: 1.25rem; inline-size: auto; }
