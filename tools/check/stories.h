@@ -22,7 +22,7 @@ static size_t stories(void)
     STORY("move a place") { ++n; drag_to(tab_box(4).x + 80, NAV + 60, SIDE + 20, NAV + 60); if (tab_at(0) != SETTINGS) fail("story", "%s", story); go(SETTINGS); see("Software update"); }
     STORY("move a quick control") { ++n; tap_at(536, 48); drag_to(toggle_box(4).x + 90, BAR + 70, 60, BAR + 70); if (control_at(0) != 4) fail("story", "%s", story); }
     STORY("find a book by its name") { ++n; go(LIBRARY_TAB); tap_at(60, 1400); key("moby"); see("Moby Dick"); gone("Dracula"); }
-    STORY("find a book with a typo") { ++n; go(HOME); tap_at(60, 1400); key("mobu"); see("Moby Dick"); gone("Dracula"); }
+    STORY("find a book with a typo") { ++n; go(HOME); tap_at(60, 1400); key("mobu"); see("Moby Dick"); gone("Dracula"); gone("Treasure Island"); }
     STORY("find a book by author and title together") { ++n; go(HOME); tap_at(60, 1400); key("stoker drac"); see("Dracula"); gone("Moby Dick"); }
     STORY("books by one shelf") { ++n; go(LIBRARY_TAB); tap("All books"); tap("New"); gone("Frankenstein"); see("Moby Dick"); }
     STORY("sort books by title") { ++n; go(LIBRARY_TAB); tap("By recent"); see("By title"); }

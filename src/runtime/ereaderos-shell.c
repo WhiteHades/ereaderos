@@ -337,7 +337,7 @@ static int word_score(const char *w, int m, const char *t)
         }
     }
     for (int j = 0; j <= n; ++j) if (row[m & 1][1][j] > best) best = row[m & 1][1][j];
-    return best > 0 ? best : NONE;
+    return best * 4 >= m * HIT * 3 ? best : NONE; /* three quarters of a clean match, or it is noise */
 }
 
 /* Every word must be found; the title counts most, then author, then series. */
@@ -350,7 +350,7 @@ static bool matches(struct item *it)
         if (!m) break;
         int t = word_score(w, m, at(it->title)), a = word_score(w, m, at(it->detail)) - 2,
             s = it->series ? word_score(w, m, at(it->series)) - 4 : NONE, best = t > a ? t : a;
-        if ((best = best > s ? best : s) <= 0) return false;
+        if ((best = best > s ? best : s) == NONE) return false;
         total += best, w += m;
     }
     it->rank = (int16_t)(total < INT16_MAX ? total : INT16_MAX);
