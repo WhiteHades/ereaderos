@@ -67,16 +67,16 @@ static char seen[512][200];
 static size_t wrong, seen_n;
 [[gnu::format(printf, 2, 3)]] static void fail(const char *rule, const char *format, ...)
 {
-    char line[200], what[140];
+    char whole[200], what[140];
     va_list args;
     va_start(args, format);
     vsnprintf(what, sizeof what, format, args);
     va_end(args);
-    snprintf(line, sizeof line, "%s: %s", rule, what);
-    for (size_t i = 0; i < seen_n; ++i) if (!strcmp(seen[i], line)) return;
-    if (seen_n < 512) strcpy(seen[seen_n++], line);
+    snprintf(whole, sizeof whole, "%s: %s", rule, what);
+    for (size_t i = 0; i < seen_n; ++i) if (!strcmp(seen[i], whole)) return;
+    if (seen_n < 512) strcpy(seen[seen_n++], whole);
     ++wrong;
-    say("%-14s %-60s %s, %s\n", rule, what, where, size_names[setting("interface_size", 0) % 3]);
+    say("%-10s %-60s %s, %s, %s\n", rule, what, where, size_names[setting("interface_size", 0) % 3], line_names[line]);
 }
 
 static void ck_fill(struct ui_box b, uint8_t gray)
@@ -136,18 +136,18 @@ static bool ck_inside(const char *from, struct ui_box b, int x, int y)
 
 double live_now(void) { return 1795574460e3; } /* a Wednesday morning */
 static double clock_ms = 1e6;
-static int zone = 360, text_size;
+static int zone = 360, text_size, line_style;
 
 static void start_over(void)
 {
     char config[96];
-    snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\n", zone, text_size);
+    snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\nline=%d\n", zone, text_size, line_style);
     disk_put(EREADEROS_CONFIG, config, strlen(config), 0);
     disk_put(KO_HOME "/settings/collection.lua", "return {\n}\n", 11, 0);
     static const char opened_books[] = "return {\n    [1] = {\n        [\"file\"] = \"" DOCS "Frankenstein - Mary Shelley.epub\",\n    },\n    [2] = {\n        [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n    },\n}\n";
     disk_put(KO_HOME "/history.lua", opened_books, sizeof opened_books - 1, 0);
     *shelf_name = '\0';
-    launching = asleep = stats_open = searching = false;
+    launching = asleep = stats_open = searching = dock = false;
     tab = HOME, shelf = ALL, order = BY_RECENT, page = home_top = home_depth = app_page = 0, grid = true, settings_page = TOP;
     memset(shelves.page, 0, sizeof shelves.page);
     snprintf(folder, sizeof folder, LIBRARY);
@@ -280,7 +280,7 @@ static void follow(const struct path *p)
     snprintf(where, sizeof where, "Home");
     for (int i = 0; i < p->n && !launching; ++i) {
         size_t used = strlen(where);
-        snprintf(where + used, sizeof where - used, " > %s", p->y[i] >= NAV ? tab_names[p->x[i] / TAB] : label(p->x[i], p->y[i], (struct ui_box){ p->x[i] - 4, p->y[i] - 40, 8, 80 }));
+        snprintf(where + used, sizeof where - used, " > %s", p->y[i] >= NAV && !page_back ? "line" : label(p->x[i], p->y[i], (struct ui_box){ p->x[i] - 4, p->y[i] - 40, 8, 80 }));
         tap_at(p->x[i], p->y[i]);
         if (flashes > 1) fail("refresh", "one tap flashes the panel %d times", flashes);
         if (refreshes_seen > 6) fail("refresh", "one tap refreshes %d times", refreshes_seen);
@@ -304,12 +304,13 @@ static void every_page(void)
         struct ui_box reach[128];
         size_t n = 0;
         for (size_t i = 0; i < target_n && !keys && n < 120; ++i) reach[n++] = target[i].box;
-        for (int i = 0; i < TABS && !keys && !over && !page_back; ++i) reach[n++] = tab_box(i);
+        for (int i = 0; i < TABS && !keys && !over && !page_back && line < STRIP; ++i) reach[n++] = tab_box(i);
         /* The book being read is one swipe away from every page. */
         if (!keys && !over) {
             follow(&p);
-            swipe(536, 1430, 536, 900);
-            if (!launching) fail("ribbon", "no way to the book from %s", where);
+            if (line < STRIP) swipe(536, 1430, 536, 900);
+            else swipe(536, 1430, 536, 900), tap_at(UI_W - 60, DOCK.y + 60);
+            if (!launching) fail("book", "no way to the book from %s", where);
             launching = false;
         }
         /* Two things on one page that lead to the same place are one too many. */
@@ -392,12 +393,13 @@ int main(void)
     for (int i = 0; i < BOOKS; ++i) live_shelve(i);
     live_home();
     size_t pages = 0;
-    for (text_size = 0; text_size < 3; ++text_size) {
-        every_page();
-        pages += todo_n;
-    }
-    text_size = 0;
+    for (line_style = WORDS; line_style < LINES; ++line_style)
+        for (text_size = 0; text_size < 3; ++text_size) {
+            every_page();
+            pages += todo_n;
+        }
+    text_size = line_style = 0;
     size_t stories_n = stories();
-    say("%zu pages at three text sizes, %zu stories, %zu wrong\n", pages, stories_n, wrong);
+    say("%zu pages at three text sizes and four lines, %zu stories, %zu wrong\n", pages, stories_n, wrong);
     host_exit(wrong > 0);
 }
