@@ -6,12 +6,12 @@ static size_t stories(void)
     STORY("continue the book being read") { ++n; tap("Continue reading"); opened_book("Frankenstein"); }
     STORY("open a recent book") { ++n; struct shown *s = need("Dracula"); if (s) tap_at(s->at.x + 40, s->at.y - 150); opened_book("Dracula"); }
     STORY("a book that was read leads Home") { ++n; struct shown *s = need("Dracula"); if (s) tap_at(s->at.x + 40, s->at.y - 150); opened_book("Dracula"); back_from_book(9); struct shown *d = need("Dracula"); if (d && d->font != UI_BOLD) fail("story", "%s", story); }
-    STORY("turn the recent books") { ++n; see("Treasure Island"); swipe(800, 960, 300, 960); gone("Treasure Island"); swipe(300, 960, 800, 960); see("Treasure Island"); }
+    STORY("turn the new books") { ++n; swipe(500, 1100, 500, 500); see("Treasure Island"); swipe(800, 960, 300, 960); gone("Treasure Island"); swipe(300, 960, 800, 960); see("Treasure Island"); }
     STORY("all recent books") { ++n; tap("Recent books"); see("Search books"); see("Recent"); see("Frankenstein"); }
     STORY("scroll Home and come back") { ++n; swipe(500, 1100, 500, 500); gone("Continue reading"); see("This week"); swipe(500, 500, 500, 1100); see("Continue reading"); }
     STORY("a tap on what is cut off turns to it") { ++n; tap("This week"); gone("Continue reading"); see("This week"); }
     STORY("the highlight of the day opens its notes") { ++n; swipe(500, 1100, 500, 500); tap("From your highlights"); see("Notes"); see("Save"); }
-    STORY("reading time from Home and back") { ++n; tap("18 min today"); see("Reading"); see("This month"); tap("Home"); see("Continue reading"); }
+    STORY("reading time from Home and back") { ++n; tap("This week"); if (!find("Reading")) tap("This week"); see("Reading"); see("This month"); tap("Home"); see("Continue reading"); }
     STORY("hide a block") { ++n; hold_on("Recent books"); see("Arrange Home"); tap("Recent books"); tap("Home"); gone("Recent books"); }
     STORY("move a block by dragging it") { ++n; above("Continue reading", "Recent books"); drag_text("Recent books", "Frankenstein", -60); above("Recent books", "Continue reading"); }
     STORY("reset Home") { ++n; hold_on("Recent books"); tap("Recent books"); tap("Reset"); tap("Home"); see("Recent books"); }
@@ -20,7 +20,7 @@ static size_t stories(void)
     STORY("find a book by its name") { ++n; go(LIBRARY_TAB); tap("Search books"); key("moby"); see("Moby Dick"); gone("Dracula"); }
     STORY("books by one shelf") { ++n; go(LIBRARY_TAB); tap("All books"); tap("New"); gone("Frankenstein"); see("Moby Dick"); }
     STORY("sort books by title") { ++n; go(LIBRARY_TAB); tap("Recent"); see("Title"); }
-    STORY("a book's page") { ++n; go(LIBRARY_TAB); struct shown *s = need("Moby Dick"); if (!s) swipe(800, 700, 200, 700); s = need("Moby Dick"); if (s) hold_at(s->at.x + 40, s->at.y - 150); see("Read in KOReader"); see("Delete book"); tap("Library"); see("Search books"); }
+    STORY("a book's page") { ++n; go(LIBRARY_TAB); if (!find("Moby Dick")) swipe(800, 700, 200, 700); struct shown *s = need("Moby Dick"); if (s) hold_at(s->at.x + 40, s->at.y - 150); see("Read in KOReader"); see("Delete book"); tap("Library"); see("Search books"); }
     STORY("finish a book and take it back") { ++n; hold_at(200, 480); tap("Mark as finished"); see("Mark as reading"); tap("Mark as reading"); see("Mark as finished"); }
     STORY("make a collection") { ++n; hold_at(200, 480); tap("Collections"); tap("New collection"); key("Classics"); tap("Create"); see("Classics"); }
     STORY("a book's notes") { ++n; hold_at(200, 480); tap("Notes and highlights"); see("We are unfashioned"); tap("Book"); see("Read in KOReader"); }
@@ -29,13 +29,15 @@ static size_t stories(void)
     STORY("night mode from quick controls") { ++n; tap_at(536, 48); tap("Night mode"); if (!night_shown) fail("story", "%s", story); tap("Night mode"); if (night_shown) fail("story", "%s", story); }
     STORY("night mode on a schedule") { ++n; go(SETTINGS); tap("Display"); tap("Night mode"); tap("Night mode"); see("Scheduled"); see("Starts"); see("Ends"); }
     STORY("join a network with a password") { ++n; go(SETTINGS); tap("Wi-Fi"); see("Cafe"); tap("Cafe"); }
-    STORY("Wi-Fi off and on") { ++n; tap_at(536, 48); tap("Home"); if (wifi_on()) fail("story", "%s", story); }
+    STORY("Wi-Fi off") { ++n; tap_at(536, 48); tap("Wi-Fi"); if (wifi_on()) fail("story", "%s", story); }
     STORY("sleep and wake") { ++n; tap_at(536, 48); tap("Sleep now"); if (!asleep) fail("story", "%s", story); on_n = 0; live_power(); draw(SCREEN); see("Continue reading"); }
     STORY("the sleep screen's style") { ++n; go(SETTINGS); tap("Sleep"); tap("Cover style"); see("Whole cover"); tap("Cover style"); see("Framed"); tap("Cover style"); see("Full screen"); }
     STORY("no magnetic cover") { ++n; go(SETTINGS); tap("Sleep"); tap("Magnetic cover"); if (setting("cover", 1)) fail("story", "%s", story); }
     STORY("restart asks first") { ++n; go(SETTINGS); tap("Advanced"); tap("Restart"); see("Restart ereaderOS?"); tap("Cancel"); see("Advanced"); }
     STORY("back by the edge") { ++n; go(SETTINGS); tap("Display"); swipe(10, 700, 400, 700); see("Connections"); }
-    STORY("a tab is always one tap away") { ++n; go(SETTINGS); tap("Display"); go(HOME); see("Continue reading"); go(APPS); see("KOReader"); go(FILES); see("Documents"); }
+    STORY("every place is one tap away") { ++n; go(SETTINGS); see("Connections"); go(APPS); see("Terminal"); go(FILES); see("Documents"); go(LIBRARY_TAB); see("Search books"); go(HOME); see("Continue reading"); }
+    STORY("slide along the line to the next place, from inside a page too") { ++n; swipe(800, 1400, 300, 1400); see("Search books"); swipe(300, 1400, 800, 1400); see("Continue reading"); go(SETTINGS); tap("Display"); swipe(300, 1400, 800, 1400); see("Terminal"); }
+    STORY("back from a page inside a page") { ++n; go(SETTINGS); tap("Advanced"); tap("Device status"); tap("Advanced"); see("Restart"); tap("Settings"); see("Connections"); }
     STORY("the terminal from Apps") { ++n; go(APPS); tap("Terminal"); if (!launching) fail("story", "%s", story); launching = false; }
     return n;
 }

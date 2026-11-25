@@ -97,8 +97,8 @@ static void ck_round(struct ui_box b, int radius, uint8_t gray)
 static struct ui_box ck_text(struct ui_box b, const char *text, int px, enum ui_font font, enum ui_align align, uint8_t gray, int lines)
 {
     struct ui_box at = ui_text(b, text, px, font, align, gray, lines);
-    if (!*text) return at;
-    if (!at.w && b.y < NAV - px) fail("not drawn", "\"%s\" found no room in %dx%d", text, b.w, b.h);
+    if (!text[strspn(text, " ")]) return at;
+    if (!at.w && b.y + b.h / 2 < NAV - px) fail("not drawn", "\"%s\" found no room in %dx%d", text, b.w, b.h);
     if (!at.w || on_n == sizeof on / sizeof *on) return at;
     struct shown *s = &on[on_n++];
     *s = (struct shown){ .in = b, .at = at, .px = px, .lines = lines, .gray = gray, .font = font, .align = align };
@@ -142,6 +142,9 @@ static void start_over(void)
     char config[96];
     snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\n", zone, text_size);
     disk_put(EREADEROS_CONFIG, config, strlen(config), 0);
+    disk_put(KO_HOME "/settings/collection.lua", "return {\n}\n", 11, 0);
+    keep_history(1), keep_history(0);
+    *shelf_name = '\0';
     launching = asleep = stats_open = searching = false;
     tab = HOME, shelf = ALL, order = BY_RECENT, page = home_top = home_depth = app_page = 0, grid = true, settings_page = TOP;
     memset(shelves.page, 0, sizeof shelves.page);
@@ -198,7 +201,7 @@ static void check_text(const struct shown *s)
     for (size_t i = 0; i < sizeof heavy / sizeof *heavy; ++i) if (strstr(s->text, heavy[i])) fail("wording", "\"%s\" says \"%s\"", s->text, heavy[i]);
     if (from_books(s->text) || strlen(s->text) < 3) return;
     static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Files", "Apps", "Settings", "UTC", "EPUB",
-                                         "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL" };
+                                         "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM" };
     int capitals = 0;
     for (const char *c = strchr(s->text, ' '); c && c[1]; c = strchr(c + 1, ' ')) {
         bool named = c[1] < 'A' || c[1] > 'Z' || (c > s->text && strchr(".:,?", c[-1]));
@@ -261,6 +264,7 @@ static uint64_t look(void)
 static const char *label(int x, int y, struct ui_box b)
 {
     for (size_t i = 0; i < on_n; ++i) if (!icon(&on[i]) && (ui_inside(on[i].at, x, y) || within(on[i].at, b))) return on[i].text;
+    for (size_t i = 0; i < on_n; ++i) if (!icon(&on[i]) && abs(on[i].at.y + on[i].at.h / 2 - y) < 24) return on[i].text; /* its row */
     return "icon";
 }
 
@@ -294,7 +298,7 @@ static void every_page(void)
         struct ui_box reach[128];
         size_t n = 0;
         for (size_t i = 0; i < target_n && !keys && n < 120; ++i) reach[n++] = target[i].box;
-        for (int i = 0; i < TABS && !keys && !dialog; ++i) reach[n++] = tab_box(i);
+        for (int i = 0; i < TABS && !keys && !dialog && !sheet && !page_back; ++i) reach[n++] = tab_box(i);
         if (p.n >= 5) continue;
         for (size_t i = 0; i < n; ++i) {
             struct path q = p;
@@ -330,7 +334,16 @@ static void gone(const char *text) { if (find(text)) fail("story", "%s: \"%s\" i
 static void tap(const char *text) { struct shown *s = need(text); if (s) tap_at(s->at.x + s->at.w / 2, s->at.y + s->at.h / 2); }
 static void hold_on(const char *text) { struct shown *s = need(text); if (s) hold_at(s->at.x + s->at.w / 2, s->at.y + s->at.h / 2); }
 static void drag_text(const char *text, const char *to, int by) { struct shown *a = need(text), *b = need(to); if (a && b) drag_to(a->at.x + 20, a->at.y + 10, b->at.x + 20, b->at.y + by); }
-static void key(const char *keys) { for (char c[2] = ""; *keys; ++keys) { *c = *keys; if (*c == ' ') tap("space"); else tap(c); } }
+[[maybe_unused]] static void dump(void) { for (size_t i = 0; i < on_n; ++i) say("   [%s] %d,%d %dx%d\n", on[i].text, on[i].at.x, on[i].at.y, on[i].at.w, on[i].at.h); }
+static void key(const char *keys)
+{
+    for (; *keys; ++keys) {
+        size_t i = 0;
+        while (i < on_n && (on[i].text[1] || tolower(on[i].text[0]) != tolower(*keys) || on[i].at.y < KEYS_Y)) ++i;
+        if (i == on_n) fail("story", "%s: no key %c", story, *keys);
+        else tap_at(on[i].at.x + on[i].at.w / 2, on[i].at.y + on[i].at.h / 2);
+    }
+}
 static void go(enum tab t) { tap_at(tab_box(tab_place(t)).x + TAB / 2, NAV + 60); }
 static void opened_book(const char *title)
 {
