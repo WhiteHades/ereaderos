@@ -266,6 +266,29 @@ static int grab = UI_H;
 static struct ui_box grab_box;
 void ui_input_grab(int top, struct ui_box box) { grab = top, grab_box = box; }
 
+/* A keyboard takes every finger that lands on it, each on its own: a key goes down at the first report of its
+ * contact and up when that contact lifts, so a finger that lands before the last one lifts loses nothing. */
+static struct ui_box keys;
+static struct { int16_t x[16], y[16]; uint16_t fresh, held, lifting; } k;
+void ui_input_keys(struct ui_box box) { keys = box; }
+
+static bool key_event(struct ui_touch *out)
+{
+    for (uint16_t *set = &k.lifting; ; set = &k.fresh) {
+        if (*set) {
+            int s = __builtin_ctz(*set), x = s ? k.x[s] : touch.x, y = s ? k.y[s] : touch.y;
+            *set &= (uint16_t)(*set - 1);
+            if (set == &k.lifting) { *out = (struct ui_touch){ UI_KEYUP, x, y, x, y }; return true; }
+            if (!keys.w || !ui_inside(keys, x, y)) return key_event(out);
+            k.held |= (uint16_t)(1u << s);
+            if (!s) touch.down = false; /* the gesture under it is the key's */
+            *out = (struct ui_touch){ UI_KEY, x, y, x, y };
+            return true;
+        }
+        if (set == &k.fresh) return false;
+    }
+}
+
 /* The kernel keeps each slot's last position and sends only changes, so a new
  * reader starts from the panel's current slot and coordinates. */
 int ui_input_open(void)
@@ -316,6 +339,11 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
         return false;
     }
     if (e->type == EV_ABS) {
+        uint16_t bit = (uint16_t)(1u << (touch.slot & 15));
+        if (e->code == ABS_MT_TRACKING_ID && e->value >= 0) k.fresh |= bit;
+        else if (e->code == ABS_MT_TRACKING_ID) k.fresh &= (uint16_t)~bit, k.lifting |= k.held & bit, k.held &= (uint16_t)~bit;
+        else if (touch.slot && e->code == ABS_MT_POSITION_X) k.x[touch.slot & 15] = (int16_t)e->value;
+        else if (touch.slot && e->code == ABS_MT_POSITION_Y) k.y[touch.slot & 15] = (int16_t)e->value;
         if (e->code == ABS_MT_SLOT) touch.slot = e->value;
         else if (touch.slot) { /* other fingers, kept until each lifts */
             uint16_t bit = (uint16_t)(1u << (touch.slot & 15));
@@ -330,11 +358,13 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
     }
     if (e->type != EV_SYN) return false;
     if (e->code == SYN_DROPPED) {
+        k.lifting |= k.held, k.held = k.fresh = 0; /* keys down come up */
         bool held = touch.down && touch.lifted;
         touch.down = touch.up = touch.lifted = false, dropped = true;
         *out = (struct ui_touch){};
         return held;
     }
+    if (e->code == SYN_REPORT && key_event(out)) return true;
     if (e->code != SYN_REPORT || !touch.down) return false;
     int64_t now_us = (int64_t)e->time.tv_sec * 1000000 + e->time.tv_usec;
     if (!touch.started) {

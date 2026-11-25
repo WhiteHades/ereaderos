@@ -1335,8 +1335,10 @@ static constexpr struct ui_box SHIFT = { 0, KEYS_Y + 3 * KEYCAP, 160, KEYCAP }, 
     ENTER = { UI_W - 216, KEYS_Y + 4 * KEYCAP, 216, KEYCAP };
 static struct ui_box key_face(struct ui_box k) { return (struct ui_box){ k.x + 6, k.y + 8, k.w - 12, k.h - 16 }; }
 
+static struct ui_box key_down; /* the key under a finger now: drawn the other way round until it lifts */
 static void draw_key(struct ui_box k, const char *label, enum ui_font font, bool dark)
 {
+    if (key_down.w && k.x == key_down.x && k.y == key_down.y) dark = !dark;
     ui_round(key_face(k), 12, dark ? 0x33 : 255);
     ui_text(k, label, font == UI_ICON ? sz.icon : sz.body, font, UI_CENTER, dark ? 255 : 0, 1);
 }
@@ -2416,7 +2418,6 @@ static bool press_cover(struct ui_touch t, struct ui_box hit, int x, int y, int 
 {
     return press_shape(t, hit, (struct ui_box){ x - 8, y - 8, w + 16, h + 16 }, RADIUS);
 }
-static bool press_key(struct ui_touch t, struct ui_box k) { return press_shape(t, k, key_face(k), 12); }
 
 static bool hold(struct ui_touch t, struct ui_box b) { return t.gesture == UI_HOLD && press(t, b); }
 static bool hold_cover(struct ui_touch t, struct ui_box hit, int x, int y, int w, int h)
@@ -2604,6 +2605,7 @@ static void on_details(struct ui_touch t)
 /* Panels */
 
 static int key_hit(struct ui_touch t, char *text, size_t size);
+static void typed(void);
 static bool turn(struct ui_touch t, size_t *now, size_t all);
 
 /* ---- Discover: free books from Standard Ebooks, found and fetched by ereaderos-discover, its own process so
@@ -2700,7 +2702,7 @@ static void on_discover(struct ui_touch t)
             discover.typing = false, discover.n = 0, discover.page = 0, discover.getting = SIZE_MAX;
             if (!discover_run(argv)) discover_read(); /* no worker (the site's demo): what is there already */
             draw(BELOW);
-        } else if (k) draw(BELOW);
+        } else if (k) typed();
         return;
     }
     if (press_back(t)) { panel = NO_PANEL; draw(BELOW); return; }
@@ -2762,7 +2764,7 @@ static void on_panel(struct ui_touch t)
             if (*new_name && collections_add(new_name, details >= 0 ? at(list.items[details].path) : nullptr)) unsaved();
             panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF;
             draw(BELOW);
-        } else if (k) draw(BELOW);
+        } else if (k) typed();
         return;
     }
     if (press_back(t)) { panel = NO_PANEL; draw(BELOW); return; }
@@ -2826,22 +2828,52 @@ static void show_details(uint32_t index)
     draw(BELOW);
 }
 
-/* A tap on the keyboard edits `text`: 1 when it changed, 2 for the action key, 0 otherwise. */
+/* The key nearest a finger on the keyboard, so a touch between keys or at a row's end still types:
+ * its box, and what it does ('\n' the action, '\b' delete, '\x0e' shift, '\x0f' the symbols, else the character). */
+static char key_at(int x, int y, struct ui_box *box)
+{
+    int r = (y - KEYS_Y) / KEYCAP;
+    if (r >= 4) return *box = x < MODE.x + MODE.w ? MODE : x >= ENTER.x ? ENTER : SPACE, x < MODE.x + MODE.w ? '\x0f' : x >= ENTER.x ? '\n' : ' ';
+    if (r == 3 && key_layer < 2 && x < SHIFT.x + SHIFT.w) return *box = SHIFT, '\x0e';
+    if (r == 3 && x >= ERASE.x) return *box = ERASE, '\b';
+    const char *keys = key_layers[key_layer][r < 0 ? 0 : r];
+    int n = (int)strlen(keys), w = UI_W / 10, i = (x - (UI_W - n * w) / 2) / w;
+    i = x < (UI_W - n * w) / 2 ? 0 : i >= n ? n - 1 : i;
+    *box = key_box(r < 0 ? 0 : r, i);
+    return keys[i];
+}
+
+/* A key goes down on the keyboard and edits `text`: 1 when it changed, 2 for the action key, 0 otherwise. */
 static int key_hit(struct ui_touch t, char *text, size_t size)
 {
+    if (t.gesture != UI_KEY) return 0;
     size_t n = strlen(text);
-    if (press_key(t, ENTER)) return 2;
-    if (press_key(t, ERASE)) { if (n) text[n - 1] = '\0'; return 1; }
-    if (key_layer < 2 && press_key(t, SHIFT)) { key_layer ^= 1; return 1; }
-    if (press_key(t, MODE)) { key_layer = key_layer == 2 ? 0 : 2; return 1; }
-    char c = press_key(t, SPACE) ? ' ' : '\0';
-    for (int r = 0; r < 4 && !c; ++r)
-        for (int i = 0; key_layers[key_layer][r][i] && !c; ++i)
-            if (press_key(t, key_box(r, i))) c = key_layers[key_layer][r][i];
-    if (!c) return 0;
+    char c = key_at(t.x, t.y, &key_down);
+    if (c == '\n') return 2;
+    if (c == '\b') { if (n) text[n - 1] = '\0'; return 1; }
+    if (c == '\x0e') { key_layer ^= 1; return 1; }
+    if (c == '\x0f') { key_layer = key_layer == 2 ? 0 : 2; return 1; }
     if (n + 1 < size) text[n] = c, text[n + 1] = '\0';
     if (key_layer == 1) key_layer = 0;
     return 1;
+}
+
+/* After a key: the page is drawn again; the keyboard shows at once in the fast mode and the rest settles
+ * behind it, nothing waited on, so typing never stalls. */
+static void typed(void)
+{
+    hushed = true, draw(BELOW), hushed = false;
+    (void)ui_show((struct ui_box){ 0, BAR, UI_W, KEYS_Y - BAR }, UI_SETTLE);
+    (void)ui_show((struct ui_box){ 0, KEYS_Y, UI_W, UI_H - KEYS_Y }, UI_FAST);
+}
+
+/* The finger is off the key: it is drawn as it rests. */
+static void key_lifted(void)
+{
+    if (!key_down.w) return;
+    struct ui_box b = key_down;
+    key_down = (struct ui_box){};
+    if (typing()) hushed = true, draw(BELOW), hushed = false, (void)ui_show(b, UI_FAST);
 }
 
 static void on_keys(struct ui_touch t)
@@ -2856,7 +2888,7 @@ static void on_keys(struct ui_touch t)
         return;
     }
     refine();
-    draw(BELOW);
+    typed();
 }
 
 /* Swipes and the pager turn pages; returns true when the touch was one. */
@@ -2936,8 +2968,8 @@ static void on_join(struct ui_touch t)
         wifi_join(join_ssid, password, join_secured);
         memset(password, 0, sizeof password);
         settings_page = WIFI_PAGE;
-    }
-    if (k) draw(BELOW);
+        draw(BELOW);
+    } else if (k) typed();
 }
 
 static void arrange(void) { panel = ARRANGE; panel_page = 0; draw(BELOW); }
@@ -3359,10 +3391,21 @@ static void woke(int input)
 }
 
 /* What the touch panel holds for one finger from its first report: the strip, and the light's slider while it shows. */
-static void grab_input(void) { ui_input_grab(line < STRIP ? UI_H : NAV, sheet ? GLIDE : dock ? DOCK : (struct ui_box){}); } /* the raised bar's card is its own */
+static void grab_input(void)
+{
+    ui_input_grab(line < STRIP ? UI_H : NAV, sheet ? GLIDE : dock ? DOCK : (struct ui_box){});
+    ui_input_keys(typing() && !dialog && !sheet ? (struct ui_box){ 0, KEYS_Y, UI_W, UI_H - KEYS_Y } : (struct ui_box){});
+} /* the raised bar's card is its own */
 
 static void on_touch(struct ui_touch t)
 {
+    if (t.gesture == UI_KEYUP) { key_lifted(); return; }
+    if (t.gesture == UI_KEY) { /* only a typing page has a keyboard, and only its keys come here */
+        if (searching) on_keys(t);
+        else if (panel) on_panel(t);
+        else if (tab == SETTINGS && settings_page == JOIN_PAGE) on_join(t);
+        return;
+    }
     if (on_glide(t)) return;
     if (!*recovered && on_slide(t)) return;
     if (t.gesture == UI_PRESS) return; /* only the strip and the light take a held finger */

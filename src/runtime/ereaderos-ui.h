@@ -16,9 +16,10 @@ enum ui_align : uint8_t { UI_LEFT, UI_CENTER, UI_RIGHT };
 /* FAST: black and white, not awaited. CLEAN: grayscale, awaited. SETTLE: CLEAN, not awaited. FLASH: clears ghosts. */
 enum ui_wave : uint8_t { UI_FAST, UI_SETTLE, UI_CLEAN, UI_FLASH };
 /* HOLD: a contact kept still for half a second, reported on release. */
-enum ui_gesture : uint8_t { UI_NONE, UI_TAP, UI_HOLD, UI_LEFT_SWIPE, UI_RIGHT_SWIPE, UI_DOWN_SWIPE, UI_UP_SWIPE, UI_LIFT, UI_DRAG, UI_PRESS };
+enum ui_gesture : uint8_t { UI_NONE, UI_TAP, UI_HOLD, UI_LEFT_SWIPE, UI_RIGHT_SWIPE, UI_DOWN_SWIPE, UI_UP_SWIPE, UI_LIFT, UI_DRAG, UI_PRESS, UI_KEY, UI_KEYUP };
 /* Where a contact began, and where it is now. */
 struct ui_touch { enum ui_gesture gesture; int x, y, to_x, to_y; };
+void ui_input_keys(struct ui_box box); /* the keyboard: fingers on it are keys, down and up; empty for none */
 
 /* The icons are drawn for ereaderOS: tools/icons makes this font of only these
  * glyphs, with the line metrics of Noto Sans, so an icon is centred on the

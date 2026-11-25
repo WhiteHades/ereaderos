@@ -395,15 +395,43 @@ static void tap(const char *text) { struct shown *s = need(text); if (s) tap_at(
 static void hold_on(const char *text) { struct shown *s = need(text); if (s) hold_at(s->at.x + s->at.w / 2, s->at.y + s->at.h / 2); }
 static void drag_text(const char *text, const char *to, int by) { struct shown *a = need(text), *b = need(to); if (a && b) drag_to(a->at.x + 20, a->at.y + 10, b->at.x + 20, b->at.y + by); }
 [[maybe_unused]] static void dump(void) { for (size_t i = 0; i < on_n; ++i) say("   [%s] %d,%d %dx%d\n", on[i].text, on[i].at.x, on[i].at.y, on[i].at.w, on[i].at.h); }
+static struct shown *key_shown(char key)
+{
+    size_t i = 0;
+    const char *want = key == ' ' ? "space" : (char[2]){ (char)tolower(key) };
+    while (i < on_n && (on[i].at.y < KEYS_Y || (key == ' ' ? strcmp(on[i].text, want) : on[i].text[1] || tolower(on[i].text[0]) != *want))) ++i;
+    if (i < on_n) return &on[i];
+    fail("story", "%s: no key %c", story, key);
+    return nullptr;
+}
 static void key(const char *keys)
 {
-    for (; *keys; ++keys) {
-        size_t i = 0;
-        const char *want = *keys == ' ' ? "space" : (char[2]){ (char)tolower(*keys) };
-        while (i < on_n && (on[i].at.y < KEYS_Y || (*keys == ' ' ? strcmp(on[i].text, want) : on[i].text[1] || tolower(on[i].text[0]) != *want))) ++i;
-        if (i == on_n) fail("story", "%s: no key %c", story, *keys);
-        else tap_at(on[i].at.x + on[i].at.w / 2, on[i].at.y + on[i].at.h / 2);
-    }
+    for (struct shown *s; *keys; ++keys) if ((s = key_shown(*keys))) tap_at(s->at.x + s->at.w / 2, s->at.y + s->at.h / 2);
+}
+/* One event from the panel, as the kernel sends it. */
+static void feed(int type, int code, int value)
+{
+    struct ui_touch t;
+    struct input_event e = { { (time_t)(clock_ms / 1000), (suseconds_t)(fmod(clock_ms, 1000) * 1000) }, (uint16_t)type, (uint16_t)code, value };
+    grab_input();
+    if (ui_input_feed(&e, &t)) on_touch(t);
+}
+/* Two keys typed fast: the second finger lands before the first lifts. */
+static void roll(char a, char b)
+{
+    struct shown *x = key_shown(a), *y = key_shown(b);
+    if (!x || !y) return;
+    clock_ms += 400;
+    feed(EV_ABS, ABS_MT_SLOT, 0), feed(EV_ABS, ABS_MT_POSITION_X, x->at.x + x->at.w / 2), feed(EV_ABS, ABS_MT_POSITION_Y, x->at.y + x->at.h / 2);
+    feed(EV_ABS, ABS_MT_TRACKING_ID, 1), feed(EV_SYN, SYN_REPORT, 0);
+    clock_ms += 30;
+    feed(EV_ABS, ABS_MT_SLOT, 1), feed(EV_ABS, ABS_MT_POSITION_X, y->at.x + y->at.w / 2), feed(EV_ABS, ABS_MT_POSITION_Y, y->at.y + y->at.h / 2);
+    feed(EV_ABS, ABS_MT_TRACKING_ID, 2), feed(EV_SYN, SYN_REPORT, 0);
+    clock_ms += 30;
+    feed(EV_ABS, ABS_MT_SLOT, 0), feed(EV_ABS, ABS_MT_TRACKING_ID, -1), feed(EV_SYN, SYN_REPORT, 0);
+    clock_ms += 30;
+    feed(EV_ABS, ABS_MT_SLOT, 1), feed(EV_ABS, ABS_MT_TRACKING_ID, -1), feed(EV_SYN, SYN_REPORT, 0);
+    feed(EV_ABS, ABS_MT_SLOT, 0);
 }
 /* Home is reached by a hold while its place shows the book being read. */
 static void key_enter(void) { struct shown *s = find("Search"); if (s && s->at.y >= KEYS_Y) tap_at(s->at.x + s->at.w / 2, s->at.y + s->at.h / 2); else fail("story", "%s: no Search key", story); }
