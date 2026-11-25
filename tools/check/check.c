@@ -439,7 +439,7 @@ static void shots(void)
     tap("All books"), shot("site-filter");
     start_over(), tap_at(60, 1400), key("monte"), shot("site-search");
     start_over(), go(LIBRARY_TAB), hold_at(cell(0).x + 60, cell(0).y + 100), shot("site-book");
-    start_over(), tap("This week"), tap("This week"), shot("site-stats"); /* the first tap brings the block into view */
+    start_over(), tap("This week"), shot("site-stats");
     start_over(), go(FILES), shot("site-files");
     go(APPS), shot("site-apps");
     go(SETTINGS), shot("site-settings");

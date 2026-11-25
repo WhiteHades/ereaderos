@@ -2852,8 +2852,9 @@ static void on_home(struct ui_touch t)
     struct ui_box b = blocks[i].box, label = { M - 16, b.y - 4, UI_W - 2 * M + 32, LABEL_H + 8 };
     char id = blocks[i].id;
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
-    /* A tap on one that is cut off turns to it; a hold on a heading arranges them. */
-    if (b.y + b.h > NAV && touch) { home_scroll(true); return; }
+    /* A tap on what is cut off turns to it, but its heading, arrows and all, is whole and
+     * works at once; a hold on a heading arranges them. */
+    if (b.y + b.h > NAV && touch && t.y >= b.y + LABEL_H + 4) { home_scroll(true); return; }
     if (id != 'c' && id != '+' && t.gesture == UI_HOLD && t.y < b.y + LABEL_H) { arrange(); return; }
     switch (id) {
     case 'c':
