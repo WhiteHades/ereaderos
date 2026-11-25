@@ -1,6 +1,7 @@
 ---
 import { Image } from 'astro:assets';
 import Icon from './Icon.astro';
+import { titles } from '../scripts/live';
 import Mascot from './Mascot.astro';
 import home from '../assets/screens/home.png';
 import library from '../assets/screens/library.png';
@@ -70,7 +71,7 @@ const facts = [
     <div class="reader">
       <div class="seat"><div class="face" data-device>
         <button class="frame" type="button" data-look aria-haspopup="dialog" aria-label="Look closer"></button>
-        <div class="screen" tabindex="0" role="application" aria-label="ereaderOS, running. Keys 1 to 5 open the tabs, the arrows turn pages, h is Home and p is power." data-screen>
+        <div class="screen" tabindex="0" role="application" aria-label="ereaderOS, running. Keys 1 to 5 open the five places, the arrows turn pages, h is Home and p is power. Buttons for the places and the books follow." data-screen>
           <Image src={home} alt={homeAlt} widths={[400, 700, 1072]} sizes="(max-width: 30rem) 90vw, 23rem" loading="eager" fetchpriority="high" quality={85} />
           <canvas aria-hidden="true"></canvas>
         </div>
@@ -78,6 +79,11 @@ const facts = [
         <div class="glare"></div>
       </div></div>
       <p class="hint" role="status" data-hint></p>
+      <p class="unseen" role="status" data-says></p>
+      <ul class="unseen" aria-label="On the Kindle above" data-keys>
+        {['Home', 'Library', 'Files', 'Apps', 'Settings'].map((name) => <li><button type="button" data-place={name}>Show {name}</button></li>)}
+        {titles.map((title, i) => <li><button type="button" data-book={i}>Read {title}</button></li>)}
+      </ul>
     </div>
   </section>
 
@@ -138,6 +144,12 @@ const facts = [
   const face = pick('[data-device]'), screen = pick('[data-screen]'), glare = pick('.glare'), hint = pick('[data-hint]');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const kindle = live(screen, pick<HTMLButtonElement>('[data-power]'), hint);
+  screen.addEventListener('says', (e) => { pick('[data-says]').textContent = (e as CustomEvent<string>).detail; });
+  pick('[data-keys]').addEventListener('click', (e) => {
+    const { place, book } = (e.target as HTMLElement).dataset;
+    if (place) void kindle.show(place);
+    if (book) void kindle.open(Number(book));
+  });
 
   const TILT = 16, W = (2 * Math.PI) / 0.35, Z = 0.8;
   let x = 0, y = 0, vx = 0, vy = 0, tx = 0, ty = 0, frame = 0, last = 0;
@@ -167,6 +179,7 @@ const facts = [
     if (dialog.open) return;
     from = by;
     device.append(face);
+    pick<HTMLButtonElement>('[data-look]').disabled = true; // it is looked at closely
     pick('.viewer .stage').append(hint);
     dialog.showModal();
     screen.focus({ preventScroll: true });
@@ -213,6 +226,6 @@ const facts = [
     x = y = vx = vy = tx = ty = 0;
     device.style.transform = glare.style.transform = glare.style.opacity = '';
   };
-  dialog.addEventListener('close', () => { rest(); seat.append(face); pick('.reader').append(hint); from?.focus({ preventScroll: true }); });
+  dialog.addEventListener('close', () => { rest(); seat.append(face); pick<HTMLButtonElement>('[data-look]').disabled = false; pick('.reader').append(hint); from?.focus({ preventScroll: true }); });
   still.addEventListener('change', () => { if (still.matches) rest(); });
 </script>

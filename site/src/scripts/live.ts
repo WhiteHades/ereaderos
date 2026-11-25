@@ -5,12 +5,13 @@ import wasm from '../assets/live/ereaderos.wasm?url';
 
 const pictures = import.meta.glob<string>('../assets/live/pages/*.avif', { eager: true, query: '?url', import: 'default' });
 const names = ['frankenstein', 'dracula', 'mobydick', 'mrsdalloway', 'pride', 'sherlock', 'gatsby', 'dorian', 'timemachine', 'treasure'];
+export const titles = ['Frankenstein', 'Dracula', 'Moby Dick', 'Mrs Dalloway', 'Pride and Prejudice', 'The Adventures of Sherlock Holmes', 'The Great Gatsby', 'The Picture of Dorian Gray', 'The Time Machine', 'Treasure Island'];
 const pagesOf = (name: string) => Object.keys(pictures).filter((p) => p.includes(`/${name}-`)).sort().map((p) => pictures[p]);
 const pages = names.map(pagesOf);
 const menu = pictures['../assets/live/pages/menu.avif'], terminal = pictures['../assets/live/pages/terminal.avif'];
 const W = 1072, H = 1448, CUE = 'This one is running. Try it.';
 
-type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_reset' | 'live_books' | 'live_touch' | 'live_lift' | 'live_book' | 'live_page' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
+type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_reset' | 'live_books' | 'live_touch' | 'live_lift' | 'live_book' | 'live_open' | 'live_says' | 'live_page' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
 
 export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLElement) {
   const canvas = screen.querySelector('canvas')!;
@@ -38,6 +39,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     }
     const level = os.live_light();
     if (level !== light) { light = level; screen.style.setProperty('--dim', ((1 - level / 24) * 0.16).toFixed(3)); }
+    say();
   };
   const loaded = new Map<string, HTMLImageElement>();
   const fetchPicture = (url: string) => {
@@ -56,8 +58,9 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
       ctx.globalCompositeOperation = 'source-over';
     }
   };
+  let serial = 0; // a picture that comes late is for a page that has gone
   const turn = async (to: number) => {
-    const r = reading!;
+    const r = reading!, mine = ++serial;
     const list = r.book < 0 ? [terminal] : pages[r.book];
     const page = Math.max(0, Math.min(list.length - 1, to));
     hint.textContent = to >= list.length && r.book >= 0 ? 'These are the pages this demo holds. Your own device opens the whole book.' : CUE;
@@ -65,9 +68,10 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     const img = fetchPicture(list[page]);
     for (const next of [page + 1, page + 2]) if (list[next]) fetchPicture(list[next]);
     if (!img.complete) await img.decode().catch(() => {});
-    if (reading !== r || r.page !== page || os!.live_asleep() || !img.naturalWidth) return;
+    if (reading !== r || serial !== mine || os!.live_asleep() || !img.naturalWidth) return;
     r.menu = false;
     paint(img);
+    say();
   };
 
   // ---- the device ----
@@ -97,25 +101,34 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     image = null;
     os.live_size(w, h);
     flush();
-    if (reading && !os.live_asleep()) void turn(reading.page);
+    if (reading && !os.live_asleep()) reading.menu ? openMenu(reading) : void turn(reading.page);
   };
   new ResizeObserver(() => fit()).observe(screen);
   const leave = () => {
     const r = reading!;
+    ++serial;
     reading = null; hint.textContent = CUE;
     os!.live_back(r.book, r.page);
     flush();
   };
+  const say = () => {
+    const now = os && !off ? (reading ? (reading.book < 0 ? 'Terminal' : `Page ${reading.page + 1} of ${titles[reading.book]}`) : words(os.live_says())) : 'Off';
+    if (screen.dataset.says !== now) screen.dataset.says = now, screen.dispatchEvent(new CustomEvent('says', { detail: now }));
+  };
+  const words = (at: number) => { const m = new Uint8Array(os!.memory.buffer, at); return new TextDecoder().decode(m.subarray(0, m.indexOf(0))); };
   const after = () => {
     flush();
     const wish = os!.live_wish();
-    if (wish === 1) setTimeout(again, 900);
+    if (wish === 1) setTimeout(restart, 900);
     if (wish === 2) setTimeout(() => { os!.live_off(); flush(); off = true; }, 900);
   };
+  // A restart keeps the books, the places in them and the settings, as on the device.
+  const restart = () => { off = false; reading = null; ++serial; os!.live_reset(); flush(); };
   const again = () => { os = null; ready = null; void start(); };
   const press = () => {
     if (!os) return;
-    if (off) { again(); return; }
+    if (off) { restart(); return; }
+    ++serial;
     os.live_power();
     if (reading && !os.live_asleep()) { os.live_changed(os.live_boxes()); void turn(reading.page); } else flush();
   };
@@ -133,6 +146,10 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     const r = screen.getBoundingClientRect();
     return { x: Math.round(Math.max(0, Math.min(W - 1, ((e.clientX - r.left) / r.width) * W))), y: Math.round(Math.max(0, Math.min(H - 1, ((e.clientY - r.top) / r.height) * H))), t: e.timeStamp };
   };
+  const openMenu = (r: NonNullable<typeof reading>) => {
+    const img = fetchPicture(menu), mine = ++serial;
+    void img.decode().then(() => { if (reading === r && serial === mine && !os!.live_asleep()) { r.menu = true; paint(img); } }).catch(() => {});
+  };
   const read = (a: { x: number; y: number }, b: { x: number; y: number }) => {
     const r = reading!, dx = b.x - a.x, dy = b.y - a.y;
     if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
@@ -140,8 +157,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     } else if (r.menu) {
       if (a.y > H * 0.07 && a.y < H * 0.13) leave(); else void turn(r.page); // the menu's own row for Home
     } else if (a.y < H * 0.12 || dy > 120) {
-      const img = fetchPicture(menu);
-      void img.decode().then(() => { if (reading === r) { r.menu = true; paint(img); } }).catch(() => {});
+      openMenu(r);
     } else if (r.book >= 0) void turn(r.page + (a.x < W * 0.25 ? -1 : 1));
   };
   const tap = (x: number, y: number, t = performance.now(), from = { x, y }, since = t - 60) => {
@@ -152,10 +168,13 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     held = false;
     const started = os.live_touch(2, x, y, t);
     after();
-    if (!started) return;
-    const book = os.live_book();
+    if (started) opened();
+  };
+  const opened = () => {
+    const book = os!.live_book();
+    if (book === -2) { os!.live_back(-1, 0); flush(); hint.textContent = 'The reader opens on its files here. Open a book to read.'; return; }
     reading = { book, page: 0, menu: false };
-    void turn(book < 0 ? 0 : os.live_page(book));
+    void turn(book < 0 ? 0 : os!.live_page(book));
   };
   screen.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary || e.button) return;
@@ -193,15 +212,15 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     const n = Number(e.key);
     const keys: Record<string, () => void> = {
       ArrowRight: () => tap(300, 700, undefined, { x: 760, y: 700 }), ArrowLeft: () => tap(760, 700, undefined, { x: 300, y: 700 }),
-      ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => (reading ? leave() : tap(107, 1364)), p: press,
+      ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => (os?.live_asleep() ? press() : reading ? leave() : tap(107, 1396)), p: press,
     };
-    const act = n >= 1 && n <= 5 ? () => { if (!reading) tap((n - 0.5) * (W / 5), 1364); } : keys[e.key];
+    const act = n >= 1 && n <= 5 ? () => { if (!reading) tap((n - 0.5) * (W / 5), 1396); } : keys[e.key];
     if (!act) return;
     e.preventDefault();
     await start();
     act();
   });
-  power.addEventListener('click', async () => { if (!os) await start(); else press(); });
+  power.addEventListener('click', async () => { if (!os) await start(); press(); });
 
   const data = (navigator as { connection?: { saveData?: boolean } }).connection;
   if (!data?.saveData) addEventListener('load', () => void idle().then(() => setTimeout(start, 400)), { once: true });
@@ -209,15 +228,26 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
 
   // Takes the running Kindle to one of its screens, the way a finger would.
   const ways: Record<string, number[][]> = {
-    Library: [[321, 1364]], List: [[321, 1364], [1011, 158]], Show: [[321, 1364], [113, 353]], Search: [[321, 1364], [205, 265]],
-    Book: [[321, 1364], [129, 507, 700]], Reading: [[215, 500]], 'Quick controls': [[536, 40]], 'Reading time': [[943, 156]],
-    Files: [[536, 1364]], Apps: [[750, 1364]], Settings: [[965, 1364]], LocalSend: [[965, 1364], [322, 440]],
+    Library: [[321, 1396]], List: [[321, 1396], [1000, 160]], Show: [[321, 1396], [113, 250]], Search: [[321, 1396], [205, 160]],
+    Book: [[321, 1396], [129, 420, 700]], Reading: [[215, 380]], 'Quick controls': [[536, 40]], 'Reading time': [[200, 1110], [200, 140]],
+    Files: [[536, 1396]], Apps: [[750, 1396]], Settings: [[965, 1396]], LocalSend: [[965, 1396], [322, 345]],
   };
   return {
+    /** Opens a book by its number, for those who do not point. */
+    async open(book: number) {
+      await start();
+      if (!os) return;
+      if (off) restart();
+      if (os.live_asleep()) press();
+      if (reading) leave();
+      const started = os.live_open(book);
+      flush();
+      if (started) opened();
+    },
     async show(name: string) {
       await start();
       if (!os) return;
-      if (off) { again(); await start(); }
+      if (off) restart();
       reading = null;
       os!.live_back(-1, 0);
       os!.live_reset();

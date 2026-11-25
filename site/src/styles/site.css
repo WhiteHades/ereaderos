@@ -47,6 +47,9 @@
 .power { position: absolute; inset-block-end: 0; inset-inline-start: 50%; translate: -50% 0; inline-size: 4rem; block-size: 2rem; padding: 0; border: 0; background: transparent; cursor: pointer; touch-action: manipulation; }
 .power::after { content: ""; position: absolute; inset-inline: 22%; inset-block-end: 0; block-size: 0.3rem; border-radius: 0.3rem 0.3rem 0 0; background: oklch(0.45 0 none); }
 .power:active::after { background: oklch(0.6 0 none); }
+.unseen:not(:focus-within) { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; padding: 0; overflow: clip; clip-path: inset(50%); white-space: nowrap; }
+ul.unseen:focus-within { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; margin-block-start: var(--space-s); padding: 0; list-style: none; }
+ul.unseen:focus-within button { min-block-size: 2.75rem; padding-inline: 0.875rem; border-radius: 0.625rem; }
 .hint { margin-block-start: var(--space-s); min-block-size: 1.5em; color: var(--ink-soft); font-size: 0.875rem; text-align: center; text-wrap: balance; }
 .formats { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; list-style: none; }
 .formats li { margin: 0; padding: 0.35rem 0.85rem; border: 1px solid var(--line); border-radius: 999px; font-weight: 560; font-variant-numeric: tabular-nums; }

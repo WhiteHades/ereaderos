@@ -71,20 +71,22 @@ static void keep_history(int newest)
 
 static void collections_write(const char *verb, const char *key, const char *file, bool in)
 {
-    char text[8192];
+    static char text[65536]; /* more than the demo's books and names can fill */
     int n = snprintf(text, sizeof text, "return {\n");
-#define PUT(...) n += snprintf(text + n, n < (int)sizeof text ? sizeof text - (size_t)n : 0, __VA_ARGS__)
+#define PUT(...) do { if (n < (int)sizeof text) n += snprintf(text + n, sizeof text - (size_t)n, __VA_ARGS__); } while (0)
     for (size_t c = 0, all = collections_count(); c <= all; ++c) {
         const char *name = c < all ? collections_key(c) : !strcmp(verb, "add") ? key : nullptr;
         bool this = name && !strcmp(name, key);
         if (!name || (this && !strcmp(verb, "remove"))) continue;
-        PUT("    [\"%s\"] = {\n", name);
+        PUT("    [\"");
+        for (const char *ch = name; *ch; ++ch) PUT(*ch == '"' || *ch == '\\' ? "\\%c" : "%c", *ch);
+        PUT("\"] = {\n");
         int k = 0;
         for (int i = 0; i < BOOKS; ++i) {
             char path[512];
             snprintf(path, sizeof path, DOCS "%s.epub", books[i].name);
             bool change = this && file && !strcmp(path, file), has = c < all && collections_has(c, path);
-            if (change ? in : has) ++k, PUT("        [%d] = {\n            [\"file\"] = \"%s\",\n            [\"order\"] = %d,\n        },\n", k, path, k);
+            if (change ? in : has) { ++k; PUT("        [%d] = {\n            [\"file\"] = \"%s\",\n            [\"order\"] = %d,\n        },\n", k, path, k); }
         }
         PUT("        [\"settings\"] = {\n            [\"order\"] = %zu,\n        },\n    },\n", c + 1);
     }
@@ -125,6 +127,7 @@ int ereaderos_request(const char *request, char *reply, size_t size)
     if (!strcmp(request, "sleep")) sleep_page(true);
     else if (!strcmp(request, "reboot")) wish = 1;
     else if (!strcmp(request, "poweroff")) wish = 2;
+    else if (!strncmp(request, "wifi ", 5)) set_setting("wifi", !strcmp(request + 5, "on"));
     else if (!strcmp(request, "kindle-software")) snprintf(reply, size, "failed");
     return 0;
 }
@@ -262,6 +265,7 @@ void EXPORT(live_reset)(void)
 
 /* A finger on the panel, in its pixels: 0 down, 1 moved, 2 up, 3 gone.
  * True when an app was started: live_app says which. */
+int live_book(void);
 int EXPORT(live_touch)(int kind, int x, int y, double ms)
 {
     if (asleep || launching) return launching;
@@ -275,6 +279,7 @@ int EXPORT(live_touch)(int kind, int x, int y, double ms)
         wifi_refresh();
         draw(BELOW);
     }
+    if (launching && live_book() >= 0) keep_history(live_book()); /* the book that opened leads, asleep too */
     return launching;
 }
 /* A finger that stayed still lifts what is under it. */
@@ -283,9 +288,26 @@ void EXPORT(live_lift)(double ms)
     struct ui_touch touched;
     if (!asleep && !launching && !ui_input_lift((int64_t)(ms * 1000), &touched)) on_touch(touched);
 }
-/* The book that was opened, or -1 for the terminal. */
+/* The book that was opened, -1 for the terminal, -2 for a reader without a book. */
 int EXPORT(live_books)(void) { return BOOKS; }
-int EXPORT(live_book)(void) { return book_of(launch_argv[1]); }
+int EXPORT(live_book)(void) { return strstr(launch_argv[0], "terminal") ? -1 : launch_argv[1] ? book_of(launch_argv[1]) : -2; }
+/* Opens a book as a tap on it would. */
+int EXPORT(live_open)(int book)
+{
+    char path[512];
+    snprintf(path, sizeof path, DOCS "%s.epub", books[book].name);
+    for (size_t i = 0; i < list.count && !launching; ++i) if (!strcmp(at(list.items[i].path), path)) open_book(&list.items[i], nullptr);
+    if (launching) keep_history(book);
+    return launching;
+}
+/* What the screen shows, for those who hear it: the place, and the page in it. */
+const char *EXPORT(live_says)(void)
+{
+    static char says[200];
+    if (asleep) return "Asleep";
+    snprintf(says, sizeof says, "%s%s%s", sheet ? "Quick controls over " : "", page_back && page_title && *page_title ? page_title : details >= 0 ? at(list.items[details].title) : tab_names[tab], page_back ? ", a page inside" : "");
+    return says;
+}
 int EXPORT(live_page)(int book) { return books[book].page; }
 int EXPORT(live_pages)(int book) { return books[book].pages; }
 /* The reader or the terminal ended; `page` is where the book stands. */
