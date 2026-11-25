@@ -86,10 +86,9 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     flush();
     screen.classList.add('on');
     hint.textContent = CUE;
-    new ResizeObserver(fit).observe(screen);
     tick();
   };
-  const start = () => (ready ??= boot().catch(() => { ready = null; }));
+  const start = () => (ready ??= boot().catch(() => { ready = module = null; })); // the picture stays; the next touch tries again
   const fit = () => {
     const [w, h] = size();
     if (!os || !screen.clientWidth || (canvas.width === w && canvas.height === h)) return;
@@ -99,6 +98,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     flush();
     if (reading && !os.live_asleep()) void turn(reading.page);
   };
+  new ResizeObserver(() => fit()).observe(screen);
   const leave = () => {
     const r = reading!;
     reading = null; hint.textContent = CUE;
@@ -108,12 +108,13 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   const after = () => {
     flush();
     const wish = os!.live_wish();
-    if (wish === 1) setTimeout(() => { os = null; ready = boot(); }, 900);
+    if (wish === 1) setTimeout(again, 900);
     if (wish === 2) setTimeout(() => { os!.live_off(); flush(); off = true; }, 900);
   };
+  const again = () => { os = null; ready = null; void start(); };
   const press = () => {
     if (!os) return;
-    if (off) { os = null; ready = boot(); return; }
+    if (off) { again(); return; }
     os.live_power();
     if (reading && !os.live_asleep()) { os.live_changed(os.live_boxes()); void turn(reading.page); } else flush();
   };
@@ -166,7 +167,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     if (!from || !e.isPrimary) return;
     const to = at(e);
     if (!os) await start(); // the first touch may come before the program
-    tap(to.x, to.y, to.t, from, from.t);
+    try { tap(to.x, to.y, to.t, from, from.t); } catch { again(); } // a program that failed starts over
   });
   screen.addEventListener('pointercancel', () => { down = null; });
   screen.addEventListener('keydown', async (e) => {

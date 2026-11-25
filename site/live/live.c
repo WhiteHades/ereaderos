@@ -114,6 +114,7 @@ static void sleep_page(bool on)
     if (on == asleep) return;
     if (on) kept_tab = tab;
     (void)ereaderos_sleep_screen(on);
+    (void)ui_open(); /* on the device another process slept, and closed its own */
     asleep = on;
     if (!on) tab = kept_tab, books_stale = true, load();
 }
