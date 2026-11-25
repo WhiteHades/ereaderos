@@ -103,11 +103,13 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     canvas.width = w; canvas.height = h;
     os = next; image = null; light = -1; pictured = false;
     flush();
+    fit(); // the look may have opened or closed while it started: its size is the one asked for now
     screen.classList.add('on');
     tell(CUE);
     tick();
   };
-  const start = () => (ready ??= boot().catch(() => { ready = module = null; })); // the picture stays; the next touch tries again
+  // The picture stays, and says the next touch tries again.
+  const start = () => (ready ??= boot().catch(() => { ready = module = null; tell('The running Kindle could not start here. Touch it to try again.'); }));
   const fit = () => {
     const [w, h] = size();
     if (!os || (!screen.clientWidth && !native) || (canvas.width === w && canvas.height === h)) return;
@@ -127,10 +129,11 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   };
   let said = '';
   const say = () => {
-    const now = os && !off ? (reading ? (reading.book < 0 ? 'Terminal' : `Page ${reading.page + 1} of ${titles[reading.book]}`) : words(os.live_says())) : 'Off';
+    const awake = os && !off && !os.live_asleep();
+    const now = !os || off ? 'Off' : !awake ? words(os.live_says()) : reading ? (reading.book < 0 ? 'Terminal' : `Page ${reading.page + 1} of ${titles[reading.book]}`) : words(os.live_says());
     if (said !== now) said = now, screen.dispatchEvent(new CustomEvent('says', { detail: now }));
     screen.classList.toggle('sheet', now.startsWith('Quick controls')); // the slides on quick controls are the device's, not the page's
-    screen.classList.toggle('reading', !!reading); // so is the swipe up from a book's bottom edge
+    screen.classList.toggle('reading', !!reading && !!awake); // so is the swipe up from a book's bottom edge, while a book shows
   };
   const words = (at: number) => { const m = new Uint8Array(os!.memory.buffer, at); return new TextDecoder().decode(m.subarray(0, m.indexOf(0))); };
   const after = () => {

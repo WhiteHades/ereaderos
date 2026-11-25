@@ -151,7 +151,10 @@ const facts = [
 
   let model: Promise<{ show(): void; hide(): void } | null> | null = null;
   const made = () => (model ??= import('../scripts/device').then(({ device }) => device(host, kindle, still)).catch(() => null));
-  pick('.reader').addEventListener('pointerenter', () => void made(), { once: true }); // ready before the click, on a mouse
+  // Ready before the click, for a mouse only (the pointer that came, not the device's main one), and never where
+  // the reader asked to save data; a click still opens it.
+  const saving = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
+  pick('.reader').addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && !saving) void made(); });
 
   let from: HTMLElement | null = null;
   const look = async (by: HTMLElement) => {
@@ -165,10 +168,14 @@ const facts = [
     const m = await made();
     if (!dialog.open) return;
     const moved = dialog.contains(document.activeElement) && document.activeElement !== host; // to Close, while it loaded
-    if (m) m.show(); else host.replaceWith(face);
+    if (m && gpu) m.show(); else host.replaceWith(face); /* a GPU lost while it was closed: the flat device until it returns */
     if (!moved) (m ? host : screen).focus({ preventScroll: true });
   };
   pick('[data-look]').addEventListener('click', (e) => void look(e.currentTarget as HTMLElement));
+  // A lost GPU leaves the flat device in its place, still usable, open or closed; the model returns when the GPU does.
+  let gpu = true;
+  host.addEventListener('lost', () => { gpu = false; if (dialog.open && host.isConnected) host.replaceWith(face); });
+  host.addEventListener('back', () => { gpu = true; if (dialog.open && !host.isConnected) { face.replaceWith(host); void model?.then((m) => m?.show()); } });
 
   // The reel: native scrolling does the work; this only says where it is. The card in the middle is
   // read from where the cards stand at that moment, so a late scroll event never holds a step back.

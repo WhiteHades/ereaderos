@@ -1,7 +1,7 @@
 ---
 import Default from '@astrojs/starlight/components/Footer.astro';
-// The credit belongs to the front page; the guides end on the legal note alone.
-const front = Astro.locals.starlightRoute.entry.data.template === 'splash';
+// The credit belongs to the front page; the guides, and the missing page that is also a splash, end on the legal note alone.
+const front = Astro.url.pathname === '/';
 ---
 <Default><slot /></Default>
 {front && <p class="made">

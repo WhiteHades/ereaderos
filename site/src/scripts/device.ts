@@ -40,9 +40,12 @@ const shell = () => {
       const a = i * n + j, b = i * n + ((j + 1) % n), c = (i + 1) * n + ((j + 1) % n), d = (i + 1) * n + j;
       index.push(a, d, b, b, d, c);
     }
+  // The grain runs round the side by distance and across it by depth, at the scale it has on the faces.
+  const round = [0];
+  for (let j = 1; j < n; j++) round.push(round[j - 1] + Math.hypot(rings[0][j][0] - rings[0][j - 1][0], rings[0][j][1] - rings[0][j - 1][1]));
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(at, 3));
-  g.setAttribute('uv', new Float32BufferAttribute(rings.flatMap((ring) => ring.flatMap(([x, y]) => [x / W + 0.5, y / H + 0.5])), 2));
+  g.setAttribute('uv', new Float32BufferAttribute(rings.flatMap((ring) => ring.flatMap(([, , z], j) => [round[j] / W, z / H])), 2));
   g.setIndex(index);
   g.computeVertexNormals();
   return g;
@@ -50,12 +53,15 @@ const shell = () => {
 // A rounded rectangle, centred. The panel's corners round as the page's picture of it rounds them (1.573%
 // of its width); the frame round it keeps the same centres, so its corners stay concentric.
 const PANEL_R = SW * 0.01573;
-const rounded = (w: number, h: number, r: number) => {
+const outlineOf = (w: number, h: number, r: number) => {
   const x = w / 2 - r, y = h / 2 - r, s = new Shape();
   s.moveTo(-x, -h / 2).lineTo(x, -h / 2).absarc(x, -y, r, -Math.PI / 2, 0, false).lineTo(w / 2, y).absarc(x, y, r, 0, Math.PI / 2, false)
     .lineTo(-x, h / 2).absarc(-x, y, r, Math.PI / 2, Math.PI, false).lineTo(-w / 2, -y).absarc(-x, -y, r, Math.PI, Math.PI * 1.5, false);
-  return new ShapeGeometry(s, 6);
+  return s;
 };
+const rounded = (w: number, h: number, r: number) => new ShapeGeometry(outlineOf(w, h, r), 6);
+// The panel's frame: a ring round the panel, never under it, so the two never fight for the same depth.
+const ring = (w: number, h: number, r: number, inner: Shape) => { const s = outlineOf(w, h, r); s.holes.push(inner); return new ShapeGeometry(s, 6); };
 // The panel, its picture spread over it whole.
 const panelShape = () => {
   const g = rounded(SW, SH, PANEL_R), at = g.attributes.position, uv = g.attributes.uv;
@@ -79,7 +85,8 @@ const grain = () => {
   return t;
 };
 const cap = (inset: number, z: number, back: boolean) => {
-  const g = new ShapeGeometry(new Shape(outline(inset)), 4);
+  const g = new ShapeGeometry(new Shape(outline(inset)), 4), at = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < at.count; i++) uv.setXY(i, at.getX(i) / W + 0.5, at.getY(i) / H + 0.5); // the grain at one scale on every face
   if (back) g.rotateY(Math.PI);
   g.translate(0, 0, z);
   return g;
@@ -111,24 +118,20 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   texture.minFilter = LinearMipmapLinearFilter;
-  // Until the program draws its first frame, the screen shows the page's own picture of Home, never black.
+  // Until the program draws its first frame, the screen shows the page's own picture of Home, once it has
+  // arrived (Save Data may hold it back), and a blank page before that, never black.
   const face = kindle.canvas.closest<HTMLElement>('[data-screen]')!, picture = face.querySelector('img');
-  const copy = document.createElement('canvas'), poster = picture?.naturalWidth ? new CanvasTexture(copy) : null;
-  if (poster && picture) { // through a canvas: three.js left the page's own image black here
-    copy.width = picture.naturalWidth, copy.height = picture.naturalHeight;
-    copy.getContext('2d')!.drawImage(picture, 0, 0);
-    poster.colorSpace = SRGBColorSpace;
-  }
-  const panel = new MeshBasicMaterial({ map: face.classList.contains('on') || !poster ? texture : poster, toneMapped: false });
+  let poster: CanvasTexture | null = null;
+  const panel = new MeshBasicMaterial({ map: face.classList.contains('on') ? texture : null, toneMapped: false });
 
   const kindleModel = new Group();
   const screen = new Mesh(panelShape(), panel);
   screen.position.set(0, SCREEN_Y, T + 0.02);
   // Under the flush glass the panel's own frame shows as a black a shade off the bezel's, about a millimetre round.
-  const rim = new Mesh(rounded(SW + 2, SH + 2, PANEL_R + 1), new MeshStandardMaterial({ color: 0x111114, roughness: 0.9 }));
+  const rim = new Mesh(ring(SW + 2, SH + 2, PANEL_R + 1, outlineOf(SW, SH, PANEL_R)), new MeshStandardMaterial({ color: 0x111114, roughness: 0.9 }));
   rim.position.set(0, SCREEN_Y, T + 0.01);
   // The anti-glare glass over it: only the room's soft reflection, added on top, so the page stays as bright as it is.
-  const sheen = new Mesh(panelShape(), new MeshStandardMaterial({ color: 0, roughness: 0.38, metalness: 1, envMapIntensity: 0.35, transparent: true, blending: AdditiveBlending, depthWrite: false }));
+  const sheen = new Mesh(panelShape(), new MeshStandardMaterial({ color: 0, roughness: 0.38, metalness: 1, envMapIntensity: 0.35, transparent: true, blending: AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 }));
   sheen.position.set(0, SCREEN_Y, T + 0.04);
   sheen.raycast = () => {}; // a touch goes through the glass to the screen
   // On the bottom edge, right of the middle as seen from the front: the micro-USB port, then the power button.
@@ -164,6 +167,17 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
     renderer.render(scene, camera);
   };
   const ask = () => { if (open) frame ||= requestAnimationFrame(draw); };
+  const post = () => { // through a canvas: three.js left the page's own image black here
+    if (!picture?.naturalWidth || panel.map === texture) return;
+    const copy = document.createElement('canvas');
+    copy.width = picture.naturalWidth, copy.height = picture.naturalHeight;
+    copy.getContext('2d')!.drawImage(picture, 0, 0);
+    poster = new CanvasTexture(copy);
+    poster.colorSpace = SRGBColorSpace;
+    panel.map = poster, panel.needsUpdate = true;
+    ask();
+  };
+  if (picture?.complete) post(); else picture?.addEventListener('load', post, { once: true });
   controls.addEventListener('change', ask);
   controls.addEventListener('start', ask);
   // Reduced motion turns the coasting off at once, open or not, and what still coasts stops where it is going.
@@ -176,7 +190,9 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
     ask();
   };
   still.addEventListener('change', settle);
-  renderer.domElement.addEventListener('webglcontextrestored', () => { light(); ask(); });
+  // A lost context leaves the flat device in its place; the model comes back with the context.
+  renderer.domElement.addEventListener('webglcontextlost', () => host.dispatchEvent(new Event('lost')));
+  renderer.domElement.addEventListener('webglcontextrestored', () => { light(); host.dispatchEvent(new Event('back')); ask(); });
 
   // Far enough that the whole device fits with room around it, whatever the window's shape.
   let fit = 0;
@@ -190,6 +206,7 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
     fit = Math.max((H * 1.14) / 2 / tan, (W * 1.3) / 2 / (tan * camera.aspect));
     controls.minDistance = fit * 0.5;
     controls.maxDistance = fit * 1.6;
+    camera.near = Math.max(10, fit * 0.5 - 120), camera.far = fit * 1.6 + 120; // tight round the device: its layers keep their depth apart
     if (was) camera.position.multiplyScalar(fit / was);
     camera.updateProjectionMatrix();
     ask();
@@ -205,7 +222,7 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
     texture.needsUpdate = true;
   };
   face.addEventListener('drawn', () => {
-    if (panel.map !== texture) panel.map = texture, panel.needsUpdate = true; // the program's first frame
+    if (panel.map !== texture) panel.map = texture, panel.needsUpdate = true, poster?.dispose(), poster = null; // the program's first frame
     fresh();
     panel.color.setScalar(1 - Number(face.style.getPropertyValue('--dim') || 0));
     ask();
