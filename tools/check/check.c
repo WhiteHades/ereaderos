@@ -65,6 +65,7 @@ static void cover(struct ui_box b)
 
 static char seen[512][200];
 static size_t wrong, seen_n;
+static bool shooting; /* the shots own the output: a wrong step stops them */
 [[gnu::format(printf, 2, 3)]] static void fail(const char *rule, const char *format, ...)
 {
     char whole[200], what[140];
@@ -72,7 +73,8 @@ static size_t wrong, seen_n;
     va_start(args, format);
     vsnprintf(what, sizeof what, format, args);
     va_end(args);
-    snprintf(whole, sizeof whole, "%s: %s", rule, what);
+    int n = snprintf(whole, sizeof whole, "%s: %s\n", rule, what);
+    if (shooting) host_write(2, &(__wasi_ciovec_t){ (const uint8_t *)whole, (__wasi_size_t)n }, 1, &(__wasi_size_t){}), host_exit(1);
     for (size_t i = 0; i < seen_n; ++i) if (!strcmp(seen[i], whole)) return;
     if (seen_n < 512) strcpy(seen[seen_n++], whole);
     ++wrong;
@@ -417,6 +419,7 @@ static void shot(const char *name)
 /* `check.sh shots`: the touched pages in light and night, and the site's pictures, at the panel's own size. */
 static void shots(void)
 {
+    shooting = true, story = "shots";
     live_start(UI_W, UI_H, zone);
     for (int i = 0; i < BOOKS; ++i) live_shelve(i);
     live_home();
@@ -425,8 +428,8 @@ static void shots(void)
         go(LIBRARY_TAB), shot("library");
         tap_at(60, 1400), key("mobu"), shot("search-typo");
         start_over(), go(SETTINGS), tap("Personalize"), shot("personalize");
-        tap("Bottom bar"), shot("bottom-bar");
-        tap("Personalize"), tap("Book in the bottom bar"), tap("Settings"), tap_at(536, 1400), shot("book-home");
+        tap("Style"), shot("bottom-bar");
+        tap("Personalize"), tap("Book"), tap("Settings"), tap_at(536, 1400), shot("book-home");
         go(SETTINGS), shot("book-home-settings");
         start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
         start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection");

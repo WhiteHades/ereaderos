@@ -3206,7 +3206,7 @@ static int next_minute(void)
 }
 
 /* The page that says whether the owner's pictures are ready. */
-static bool picture_page(void) { return tab == SETTINGS && settings_page == PERSONAL_PAGE && !sheet && !panel && !dialog; }
+static bool picture_page(void) { return tab == SETTINGS && settings_page == SLEEP && !sheet && !panel && !dialog; }
 
 /* A list that a new book changes, while nothing covers it. */
 static bool lists_books(void) { return !sheet && !panel && !dialog && details < 0 && !searching && tab != SETTINGS && tab != APPS; }
@@ -3348,11 +3348,11 @@ int ereaderos_home_main(int, char **)
     }
 }
 
-/* An icon over a title, and how to go on at the foot; the mark stands larger. */
-static void draw_note(int y, const char *icon, const char *title, const char *note)
+/* An icon of the given size over a title, and how to go on at the foot. */
+static void draw_note(int y, int size, const char *icon, const char *title, const char *note)
 {
     bool mark = !strcmp(icon, UI_MASCOT) || !strcmp(icon, UI_ASLEEP);
-    int size = !strcmp(icon, UI_ASLEEP) ? 288 : mark ? 208 : 112, gap = mark ? 0 : 8; /* the sleeper is an icon, with an icon's margin */
+    int gap = mark ? 0 : 8; /* the sleeper is an icon, with an icon's margin */
     ui_text((struct ui_box){ 0, y, UI_W, size + 24 }, icon, size, UI_ICON, UI_CENTER, mark ? 0x11 : 0x33, 1);
     ui_text((struct ui_box){ 0, y + size + gap, UI_W, 72 }, title, sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
     ui_text((struct ui_box){ 0, UI_H - 200, UI_W, 72 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 1);
@@ -3364,8 +3364,8 @@ int ereaderos_off_screen(bool empty)
     int result = ui_open();
     if (result < 0) return result;
     ui_fill(SCREEN, 255);
-    if (empty) draw_note(560, UI_BATTERY_0, "Battery empty", "Charge it, then press power to start");
-    else draw_note(480, UI_MASCOT, "Powered off", "Press power to start");
+    if (empty) draw_note(560, 112, UI_BATTERY_0, "Battery empty", "Charge it, then press power to start");
+    else draw_note(480, 208, UI_MASCOT, "Powered off", "Press power to start");
     result = ui_show(SCREEN, UI_FLASH);
     ui_close();
     return result;
@@ -3458,13 +3458,12 @@ int ereaderos_sleep_screen(bool show)
         bool cover = list.shown && choice;
         if (cover) home_fill(); /* the book Home leads with */
         if (cover && choice == 1 && cover_style() != COVER_FRAMED) { draw_sleeping(&list.items[shelves.lead]); goto shown; }
-        int y = cover ? 1000 : 480;
         if (cover) {
             struct ui_box c = { UI_W / 2 - 270, 220, 540, 720 };
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
             draw_cover(c, at(list.items[shelves.lead].path), at(list.items[shelves.lead].title));
         }
-        draw_note(y, UI_ASLEEP, "Sleeping", "Press power to wake");
+        draw_note(cover ? 968 : 480, cover ? 160 : 288, UI_ASLEEP, "Sleeping", "Press power to wake");
     shown:;
     } else {
         memcpy(pixels, saved, bytes);
