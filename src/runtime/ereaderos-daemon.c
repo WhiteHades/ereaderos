@@ -634,9 +634,8 @@ static void on_confirm(void)
 {
     static unsigned checks;
     drain(d.confirm);
-    if (d.child[UI].pid && ereaderos_now_ms() - d.child[UI].started_ms > 10000) {
-        log_line("ereaderosd: trial boot healthy: %s",
-                 ereaderos_boot_confirm() ? "confirm failed" : "confirmed");
+    if (d.child[UI].pid && ereaderos_now_ms() - d.child[UI].started_ms > 10000 && !ereaderos_boot_confirm()) {
+        log_line("ereaderosd: trial boot healthy: confirmed");
         return;
     }
     if (++checks < 6) { arm(d.confirm, 10000, 0); return; }
@@ -679,6 +678,15 @@ int ereaderos_daemon_main(int argc, char **argv)
         log_line("ereaderosd: trial %s failed; the previous system runs", tried);
         (void)ereaderos_write_file(EREADEROS_RECOVERED, tried);
         (void)ereaderos_boot_env_update("ereaderos_trying=\n", false);
+    }
+    /* A system that stays but has lost its panel's waveform shows nothing, so
+     * the Kindle software starts instead, as Settings' own way back does;
+     * KUAL's Start ereaderOS returns. A trial goes back by itself. */
+    char why[256] = "";
+    if (!ereaderos_boot_is_trial() && ereaderos_read_file(EREADEROS_INCOMPLETE, why, sizeof why) > 0 && strstr(why, "no panel") &&
+        !ereaderos_boot_env_update("bootcmd=run loadfailed\n", false)) {
+        log_line("ereaderosd: no panel; starting the Kindle software");
+        power_down(false);
     }
     char value[16];
     if (ereaderos_config_get("idle_minutes", value, sizeof value) == 0)

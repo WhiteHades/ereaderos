@@ -19,6 +19,8 @@ int ereaderos_home_main(int argc, char **argv);
 int ereaderos_localsend_main(int argc, char **argv);
 
 uint64_t ereaderos_now_ms(void);
+/* CRC-32 as zlib and U-Boot compute it. */
+uint32_t ereaderos_crc32(const void *data, size_t length);
 void ereaderos_random(void *out, size_t size);
 /* One stable identity per Kindle, hashed from the SoC's fused unique ID: its
  * name, USB serial, MAC addresses, USB subnet and LocalSend fingerprint. */
@@ -48,6 +50,8 @@ int ereaderos_panel_portrait(int fd);
 /* A/B boot: the kernel command line names a trial slot until it is confirmed. */
 bool ereaderos_boot_is_trial(void);
 int ereaderos_boot_confirm(void);
+/* ereaderos-boot writes why here when a file the system needs is missing. */
+#define EREADEROS_INCOMPLETE EREADEROS_RUN "/incomplete"
 /* create: start an environment when none is saved; the assignments must then be complete. */
 int ereaderos_boot_env_update(const char *assignments, bool create);
 /* The whole environment as name=value lines; its length or -1. */

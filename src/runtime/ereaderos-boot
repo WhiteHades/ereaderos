@@ -1,10 +1,55 @@
 #!/bin/busybox sh
-# Loads the board drivers the initramfs left for the system, then turns the
-# panel to portrait and sets the light. ereaderosd starts after this returns.
+# Gives the kernel this Kindle's own screen waveform and radio calibration, loads
+# the board drivers the initramfs left for the system, then turns the panel to
+# portrait and sets the light. ereaderosd starts after this returns.
+#
+# Both files are read from the factory partitions, so a release carries neither
+# and every panel gets the waveform measured for it.
+firmware=/run/firmware factory=/tmp/factory
+wave=$firmware/imx/epdc/epdc_ED060KC4.fw radio=$firmware/brcm/brcmfmac43430-sdio.txt
+mkdir -p $firmware/imx/epdc $firmware/brcm $factory
+# Without one of them a trial must not become the system that stays.
+incomplete() { echo "ereaderos-boot: $1" | tee -a /run/ereaderos/incomplete > /dev/kmsg; }
+printf %s $firmware > /sys/module/firmware_class/parameters/path || incomplete "firmware path"
+
+# The first file the display driver would take becomes the waveform: each is read
+# once and at most 4 MiB, and ereaderosctl checks it by the driver's own rules,
+# because the driver cannot be offered a second one.
+stage() {
+    for file in "$@"; do
+        [ -f "$file" ] || continue
+        rm -f $wave.bad
+        case $file in
+            # A stream whose own check fails leaves a mark the pipe would hide.
+            *.gz) { zcat "$file" 2>/dev/null || : > $wave.bad; } | head -c 4194305 > $wave.new ;;
+            *) head -c 4194305 "$file" > $wave.new ;;
+        esac
+        [ ! -e $wave.bad ] && /usr/bin/ereaderosctl waveform $wave.new && mv $wave.new $wave && return
+        rm -f $wave.new $wave.bad
+    done
+    return 1
+}
+# The panel's own partition first, then the factory system's copy for this panel.
+if mount -t vfat -o ro /dev/mmcblk1p2 $factory; then
+    stage $factory/waveform_to_use/*.wrf.gz $factory/waveform_to_use/*.wrf
+    umount $factory
+fi
+if mount -t ext4 -o ro,noload /dev/mmcblk1p8 $factory; then
+    [ -f $wave ] || stage $factory/lib/firmware/imx/epdc/epdc_ED060KC4.fw $factory/lib/firmware/imx/epdc/epdc_default_wfm.fw
+    cp $factory/opt/brcm_4343w/wifi/nvram/nvram_wfo.txt $radio || rm -f $radio
+    umount $factory
+fi
+rmdir $factory
+# A calibration names the board and carries its power tables.
+for key in boardtype sromrev ccode pa2ga0 maxp2ga0; do
+    grep -q "^$key=[^[:space:]]" $radio 2>/dev/null || { incomplete "no radio calibration"; break; }
+done
+
 modprobe -a phy-mxs-usb max14656_charger_detector lm3695-backlight mxc_epdc 2>/dev/kmsg
 # The panel and backlight finish probing asynchronously after insmod returns.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     if /usr/bin/ereaderosctl panel 2>/dev/null; then
+        rm -f $wave # 3 MB the display driver now holds itself
         # The console lives on the serial port; on the panel its cursor blinks over the interface.
         # The prebuilt display module still needs the console at probe, so it is unbound here.
         for console in /sys/class/vtconsole/vtcon*; do
@@ -14,4 +59,4 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
     fi
     sleep 0.3
 done
-echo "ereaderos-boot: no panel" > /dev/kmsg
+incomplete "no panel"

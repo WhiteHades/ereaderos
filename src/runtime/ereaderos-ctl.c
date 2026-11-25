@@ -13,7 +13,8 @@
  *   screenshot               the visible screen as a PGM image on stdout
  *   time-sync [SERVER]       set the clock and the RTC from network time
  *   panel                    at boot: turn the panel to portrait, light as remembered
- *   probe                    what a new device's entry in ereaderos-device.c needs */
+ *   probe                    what a new device's entry in ereaderos-device.c needs
+ *   waveform FILE            succeed only for a whole screen waveform */
 #include "ereaderos.h"
 
 #include <dirent.h>
@@ -208,8 +209,76 @@ static int time_sync(const char *server)
     return 0;
 }
 
+/* The waveform's algorithm data, by the display driver's own rules
+ * (wbf_validate_acd): every entry and payload in range and summing right. */
+static uint8_t sum8(const uint8_t *p, size_t n) { uint8_t s = 0; while (n--) s += *p++; return s; }
+static uint32_t le24(const uint8_t *p) { return p[0] | p[1] << 8 | (uint32_t)p[2] << 16; }
+static bool acd_whole(const uint8_t *d, size_t size, size_t mc, size_t trc, uint32_t magic)
+{
+    size_t table = 4 * mc * trc;
+    if (table > size) return false;
+    for (size_t entry = 0; entry < table; entry += 4) {
+        uint32_t address = le24(d + entry);
+        if (!address) continue;
+        if (sum8(d + entry, 3) != d[entry + 3] || address < magic || address - magic > size - table) return false;
+        size_t head = table + (address - magic);
+        if (size - head < 4 || sum8(d + head, 3) != d[head + 3]) return false;
+        size_t np = d[head + 2];
+        if (np > (size - head - 4) / 4) return false;
+        for (size_t i = 1; i <= np; ++i) {
+            size_t at = head + 4 * i;
+            if (sum8(d + at, 3) != d[at + 3] || (address = le24(d + at)) < magic) return false;
+            size_t payload = table + (address - magic);
+            if (payload > size || size - payload < 3) return false;
+            size_t length = d[payload] | d[payload + 1] << 8;
+            if (!length || length > size - payload - 3 || sum8(d + payload, length + 2) != d[payload + length + 2]) return false;
+        }
+    }
+    return true;
+}
+
+/* Whether the display driver would take this waveform: the header's own sum,
+ * then every table, offset and algorithm entry it follows lying inside the file
+ * and summing right. The driver cannot be offered a second file, so a cut or
+ * foreign one fails here first and the next copy gets its turn. The rules are
+ * the driver's own (mxc_epdc_prepare_waveform, epdc_parse_awf_data). */
+static int waveform(const char *path)
+{
+    enum { MOST = 4 << 20, HEADER = 48, TABLE = 260 };
+    uint8_t *d = malloc(MOST + 1);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    size_t n = 0;
+    for (ssize_t got; d && fd >= 0 && n <= MOST && (got = read(fd, d + n, MOST + 1 - n)) > 0;) n += (size_t)got;
+    if (fd >= 0) close(fd);
+    bool ok = d && n >= 64 << 10 && n <= MOST;
+    uint8_t sum = ok ? sum8(d + 32, HEADER - 33) : 0;
+    size_t mc = ok ? d[37] + 1u : 0, trc = ok ? d[38] + 1u : 0, flags = ok ? d[39] : 0, xwia = ok ? le24(d + 28) : 0;
+    size_t at = HEADER + trc + 1, size = n - at;
+    ok = ok && sum == d[HEADER - 1] && flags <= 3 && at < n;
+    if (ok && flags) {
+        size_t entries = mc + (flags == 1 ? 2 : flags == 2 ? 2 + !!xwia : 3 + !!xwia);
+        uint64_t o[TABLE] = {};
+        ok = entries <= TABLE && 8 * entries <= size;
+        if (ok) {
+            const uint8_t *b = d + at;
+            size_t table = 8 * entries;
+            for (size_t i = 0; i < entries; ++i) memcpy(&o[i], b + 8 * i, 8);
+            for (size_t i = 0; ok && i < mc; ++i) ok = o[i] >= table && o[i] <= size;
+            uint64_t first = o[0], xwi = xwia ? o[mc + flags] : size, end = o[mc + 1], acd = o[mc + (flags == 3)];
+            uint64_t magic = o[mc + (flags == 3 ? 2 : 1)];
+            ok = ok && xwi >= first && xwi <= size;
+            if (ok && flags != 2) ok = o[mc] >= first && o[mc] <= end && end <= size && end - o[mc] == (uint64_t)mc * trc * 16;
+            if (ok && flags >= 2) ok = acd >= first && acd <= xwi && magic <= 0xffffffffu && acd_whole(b + acd, xwi - acd, mc, trc, (uint32_t)magic);
+            if (ok && flags == 3) ok = end == acd;
+        }
+    }
+    free(d);
+    return ok ? 0 : 1;
+}
+
 int ereaderos_ctl_main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "waveform")) return waveform(argv[2]);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "time-sync")) return time_sync(argc == 3 ? argv[2] : nullptr);
     if ((argc == 2 || argc == 3) && !strcmp(argv[1], "light")) return light(argc == 3 ? argv[2] : nullptr);
     if (argc == 2 && !strcmp(argv[1], "panel")) return panel();
@@ -235,7 +304,7 @@ int ereaderos_ctl_main(int argc, char **argv)
         return 0;
     }
     if (argc < 2) {
-        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot|time-sync [SERVER]|panel|probe\n", stderr);
+        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot|time-sync [SERVER]|panel|probe|waveform FILE\n", stderr);
         return 2;
     }
     char request[256] = "";

@@ -74,8 +74,9 @@ enum { ENV_OFFSET = 0x80000, ENV_SIZE = 0x2000 };
 #endif
 static const char env_device[] = EREADEROS_ENV_DEVICE;
 
-static uint32_t crc32_bytes(const uint8_t *data, size_t length)
+uint32_t ereaderos_crc32(const void *bytes, size_t length)
 {
+    const uint8_t *data = bytes;
     uint32_t crc = ~0U;
     while (length--) {
         crc ^= *data++;
@@ -135,7 +136,7 @@ ssize_t ereaderos_boot_env_read(char *text, size_t size)
     bool ok = pread(fd, env, sizeof env, ENV_OFFSET) == (ssize_t)sizeof env;
     close(fd);
     memcpy(&stored, env, 4);
-    if (!ok || crc32_bytes(env + 4, ENV_SIZE - 4) != stored) return -1;
+    if (!ok || ereaderos_crc32(env + 4, ENV_SIZE - 4) != stored) return -1;
     size_t used = 0;
     for (size_t at = 4; at < ENV_SIZE && env[at];) {
         size_t length = strnlen((const char *)env + at, ENV_SIZE - at);
@@ -176,7 +177,7 @@ int ereaderos_boot_env_update(const char *assignments, bool create)
     memcpy(&stored, env, 4);
     /* No saved environment yet (a Kindle as it left the factory): only a
      * caller that supplies the whole environment may start one. */
-    if (crc32_bytes(env + 4, ENV_SIZE - 4) != stored) {
+    if (ereaderos_crc32(env + 4, ENV_SIZE - 4) != stored) {
         if (!create) goto done;
         memset(env, 0, sizeof env);
     }
@@ -205,7 +206,7 @@ int ereaderos_boot_env_update(const char *assignments, bool create)
         }
         line += length + (line[length] == '\n');
     }
-    stored = crc32_bytes(next + 4, ENV_SIZE - 4);
+    stored = ereaderos_crc32(next + 4, ENV_SIZE - 4);
     memcpy(next, &stored, 4);
     result = !memcmp(next, env, sizeof env) ? 0 :
         pwrite(fd, next, sizeof next, ENV_OFFSET) == (ssize_t)sizeof next && !fsync(fd) ? 0 : -1;
@@ -215,11 +216,13 @@ done:
 }
 
 /* The trial pointed bootcmd back at the previous slot before it booted; a
- * healthy trial points it at itself so the next boot keeps it. */
+ * healthy trial points it at itself so the next boot keeps it. A system that
+ * could not get a file it needs (ereaderos-boot leaves EREADEROS_INCOMPLETE)
+ * never does, whoever asks. */
 int ereaderos_boot_confirm(void)
 {
     char slot[64], line[96];
-    if (!trial_slot(slot)) return -1;
+    if (!trial_slot(slot) || !access(EREADEROS_INCOMPLETE, F_OK)) return -1;
     snprintf(line, sizeof line, "bootcmd=run %s\nereaderos_trying=\n", slot);
     return ereaderos_boot_env_update(line, false);
 }

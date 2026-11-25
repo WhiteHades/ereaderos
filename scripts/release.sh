@@ -96,18 +96,13 @@ fakeroot -- bash -euo pipefail -c '
 work=$1 br=$2 root=$3 kernel=$4 release=$5 slot=$6
 tree=$work/system
 mkdir "$tree" && tar -xpf "$br/images/rootfs.tar" -C "$tree"
-# Board drivers and the panel waveform; the PMIC drivers load from the initramfs.
+# Board drivers; the PMIC drivers load from the initramfs.
 for module in "$kernel"/modules/*.ko; do
     case ${module##*/} in bd71827*|rtc-bd71827*) continue;; esac
     install -D -m 0644 "$module" "$tree/lib/modules/$release/${module##*/}"
 done
-install -D -m 0644 "$root/private/assets/kindle-paperwhite-4/firmware/epdc_ED060KC4.fw" \
-    "$tree/lib/firmware/imx/epdc/epdc_ED060KC4.fw"
 # The module index, so the kernel can load the vendor parts of a driver on demand.
 depmod -b "$tree" "$release"
-# The Wi-Fi radio calibration for this board, kept from the stock system.
-install -D -m 0644 "$root/private/assets/kindle-paperwhite-4/firmware/brcmfmac43430-sdio.txt" \
-    "$tree/lib/firmware/brcm/brcmfmac43430-sdio.txt"
 # Buildroot stamps its own git state here; the image names only its content.
 printf "NAME=ereaderOS\nID=ereaderos\nVERSION_ID=0.0.1\nBUILD_ID=%s\nPRETTY_NAME=\"ereaderOS 0.0.1 alpha\"\n" "$slot" > "$tree/usr/lib/os-release"
 chown -R 0:0 "$tree/lib/modules" "$tree/lib/firmware" "$tree/usr/lib/os-release"
