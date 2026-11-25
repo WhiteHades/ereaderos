@@ -28,7 +28,10 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   const idle = () => new Promise<void>((r) => ('requestIdleCallback' in window ? requestIdleCallback(() => r(), { timeout: 300 }) : setTimeout(r, 16)));
 
   // ---- drawing ----
+  let native = false; // the panel's own pixels, while the device is looked at closely
+  const drawn = () => screen.dispatchEvent(new Event('drawn'));
   const size = () => {
+    if (native) return [W, H];
     const w = Math.max(1, Math.round(screen.clientWidth * devicePixelRatio));
     const at = Math.min(w, W * 1.5); // drawn at the page's own pixels
     return [at, Math.round((at * H) / W)];
@@ -43,8 +46,9 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
         image = new ImageData(new Uint8ClampedArray(os.memory.buffer, at, canvas.width * canvas.height * 4) as Uint8ClampedArray<ArrayBuffer>, canvas.width, canvas.height);
       for (let i = 0; i < n * 4; i += 4) ctx.putImageData(image, 0, 0, boxes[i], boxes[i + 1], boxes[i + 2] - boxes[i], boxes[i + 3] - boxes[i + 1]);
     }
-    const level = os.live_light();
-    if (level !== light) { light = level; screen.style.setProperty('--dim', ((1 - level / 24) * 0.16).toFixed(3)); }
+    const level = os.live_light(), lit = level !== light;
+    if (lit) { light = level; screen.style.setProperty('--dim', ((1 - level / 24) * 0.16).toFixed(3)); }
+    if (n || lit) drawn();
     say();
   };
   const loaded = new Map<string, HTMLImageElement>();
@@ -57,6 +61,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     pictured = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    queueMicrotask(drawn);
     if (os!.live_dark()) { // as the panel does it
       ctx.globalCompositeOperation = 'difference';
       ctx.fillStyle = '#fff';
@@ -103,7 +108,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   const start = () => (ready ??= boot().catch(() => { ready = module = null; })); // the picture stays; the next touch tries again
   const fit = () => {
     const [w, h] = size();
-    if (!os || !screen.clientWidth || (canvas.width === w && canvas.height === h)) return;
+    if (!os || (!screen.clientWidth && !native) || (canvas.width === w && canvas.height === h)) return;
     canvas.width = w; canvas.height = h;
     image = null;
     os.live_size(w, h);
@@ -152,14 +157,17 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
 
   // ---- touch ----
   // A touch reaches the program as it lands and with every move, as the panel sends it; held means it was lifted to drag.
-  let down: { x: number; y: number; t: number } | null = null, id = -1, sent = false, held = false, lift = 0;
-  // A touch that stops short, as a second finger, the browser taking it or the device changing under it does.
+  let down: { x: number; y: number; t: number } | null = null, id = -1, sent = false, held = false, lift = 0, holder: HTMLElement | null = null;
+  // A touch that stops short, as a second finger, the browser taking it, the device changing under it or the closer look closing does.
   const cancel = () => {
     clearTimeout(lift);
     if (sent && os) { os.live_touch(3, 0, 0, performance.now()); flush(); }
+    if (holder?.hasPointerCapture(id)) holder.releasePointerCapture(id);
     down = null; id = -1; sent = held = false;
   };
-  const at = (e: PointerEvent) => {
+  // Where on the panel a pointer is: on the page's screen, its rectangle; the closer look brings its own.
+  type Spot = { x: number; y: number; t: number };
+  const at = (e: PointerEvent): Spot | null => {
     const r = screen.getBoundingClientRect();
     return { x: Math.round(Math.max(0, Math.min(W - 1, ((e.clientX - r.left) / r.width) * W))), y: Math.round(Math.max(0, Math.min(H - 1, ((e.clientY - r.top) / r.height) * H))), t: e.timeStamp };
   };
@@ -169,7 +177,8 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   };
   const read = (a: { x: number; y: number }, b: { x: number; y: number }) => {
     const r = reading!, dx = b.x - a.x, dy = b.y - a.y;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
+    if (a.y >= (H * 15) / 16 && -dy > 60 && -dy > Math.abs(dx)) leave(); // up from the bottom edge: Home, as on the device
+    else if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
       if (dx > 0 && a.x < 64) leave(); else if (r.book >= 0) void turn(r.page + (dx < 0 ? 1 : -1));
     } else if (r.menu) {
       if (a.y > H * 0.07 && a.y < H * 0.13) leave(); else void turn(r.page); // the menu's own row for Home
@@ -194,58 +203,63 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     reading = { book, page: 0, menu: false };
     void turn(book < 0 ? 0 : os!.live_page(book));
   };
-  screen.addEventListener('pointerdown', (e) => {
-    if (e.button) return;
-    if (down) { cancel(); return; } // a second finger ends the touch, as on the panel
-    if (!e.isPrimary) return;
-    void start();
-    const from = down = at(e);
-    id = e.pointerId;
-    screen.setPointerCapture(e.pointerId);
-    clearTimeout(lift);
-    sent = !!os && !off && !reading && !os.live_asleep();
-    if (sent) { os!.live_touch(0, from.x, from.y, from.t); flush(); } // the light's slider answers at once
-    lift = window.setTimeout(() => { // still for half a second: lifted, to be dragged
-      if (!os || off || reading || down !== from || os.live_asleep()) return;
-      held = true;
-      if (!sent) sent = true, os.live_touch(0, from.x, from.y, from.t);
-      os.live_lift(from.t + 510);
-      flush();
-    }, 500);
-  });
-  screen.addEventListener('pointermove', (e) => {
-    if (!down || e.pointerId !== id) return;
-    const to = at(e);
-    if (sent) { os!.live_touch(1, to.x, to.y, to.t); flush(); }
-    if (!held && (Math.abs(to.x - down.x) >= 40 || Math.abs(to.y - down.y) >= 40)) clearTimeout(lift); // as the device reads a still finger
-  });
-  screen.addEventListener('touchmove', (e) => { if (held) e.preventDefault(); }, { passive: false });
-  screen.addEventListener('contextmenu', (e) => e.preventDefault());
-  screen.addEventListener('pointerup', async (e) => {
-    if (e.pointerId !== id) return;
-    const from = down;
-    clearTimeout(lift);
-    down = null; id = -1;
-    if (!from) return;
-    const to = at(e);
-    if (!os) await start(); // the first touch may come before the program
-    try { tap(to.x, to.y, to.t, from, from.t); } catch { again(); } // a program that failed starts over
-  });
-  screen.addEventListener('pointercancel', (e) => { if (e.pointerId === id) cancel(); });
-  screen.addEventListener('lostpointercapture', (e) => { if (e.pointerId === id) cancel(); }); // the screen moved, as a closer look closing does
-  screen.addEventListener('keydown', async (e) => {
-    const n = Number(e.key);
-    const keys: Record<string, () => void> = {
-      ArrowRight: () => tap(300, 700, undefined, { x: 760, y: 700 }), ArrowLeft: () => tap(760, 700, undefined, { x: 300, y: 700 }),
-      ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => (os?.live_asleep() ? press() : reading ? leave() : tap(os ? os.live_place(0) : 536, LINE)), p: press,
-    };
-    const act = n >= 1 && n <= 5 ? () => { if (!reading) tap(196 + (n - 1) * 169, LINE); } : keys[e.key]; // the bar's slots, left to right
-    if (!act) return;
-    e.preventDefault();
-    cancel();
-    await start();
-    act();
-  });
+  const bind = (el: HTMLElement, where: (e: PointerEvent, held: boolean) => Spot | null) => {
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button) return;
+      if (down) { cancel(); return; } // a second finger ends the touch, as on the panel
+      const spot = e.isPrimary ? where(e, false) : null;
+      if (!spot) return; // not on the panel: the surface's own, as turning the device is
+      e.stopPropagation();
+      void start();
+      const from = down = spot;
+      id = e.pointerId;
+      (holder = el).setPointerCapture(e.pointerId);
+      clearTimeout(lift);
+      sent = !!os && !off && !reading && !os.live_asleep();
+      if (sent) { os!.live_touch(0, from.x, from.y, from.t); flush(); } // the light's slider answers at once
+      lift = window.setTimeout(() => { // still for half a second: lifted, to be dragged
+        if (!os || off || reading || down !== from || os.live_asleep()) return;
+        held = true;
+        if (!sent) sent = true, os.live_touch(0, from.x, from.y, from.t);
+        os.live_lift(from.t + 510);
+        flush();
+      }, 500);
+    }, { capture: true });
+    el.addEventListener('pointermove', (e) => {
+      if (!down || e.pointerId !== id) return;
+      const to = where(e, true)!;
+      if (sent) { os!.live_touch(1, to.x, to.y, to.t); flush(); }
+      if (!held && (Math.abs(to.x - down.x) >= 40 || Math.abs(to.y - down.y) >= 40)) clearTimeout(lift); // as the device reads a still finger
+    });
+    el.addEventListener('touchmove', (e) => { if (held) e.preventDefault(); }, { passive: false });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+    el.addEventListener('pointerup', async (e) => {
+      if (e.pointerId !== id) return;
+      const from = down;
+      clearTimeout(lift);
+      down = null; id = -1;
+      if (!from) return;
+      const to = where(e, true)!;
+      if (!os) await start(); // the first touch may come before the program
+      try { tap(to.x, to.y, to.t, from, from.t); } catch { again(); } // a program that failed starts over
+    });
+    el.addEventListener('pointercancel', (e) => { if (e.pointerId === id) cancel(); });
+    el.addEventListener('lostpointercapture', (e) => { if (e.pointerId === id) cancel(); }); // the surface moved, as a closer look closing does
+    el.addEventListener('keydown', async (e) => {
+      const n = Number(e.key);
+      const keys: Record<string, () => void> = {
+        ArrowRight: () => tap(300, 700, undefined, { x: 760, y: 700 }), ArrowLeft: () => tap(760, 700, undefined, { x: 300, y: 700 }),
+        ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => (os?.live_asleep() ? press() : reading ? leave() : tap(os ? os.live_place(0) : 536, LINE)), p: press,
+      };
+      const act = n >= 1 && n <= 5 ? () => { if (!reading) tap(196 + (n - 1) * 169, LINE); } : keys[e.key]; // the bar's slots, left to right
+      if (!act) return;
+      e.preventDefault();
+      cancel();
+      await start();
+      act();
+    });
+  };
+  bind(screen, at);
   power.addEventListener('click', async () => { if (!os) await start(); press(); });
 
   const data = (navigator as { connection?: { saveData?: boolean } }).connection;
@@ -264,7 +278,9 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     Settings: () => place('Settings'), LocalSend: () => [...place('Settings'), [322, 345]],
   };
   return {
-    /** Opens a book by its number, for those who do not point. */
+    canvas, bind, press, cancel,
+    /** Draws at the panel's own pixels while the device is looked at closely. */
+    crisp(on: boolean) { native = on; if (os) fit(); },
     async open(book: number) {
       cancel();
       await start();
