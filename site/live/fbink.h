@@ -27,5 +27,6 @@ int fbink_add_ot_font(const char *path, int style);
 int fbink_free_ot_fonts(void);
 uint8_t *fbink_get_fb_pointer(int fd, size_t *size);
 int fbink_print_ot(int fd, const char *text, const FBInkOTConfig *o, const FBInkConfig *c, FBInkOTFit *fit);
+static inline int fbink_update_pen_colors(const FBInkConfig *) { return 0; } /* text takes its own gray here */
 int fbink_refresh(int fd, uint32_t top, uint32_t left, uint32_t width, uint32_t height, const FBInkConfig *c);
 int fbink_wait_for_complete(int fd, uint32_t marker);
