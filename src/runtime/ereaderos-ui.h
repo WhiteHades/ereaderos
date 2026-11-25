@@ -16,8 +16,9 @@ enum ui_align : uint8_t { UI_LEFT, UI_CENTER, UI_RIGHT };
 /* FAST: black and white, not awaited. CLEAN: grayscale, awaited. SETTLE: CLEAN, not awaited. FLASH: clears ghosts. */
 enum ui_wave : uint8_t { UI_FAST, UI_SETTLE, UI_CLEAN, UI_FLASH };
 /* HOLD: a contact kept still for half a second, reported on release. */
-enum ui_gesture : uint8_t { UI_NONE, UI_TAP, UI_HOLD, UI_LEFT_SWIPE, UI_RIGHT_SWIPE, UI_DOWN_SWIPE, UI_UP_SWIPE };
-struct ui_touch { enum ui_gesture gesture; int x, y; };
+enum ui_gesture : uint8_t { UI_NONE, UI_TAP, UI_HOLD, UI_LEFT_SWIPE, UI_RIGHT_SWIPE, UI_DOWN_SWIPE, UI_UP_SWIPE, UI_LIFT, UI_DRAG };
+/* Where a contact began, and where it is now. */
+struct ui_touch { enum ui_gesture gesture; int x, y, to_x, to_y; };
 
 /* The icons are drawn for ereaderOS: tools/icons makes this font of only these
  * glyphs, with the line metrics of Noto Sans, so an icon is centred on the
@@ -39,6 +40,10 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 #define UI_GEAR "\ue154"
 #define UI_SEARCH "\ue151"
 #define UI_LIST "\ue1d9"
+#define UI_RECEIVE "\ue0b2"
+#define UI_UPDATE "\ue145"
+#define UI_CLOCK "\ue087"
+#define UI_GRIP "\ue0eb"
 #define UI_NEXT "\ue06f"
 #define UI_BACK "\ue06e"
 #define UI_DOWN "\ue06d"
@@ -56,6 +61,8 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 #define UI_SHIFT "\ue1e4"
 /* A battery's level in tenths, from this one, empty, to the tenth after it, full; then the same while it charges. */
 #define UI_BATTERY_0 "\uf010"
+/* The ribbon of the book being read, filled in tenths. */
+#define UI_RIBBON_0 "\uf026"
 
 int ui_open(void);
 /* No app has the screen: a reader that crashed in night mode left the panel inverting. */
@@ -66,6 +73,8 @@ void ui_night(bool on);
 void ui_contrast(bool on);
 void ui_close(void);
 bool ui_inside(struct ui_box box, int x, int y);
+/* Nothing is drawn from this row down; text ends at a whole line. */
+void ui_clip(int bottom);
 void ui_fill(struct ui_box box, uint8_t gray);
 /* A rounded rectangle; a radius of half the height gives a pill or a disc. */
 void ui_round(struct ui_box box, int radius, uint8_t gray);
@@ -85,4 +94,6 @@ uint8_t *ui_pixels(size_t *bytes);
 /* The touch panel, opened non-blocking; feed it every event read. */
 int ui_input_open(void);
 bool ui_input_feed(const struct input_event *event, struct ui_touch *touch);
+/* A still contact lifts what is under it: the milliseconds until then, 0 when it does now, -1 without one. */
+int ui_input_lift(int64_t now_us, struct ui_touch *touch);
 #endif

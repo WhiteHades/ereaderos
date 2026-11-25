@@ -6,6 +6,7 @@
  *   tap X Y                  one touch at screen pixels, sent to every reader
  *   hold X Y                 one touch held still for 0.8 s
  *   swipe X Y TO_X TO_Y      one contact moved across the screen
+ *   drag X Y TO_X TO_Y       the same after it was held still for 0.7 s
  *   light [LEVEL]            the reading light, 0 to 24; prints the level
  *   idme NAME                print one field of the factory data
  *   boot-env [--create] FILE apply name=value lines to the U-Boot environment;
@@ -47,7 +48,7 @@ static int touch_device(void)
 }
 
 /* One contact from (x, y) to (to_x, to_y) in eight moves; a tap does not move. */
-static int gesture(int x, int y, int to_x, int to_y, unsigned hold_us)
+static int gesture(int x, int y, int to_x, int to_y, unsigned hold_us, unsigned lift_us)
 {
     int fd = touch_device();
     if (fd < 0) { perror("ereaderosctl: touch device"); return 1; }
@@ -60,6 +61,7 @@ static int gesture(int x, int y, int to_x, int to_y, unsigned hold_us)
         { .type = EV_SYN, .code = SYN_REPORT },
     };
     bool ok = write(fd, e, sizeof e) == (ssize_t)sizeof e;
+    usleep(lift_us);
     for (int step = 1; step <= 8 && (x != to_x || y != to_y); ++step) {
         const struct input_event move[] = {
             { .type = EV_ABS, .code = ABS_MT_POSITION_X, .value = x + (to_x - x) * step / 8 },
@@ -284,10 +286,10 @@ int ereaderos_ctl_main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "panel")) return panel();
     if (argc == 2 && !strcmp(argv[1], "probe")) return probe();
     if (argc == 2 && !strcmp(argv[1], "screenshot")) return screenshot();
-    if (argc == 4 && !strcmp(argv[1], "tap")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 60000);
-    if (argc == 4 && !strcmp(argv[1], "hold")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 800000);
-    if (argc == 6 && !strcmp(argv[1], "swipe"))
-        return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), 60000);
+    if (argc == 4 && !strcmp(argv[1], "tap")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 60000, 0);
+    if (argc == 4 && !strcmp(argv[1], "hold")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 800000, 0);
+    if (argc == 6 && (!strcmp(argv[1], "swipe") || !strcmp(argv[1], "drag")))
+        return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[4]), atoi(argv[5]), 60000, argv[1][0] == 'd' ? 700000 : 0);
     if (argc == 3 && !strcmp(argv[1], "idme")) {
         char value[256];
         if (ereaderos_idme_get(argv[2], value, sizeof value)) return 1;
