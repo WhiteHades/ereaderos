@@ -2588,7 +2588,7 @@ static void discover_read(void)
     discover.state[strcspn(discover.state, "\n")] = '\0';
     if (!strstr(discover.state, " found")) return;
     static char list[24 * 620];
-    discover.n = 0, discover.page = 0;
+    discover.n = 0;
     if (ereaderos_read_file(FOUND "list", list, sizeof list) < 0) return;
     for (char *line = list, *next; *line && discover.n < 24; line = next) {
         next = line + strcspn(line, "\n");
@@ -2648,7 +2648,7 @@ static void on_discover(struct ui_touch t)
         if (k == 2 && *discover.query) {
             char *argv[] = { "ereaderos-discover", "search", discover.query, nullptr };
             snprintf(discover.state, sizeof discover.state, "searching");
-            discover.typing = false, discover.n = 0, discover.getting = SIZE_MAX;
+            discover.typing = false, discover.n = 0, discover.page = 0, discover.getting = SIZE_MAX;
             if (!discover_run(argv)) discover_read(); /* no worker (the site's demo): what is there already */
             draw(BELOW);
         } else if (k) draw(BELOW);
@@ -2684,6 +2684,14 @@ static void discover_ended(void)
         return;
     }
     if (panel == DISCOVER && !sheet && !dialog) draw(BELOW);
+}
+
+/* The books, shown the moment the list lands; their covers come with the worker's end. */
+static void discover_found(void)
+{
+    if (discover.job < 0) return;
+    discover_read();
+    if (strstr(discover.state, " found") && panel == DISCOVER && !discover.typing && !sheet && !dialog) draw(BELOW);
 }
 
 /* Progress, drawn when it moves on by a tenth, so the page does not flash on every block. */
@@ -3618,7 +3626,7 @@ int ereaderos_home_main(int, char **)
                         const struct inotify_event *ev = (const struct inotify_event *)e;
                         if (ev->len && !strcmp(ev->name, "localsend-ask")) asking = !(ev->mask & IN_DELETE);
                         if (ev->len && !strcmp(ev->name, "saved") && !(ev->mask & IN_DELETE)) saved = true;
-                        if (ev->len && !strcmp(ev->name, "state") && discover.getting != SIZE_MAX) discover_progress();
+                        if (ev->len && !strcmp(ev->name, "state")) discover.getting != SIZE_MAX ? discover_progress() : discover_found();
                     }
                 if (saved) { /* the reader just left has saved: Home shows its progress as saved */
                     (void)unlink(EREADEROS_RUN "/saved");

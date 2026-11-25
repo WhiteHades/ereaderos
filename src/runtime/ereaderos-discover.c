@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <linux/fs.h> /* RENAME_NOREPLACE */
 #include <time.h>
 #include <unistd.h>
@@ -126,7 +127,7 @@ static int search(const char *words)
     state("searching");
     char *page = fetch(url, 1 << 21, &size);
     if (!page) { state("failed %s", "Standard Ebooks could not be reached"); return 1; }
-    char list[RESULTS * 700] = "";
+    char list[RESULTS * 700] = "", jpgs[RESULTS][400];
     size_t used = 0, found = 0;
     for (char *p = page; found < RESULTS && (p = strstr(p, "typeof=\"schema:Book\" about=\""));) {
         char id[200], title[200] = "", author[200] = "", jpg[400] = "", path[64];
@@ -144,13 +145,26 @@ static int search(const char *words)
         if (!*title || strncmp(id, "/ebooks/", 8)) continue;
         snprintf(path, sizeof path, HERE "%zu.gray", found);
         (void)unlink(path); /* no cover is better than the last search's */
-        if (*jpg) (void)cover(jpg, path);
+        memcpy(jpgs[found], jpg, sizeof jpg);
         used += (size_t)snprintf(list + used, sizeof list - used, "%s\t%s\t%s\n", id, title, author);
         ++found;
     }
     free(page);
     (void)ereaderos_write_file(HERE "list", list);
-    state("%zu found", found);
+    state("%zu found", found); /* the books show at once; their covers follow */
+    /* The covers over six connections at once, as a browser opens them: each waits on the server far
+     * longer than on the wire, so six together take a sixth of the time. Home redraws when this ends. */
+    enum { LANES = 6 };
+    for (int lane = 0; lane < LANES; ++lane)
+        if (!fork()) {
+            for (size_t i = (size_t)lane; i < found; i += LANES) {
+                char path[64];
+                snprintf(path, sizeof path, HERE "%zu.gray", i);
+                if (*jpgs[i]) (void)cover(jpgs[i], path);
+            }
+            _exit(0);
+        }
+    while (wait(nullptr) > 0) {}
     return 0;
 }
 
