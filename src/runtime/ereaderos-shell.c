@@ -1089,9 +1089,14 @@ static struct { char path[4096]; uint8_t format; } current;
 /* Seven things on it: search, the five places, the book being read. */
 enum { SEEK, FIRST_PLACE, THE_BOOK = FIRST_PLACE + TABS, SLOTS };
 static constexpr struct ui_box DOCK = { 24, UI_H - 144, UI_W - 48, 128 };
-static int slot_at(int x) { return x < SIDE ? SEEK : x >= UI_W - SIDE ? THE_BOOK : FIRST_PLACE + ((x - SIDE) / TAB < TABS ? (x - SIDE) / TAB : TABS - 1); }
+/* The book being read may stand in the middle of the line; the place there moves to its end. */
+enum { MIDDLE = FIRST_PLACE + TABS / 2 };
+static bool book_middle(void) { return setting("book_middle", 0) && *current.path && !page_back; }
+static int swapped(int slot) { return !book_middle() ? slot : slot == MIDDLE ? THE_BOOK : slot == THE_BOOK ? MIDDLE : slot; }
+static int slot_at(int x) { return swapped(x < SIDE ? SEEK : x >= UI_W - SIDE ? THE_BOOK : FIRST_PLACE + ((x - SIDE) / TAB < TABS ? (x - SIDE) / TAB : TABS - 1)); }
 static struct ui_box slot_box(int slot, struct ui_box in)
 {
+    slot = swapped(slot);
     if (slot == SEEK) return (struct ui_box){ in.x, in.y, SIDE - in.x, in.h };
     if (slot == THE_BOOK) return (struct ui_box){ UI_W - SIDE, in.y, SIDE - in.x, in.h };
     return (struct ui_box){ SIDE + (slot - FIRST_PLACE) * TAB, in.y, TAB, in.h };
@@ -1100,7 +1105,8 @@ static struct ui_box slot_box(int slot, struct ui_box in)
 static void draw_current(struct ui_box in)
 {
     int h = in.h > 80 ? 72 : 52, w = h * 3 / 4;
-    if (*current.path) draw_cover((struct ui_box){ UI_W - M - w, in.y + (in.h - h) / 2, w, h }, current.path, "");
+    struct ui_box at = slot_box(THE_BOOK, in);
+    if (*current.path) draw_cover((struct ui_box){ book_middle() ? at.x + (at.w - w) / 2 : UI_W - M - w, in.y + (in.h - h) / 2, w, h }, current.path, "");
 }
 
 static void draw_slots(struct ui_box in, bool words)
@@ -1109,9 +1115,10 @@ static void draw_slots(struct ui_box in, bool words)
     draw_current(in);
     ui_text((struct ui_box){ M - 4, in.y, 72, in.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
     for (int i = 0; i < TABS; ++i) {
-        bool here = tab_at(i) == tab;
-        if (words) ui_text(slot_box(FIRST_PLACE + i, in), tab_names[tab_at(i)], px, here ? UI_BOLD : UI_REGULAR, UI_CENTER, here ? 0 : 0x66, 1);
-        else ui_text(slot_box(FIRST_PLACE + i, in), tab_icons[tab_at(i)], sz.icon, UI_ICON, UI_CENTER, here ? 0 : 0x77, 1);
+        bool here = tab_at(i) == tab, end = book_middle() && FIRST_PLACE + i == MIDDLE; /* at the end, it keeps the margin as the book does */
+        struct ui_box at = end ? (struct ui_box){ UI_W - M - 200, in.y, 200, in.h } : slot_box(FIRST_PLACE + i, in);
+        if (words) ui_text(at, tab_names[tab_at(i)], px, here ? UI_BOLD : UI_REGULAR, end ? UI_RIGHT : UI_CENTER, here ? 0 : 0x66, 1);
+        else ui_text(at, tab_icons[tab_at(i)], sz.icon, UI_ICON, end ? UI_RIGHT : UI_CENTER, here ? 0 : 0x77, 1);
     }
 }
 
@@ -1668,7 +1675,7 @@ static bool cover_ready(const char *book)
 enum act : uint8_t {
     SECTION, INFO, TEXT_SIZE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN,
     WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
-    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN, RESET_ORDER, LIBRARY_VIEW, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, /* switches, from Wi-Fi's on */
+    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN, BOOK_SPOT, RESET_ORDER, LIBRARY_VIEW, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, /* switches, from Wi-Fi's on */
 };
 struct entry { const char *name, *icon; enum act act; uint8_t arg; char value[48]; };
 static bool is_switch(enum act a) { return a >= WIFI_SWITCH; }
@@ -1778,12 +1785,13 @@ static size_t settings_entries(struct entry e[18])
         ROW_OF("Look", SECTION);
         ROW_OF("Text size", TEXT_SIZE, "%s", size_names[setting("interface_size", 0) % 3]);
         ROW_OF("High contrast", CONTRAST, "%s", setting("contrast", 0) ? "On" : "Off");
-        ROW_OF("Bottom line", LINE_OPEN, "%s", line_names[line]);
+        ROW_OF("Bottom bar", LINE_OPEN, "%s", line_names[line]);
+        ROW_OF("Book in the bottom bar", BOOK_SPOT, "%s", setting("book_middle", 0) ? "In the middle" : "At the end");
         ROW_OF("Library", LIBRARY_VIEW, "%s", grid ? "Covers" : "List");
         ROW_OF("Order", SECTION);
         ROW_OF("Arrange Home", HOME_BLOCKS);
         ROW_OF("Places and controls", RESET_ORDER, "%s", !strcmp(layouts[TAB_ORDER].now, layouts[TAB_ORDER].own) && !strcmp(layouts[CONTROLS].now, layouts[CONTROLS].own) ? "Hold and drag" : "Reset");
-        ROW_OF("Status bar", SECTION);
+        ROW_OF("Top bar", SECTION);
         ROW_OF("Date", SHOW_DATE, "%s", setting("show_date", 1) ? "On" : "Off");
         ROW_OF("Battery percentage", SHOW_PERCENT, "%s", setting("show_percent", 1) ? "On" : "Off");
         ROW_OF("Asleep", SECTION);
@@ -2023,10 +2031,14 @@ static void draw_line_card(struct ui_box c, enum line style)
     ui_round((struct ui_box){ x + side, c.y + side, w / 3, w * 4 / 9 }, 6, 0xaa);
     for (int i = 0; i < 3; ++i) ui_round((struct ui_box){ x + side + w / 3 + 14, c.y + side + 8 + i * 26, w / 2 - 20 * i - 20, 8 }, 4, i ? 0xcc : 0x88);
     for (int i = 0; i < 4; ++i) ui_round((struct ui_box){ x + side + i * (w - 2 * side + 8) / 4, c.y + side + w * 4 / 9 + 24, (w - 2 * side) / 4 - 8, w / 3 - 10 }, 5, 0xcc);
-    for (int i = 0; i < TABS && style < STRIP; ++i) {
-        int sx = x + side + i * (w - 2 * side) / TABS, sw = (w - 2 * side) / TABS;
-        if (style == WORDS) ui_round((struct ui_box){ sx + 8, foot + 12, sw - 16, 8 }, 4, i == 2 ? 0 : 0xaa);
-        else ui_frame((struct ui_box){ sx + sw / 2 - 12, foot + 4, 24, 24 }, 3, 7, i == 2 ? 0 : 0xaa);
+    bool middle = setting("book_middle", 0);
+    for (int i = -1; i <= TABS && style < STRIP; ++i) { /* search, five places and the book, where the reader put it: the bar as it is */
+        int sw = (w - 2 * side) / (TABS + 2), sx = x + side + (i + 1) * sw;
+        if (i < 0) { ui_frame((struct ui_box){ sx + sw / 2 - 11, foot + 3, 22, 22 }, 3, 11, 0x77); continue; } /* a ring for the search mark */
+        if (i == (middle ? 2 : TABS)) { ui_round((struct ui_box){ sx + sw / 2 - 10, foot, 20, 28 }, 3, 0x88); continue; }
+        bool home = i == (middle ? TABS : 2);
+        if (style == WORDS) ui_round((struct ui_box){ sx + 6, foot + 12, sw - 12, 8 }, 4, home ? 0 : 0xaa);
+        else ui_frame((struct ui_box){ sx + sw / 2 - 12, foot + 4, 24, 24 }, 3, 7, home ? 0 : 0xaa);
     }
     if (style == STRIP) ui_round((struct ui_box){ x + w / 2 - 34, foot + 14, 68, 6 }, 3, 0x77);
     if (style == MASCOT) ui_text((struct ui_box){ x, foot - 20, w, 44 }, UI_MASCOT, sz.small, UI_ICON, UI_CENTER, 0, 1);
@@ -2065,7 +2077,7 @@ static void draw_panel(void)
         return;
     }
     if (panel == LINE_STYLE) {
-        draw_title("Bottom line", "Personalize", nullptr);
+        draw_title("Bottom bar", "Personalize", nullptr);
         for (int i = 0; i < LINES; ++i) draw_line_card(line_card(i), (enum line)i);
         return;
     }
@@ -2657,6 +2669,7 @@ static void on_settings(struct ui_touch t)
         case HOME_BLOCKS: arrange(); return;
         case PERSONAL_OPEN: settings_page = PERSONAL_PAGE; break;
         case LINE_OPEN: panel = LINE_STYLE; break;
+        case BOOK_SPOT: set_setting("book_middle", !setting("book_middle", 0)); draw(SCREEN); return;
         case RESET_ORDER:
             for (int o = TAB_ORDER; o <= CONTROLS; ++o) (void)ereaderos_config_set(layouts[o].key, layouts[o].own);
             layouts_read();

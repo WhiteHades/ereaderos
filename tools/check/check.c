@@ -200,7 +200,7 @@ static void check_text(const struct shown *s)
     /* Words: plain, quiet, sentence case. */
     if (strchr(s->text, '!')) fail("wording", "\"%s\" shouts", s->text);
     if (strstr(s->text, "—") || strstr(s->text, "  ") || strstr(s->text, "→")) fail("wording", "\"%s\" has a dash, an arrow or two spaces", s->text);
-    static const char *const heavy[] = { "please", "Please", "simply", "Oops", "Sorry", "successfully", "in order to", "Are you sure" };
+    static const char *const heavy[] = { "please", "Please", "simply", "Oops", "Sorry", "successfully", "in order to", "Are you sure", "Bottom line", "Status bar", "on the line" };
     for (size_t i = 0; i < sizeof heavy / sizeof *heavy; ++i) if (strstr(s->text, heavy[i])) fail("wording", "\"%s\" says \"%s\"", s->text, heavy[i]);
     if (from_books(s->text) || strlen(s->text) < 3) return;
     static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Files", "Apps", "Settings", "UTC", "EPUB",
@@ -415,6 +415,9 @@ int main(int argc, char **argv)
             start_over(), shot();
             go(LIBRARY_TAB), shot();
             tap_at(60, 1400), key("mobu"), shot();
+            start_over(), go(SETTINGS), tap("Personalize"), shot();
+            tap("Bottom bar"), shot();
+            tap("Personalize"), tap("Book in the bottom bar"), tap("Settings"), tap_at(UI_W - 50, 1400), shot();
         }
         host_exit(0);
     }
