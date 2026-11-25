@@ -2343,11 +2343,14 @@ static void delete_book(const struct item *it)
     snprintf(sidecar, sizeof sidecar, "%.*s.sdr", (int)(ext - path - 1), path);
     (void)unlink(path);
     if (!strcmp(path, current.path)) *current.path = '\0';
-    snprintf(own, sizeof own, "%s/metadata.%s.lua", sidecar, ext), (void)unlink(own);
-    snprintf(own, sizeof own, "%s/metadata.%s.lua.old", sidecar, ext), (void)unlink(own);
-    bool others = false;
+    const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    for (int old = 0; old < 2; ++old) { /* KOReader's name, and the one it used before: Book.sdr/Book.pdf.lua */
+        snprintf(own, sizeof own, "%s/metadata.%s.lua%s", sidecar, ext, old ? ".old" : ""), (void)unlink(own);
+        snprintf(own, sizeof own, "%s/%s.lua%s", sidecar, name, old ? ".old" : ""), (void)unlink(own);
+    }
+    bool others = false; /* any book's settings left, under either name */
     DIR *d = opendir(sidecar);
-    for (struct dirent *e; d && (e = readdir(d));) others |= !strncmp(e->d_name, "metadata.", 9);
+    for (struct dirent *e; d && (e = readdir(d));) others |= strstr(e->d_name, ".lua") != nullptr;
     if (d) closedir(d);
     if (!others) (void)nftw(sidecar, forget, 8, FTW_DEPTH | FTW_PHYS);
 }
