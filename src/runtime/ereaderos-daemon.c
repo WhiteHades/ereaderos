@@ -482,31 +482,33 @@ static bool cover_closed(void)
 }
 
 /* The interface holds still while the sleep screen is up, so nothing draws over it: Home's group, then every
- * running child of Home in any group (a reader resuming before it rejoins). Only those it stopped go on after. */
+ * running process of Home's session in any group (a reader resuming, or left behind when Home ended). Each is
+ * held by a pidfd, so only the very process stopped is continued, and only those it stopped. */
 static void hold_ui(bool still)
 {
-    static struct { pid_t pid; unsigned long long since; } held[8];
+    static int held[64];
     static size_t held_n;
     pid_t home = d.child[UI].pid;
     if (!still) {
         if (home) kill(-home, SIGCONT);
-        unsigned long long now;
-        for (size_t i = 0; i < held_n; ++i) if (ereaderos_process(held[i].pid, &now) && now == held[i].since) kill(held[i].pid, SIGCONT);
+        for (size_t i = 0; i < held_n; ++i) (void)syscall(424 /* pidfd_send_signal */, held[i], SIGCONT, nullptr, 0), close(held[i]);
         held_n = 0;
         return;
     }
     if (!home) return;
     kill(-home, SIGSTOP);
     DIR *proc = opendir("/proc");
-    for (struct dirent *e; proc && (e = readdir(proc)) && held_n < 8;) {
+    for (struct dirent *e; proc && (e = readdir(proc)) && held_n < sizeof held / sizeof *held;) {
         char path[64], stat[256], *at;
         pid_t pid = (pid_t)atoi(e->d_name);
         snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
-        if (pid <= 1 || ereaderos_read_file(path, stat, sizeof stat) <= 0 || !(at = strrchr(stat, ')'))) continue;
+        if (pid <= 1 || pid == home || ereaderos_read_file(path, stat, sizeof stat) <= 0 || !(at = strrchr(stat, ')'))) continue;
+        int session = 0;
         char state = at[2];
-        if (atoi(at + 4) != home || state == 'T' || state == 't' || state == 'Z') continue; /* a parked reader stays parked */
-        unsigned long long since;
-        if (ereaderos_process(pid, &since) && !kill(pid, SIGSTOP)) held[held_n].pid = pid, held[held_n++].since = since;
+        if (sscanf(at + 4, "%*d %*d %d", &session) != 1 || session != home || state == 'T' || state == 't' || state == 'Z') continue;
+        int fd = (int)syscall(434 /* pidfd_open */, pid, 0); /* the process itself, from here on */
+        if (fd >= 0 && !syscall(424, fd, SIGSTOP, nullptr, 0)) held[held_n++] = fd;
+        else if (fd >= 0) close(fd);
     }
     if (proc) closedir(proc);
 }
