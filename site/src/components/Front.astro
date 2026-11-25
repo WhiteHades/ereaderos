@@ -77,7 +77,6 @@ const facts = [
           <i class="hold" aria-hidden="true"></i>
         </div>
         <button class="power" type="button" aria-label="Power" data-power></button>
-        <div class="glare"></div>
       </div></div>
       <p class="hint" role="status" data-hint></p>
       <p class="unseen" role="status" data-aloud></p>
@@ -128,21 +127,18 @@ const facts = [
 
 <dialog class="viewer" aria-label="ereaderOS on a Kindle Paperwhite">
   <div class="stage">
-    <div class="device">
-      <i style="--z: -4"></i><i style="--z: -3"></i><i style="--z: -2"></i><i style="--z: -1"></i>
-    </div>
+    <div class="model" tabindex="0" role="application" aria-label="ereaderOS on a Kindle Paperwhite, running. Drag its body or press Shift and an arrow to turn it. Touch its screen to use it; keys 1 to 5 open the five places, the arrows turn pages, h is Home and p is power."></div>
   </div>
   <form method="dialog"><button class="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></form>
 </dialog>
 
 <script>
   import { live } from '../scripts/live';
-  // The device opens into a dialog, where it follows the pointer on a spring a
-  // little under critical damping and stops drawing once it rests. Over its
-  // screen it lies flat, to be used. With reduced motion it stays still.
+  // The device opens into a dialog as a model of the real one, to turn and to use. Its three.js
+  // loads only then. Without WebGL the flat device opens there instead.
   const pick = <T extends HTMLElement>(of: string) => document.querySelector<T>(of)!;
-  const dialog = pick<HTMLDialogElement>('.viewer'), device = pick('.viewer .device'), seat = pick('.seat');
-  const face = pick('[data-device]'), screen = pick('[data-screen]'), glare = pick('.glare'), hint = pick('[data-hint]');
+  const dialog = pick<HTMLDialogElement>('.viewer'), host = pick('.viewer .model'), seat = pick('.seat');
+  const face = pick('[data-device]'), screen = pick('[data-screen]'), hint = pick('[data-hint]');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const kindle = live(screen, pick<HTMLButtonElement>('[data-power]'), hint);
   screen.addEventListener('says', (e) => { pick('[data-aloud]').textContent = (e as CustomEvent<string>).detail; });
@@ -152,40 +148,24 @@ const facts = [
     if (book) void kindle.open(Number(book));
   });
 
-  const TILT = 16, W = (2 * Math.PI) / 0.35, Z = 0.8;
-  let x = 0, y = 0, vx = 0, vy = 0, tx = 0, ty = 0, frame = 0, last = 0;
-
-  const draw = () => {
-    device.style.transform = `rotateX(${(-y * TILT).toFixed(2)}deg) rotateY(${(x * TILT).toFixed(2)}deg)`;
-    glare.style.transform = `translate(${(-x * 25).toFixed(1)}%, ${(-y * 25).toFixed(1)}%)`;
-    glare.style.opacity = (0.5 * Math.min(1, Math.hypot(x, y))).toFixed(2);
-  };
-  const step = (now: number) => {
-    const dt = Math.min(0.032, (now - last) / 1000);
-    last = now;
-    vx += (W * W * (tx - x) - 2 * Z * W * vx) * dt; x += vx * dt;
-    vy += (W * W * (ty - y) - 2 * Z * W * vy) * dt; y += vy * dt;
-    draw();
-    const resting = Math.abs(tx - x) + Math.abs(ty - y) < 0.002 && Math.abs(vx) + Math.abs(vy) < 0.02;
-    frame = resting ? 0 : requestAnimationFrame(step);
-  };
-  const aim = (nx: number, ny: number) => {
-    if (still.matches) return;
-    tx = Math.max(-1, Math.min(1, nx)); ty = Math.max(-1, Math.min(1, ny));
-    if (!frame) { last = performance.now(); frame = requestAnimationFrame(step); }
-  };
+  let model: Promise<{ show(): void; hide(): void } | null> | null = null;
+  const made = () => (model ??= import('../scripts/device').then(({ device }) => device(host, kindle, still)).catch(() => null));
+  pick('.reader').addEventListener('pointerenter', () => void made(), { once: true }); // ready before the click, on a mouse
 
   let from: HTMLElement | null = null;
-  const look = (by: HTMLElement) => {
+  const look = async (by: HTMLElement) => {
     if (dialog.open) return;
     from = by;
-    device.append(face);
     pick<HTMLButtonElement>('[data-look]').disabled = true; // it is looked at closely
     pick('.viewer .stage').append(hint);
+    kindle.crisp(true);
     dialog.showModal();
-    screen.focus({ preventScroll: true });
+    const m = await made();
+    if (!dialog.open) return;
+    if (m) { m.show(); host.focus({ preventScroll: true }); }
+    else { host.replaceWith(face); screen.focus({ preventScroll: true }); }
   };
-  pick('[data-look]').addEventListener('click', (e) => look(e.currentTarget as HTMLElement));
+  pick('[data-look]').addEventListener('click', (e) => void look(e.currentTarget as HTMLElement));
 
   // The reel: native scrolling does the work; this only says where it is. The card in the middle is
   // read from where the cards stand at that moment, so a late scroll event never holds a step back.
@@ -225,18 +205,13 @@ const facts = [
     button.addEventListener('focus', () => { if (button.matches(':focus-visible')) go(i); });
   });
   steps.forEach((b) => b.addEventListener('click', () => go(middle() + Number(b.dataset.step))));
-  dialog.addEventListener('pointermove', (e) => {
-    if (screen.contains(e.target as Node)) aim(0, 0);
-    else aim((e.clientX / innerWidth - 0.5) * 2, (e.clientY / innerHeight - 0.5) * 2);
-  }, { passive: true });
-  dialog.addEventListener('pointerleave', () => aim(0, 0));
-  dialog.addEventListener('pointerup', (e) => { if (e.pointerType !== 'mouse') aim(0, 0); });
   dialog.addEventListener('click', (e) => { if (e.target === dialog || e.target === dialog.querySelector('.stage')) dialog.close(); });
-  const rest = () => {
-    cancelAnimationFrame(frame); frame = 0;
-    x = y = vx = vy = tx = ty = 0;
-    device.style.transform = glare.style.transform = glare.style.opacity = '';
-  };
-  dialog.addEventListener('close', () => { rest(); seat.append(face); pick<HTMLButtonElement>('[data-look]').disabled = false; pick('.reader').append(hint); from?.focus({ preventScroll: true }); });
-  still.addEventListener('change', () => { if (still.matches) rest(); });
+  dialog.addEventListener('close', () => {
+    void model?.then((m) => m?.hide());
+    kindle.crisp(false);
+    if (face.parentElement !== seat) { face.replaceWith(host); seat.append(face); }
+    pick<HTMLButtonElement>('[data-look]').disabled = false;
+    pick('.reader').append(hint);
+    from?.focus({ preventScroll: true });
+  });
 </script>
