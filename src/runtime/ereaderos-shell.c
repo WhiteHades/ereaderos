@@ -3720,8 +3720,11 @@ int ereaderos_home_main(int, char **)
                 if (got == 0 || (got < 0 && errno != EAGAIN)) wifi_forget_events();
                 if (changed) {
                     wifi_refresh();
+                    char was[sizeof status_text];
+                    memcpy(was, status_text, sizeof was);
                     if (tab == SETTINGS && (settings_page == WIFI_PAGE || settings_page == TOP) && !sheet && !dialog && details < 0) draw(BELOW);
-                    else if (!*recovered) draw_status(), show(STATUS, false);
+                    if (!*recovered) draw_status(); /* the top bar's mark follows the network, on every page */
+                    if (!*recovered && strcmp(was, status_text)) show(STATUS, false);
                 }
                 continue;
             }
