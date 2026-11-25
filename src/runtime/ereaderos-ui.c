@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <linux/fb.h>
 #include <unistd.h>
 
 #define FONTS "/opt/koreader/fonts/"
@@ -21,7 +22,7 @@ static int fb = -1;
 static uint8_t *px;
 static size_t stride;
 static FBInkConfig base;
-static bool night;
+static bool night, flipped; /* the panel itself inverts while a reader in night mode has the screen */
 
 int ui_open(void)
 {
@@ -33,7 +34,9 @@ int ui_open(void)
     size_t size = 0;
     if (ereaderos_panel_portrait(fb) ||
         fbink_init_ereaderos_native_pw4(fb, &base) < 0) goto fail;
-    base.is_nightmode = night;
+    struct fb_var_screeninfo var;
+    flipped = !ioctl(fb, FBIOGET_VSCREENINFO, &var) && var.grayscale == 2;
+    base.is_nightmode = night != flipped;
     fbink_get_state(&base, &state);
     stride = state.scanline_stride;
     if (state.screen_width != UI_W || state.screen_height != UI_H || state.bpp != 8 ||
@@ -47,9 +50,23 @@ fail:
     return -EIO;
 }
 
+void ui_own(void)
+{
+    struct fb_var_screeninfo var;
+    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return;
+    if (!ioctl(fd, FBIOGET_VSCREENINFO, &var) && var.grayscale == 2) {
+        var.grayscale = 1;
+        var.activate = FB_ACTIVATE_NOW;
+        (void)ioctl(fd, FBIOPUT_VSCREENINFO, &var);
+    }
+    close(fd);
+}
+
 void ui_night(bool on)
 {
-    night = base.is_nightmode = on;
+    night = on;
+    base.is_nightmode = on != flipped;
 }
 
 void ui_close(void)
@@ -179,6 +196,7 @@ struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font 
     }
     if (align == UI_RIGHT) ot.margins.left = (short)(b.x + b.w - fit.bbox.width);
     ot.compute_only = false;
+    fbink_update_pen_colors(&c);
     fbink_print_ot(fb, s, &ot, &c, &fit);
     int w = fit.bbox.width, h = fit.bbox.height;
     return (struct ui_box){ align == UI_RIGHT ? ot.margins.left : align == UI_CENTER ? b.x + (b.w - w) / 2 : b.x,
