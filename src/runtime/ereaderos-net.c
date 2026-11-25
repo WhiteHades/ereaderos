@@ -50,7 +50,7 @@ static int get(struct ereaderos_http *h, const char *url, long long from, const 
     if (connected) return fail(h, "connection");
     static SSL_CTX *context;
     if (!context && (!(context = SSL_CTX_new(TLS_client_method())) ||
-        SSL_CTX_load_verify_locations(context, "/opt/koreader/data/ca-bundle.crt", nullptr) != 1)) return fail(h, "certificates");
+        SSL_CTX_load_verify_locations(context, getenv("EREADEROS_CA") ? getenv("EREADEROS_CA") : "/opt/koreader/data/ca-bundle.crt", nullptr) != 1)) return fail(h, "certificates");
     SSL_CTX_set_verify(context, SSL_VERIFY_PEER, nullptr);
     SSL *ssl = SSL_new(context);
     h->ssl = ssl;
