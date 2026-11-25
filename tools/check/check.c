@@ -460,6 +460,6 @@ int main(int argc, char **argv)
         }
     text_size = line_style = 0;
     size_t stories_n = stories();
-    say("%zu pages at three text sizes and four lines, %zu stories, %zu wrong\n", pages, stories_n, wrong);
+    say("%zu pages at three text sizes and three bars, %zu stories, %zu wrong\n", pages, stories_n, wrong);
     host_exit(wrong > 0);
 }

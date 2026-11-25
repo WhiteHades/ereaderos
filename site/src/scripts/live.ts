@@ -254,7 +254,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
 
   // Takes the running Kindle to one of its screens, the way a finger would.
   // Places are found where they stand now, so a reordered bar still leads to the right page.
-  // A strip or the mascot raises the bar with a first tap, and its places stand higher.
+  // A strip raises the bar with a first tap, and its places stand higher.
   const onBar = (x: number) => (os && os.live_line() >= 2 ? [[536, LINE], [x, 1368]] : [[x, LINE]]);
   const place = (name: string) => onBar(os ? os.live_place(PLACES.indexOf(name)) : 536);
   const ways: Record<string, () => number[][]> = {
