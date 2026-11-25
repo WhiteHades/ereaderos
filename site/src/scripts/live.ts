@@ -17,7 +17,7 @@ const menu = pictures['../assets/live/pages/menu.avif'], terminal = pictures['..
 const W = 1072, H = 1448, LINE = 1396, PLACES = ['Home', 'Library', 'Files', 'Apps', 'Settings']; // the shell's own order of places
 const CUE = 'This one is running. Try it.';
 
-type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_reset' | 'live_books' | 'live_touch' | 'live_lift' | 'live_book' | 'live_open' | 'live_says' | 'live_page' | 'live_place' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
+type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_reset' | 'live_books' | 'live_touch' | 'live_lift' | 'live_book' | 'live_open' | 'live_says' | 'live_page' | 'live_place' | 'live_line' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
 
 export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLElement) {
   const canvas = screen.querySelector('canvas')!;
@@ -220,7 +220,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     const n = Number(e.key);
     const keys: Record<string, () => void> = {
       ArrowRight: () => tap(300, 700, undefined, { x: 760, y: 700 }), ArrowLeft: () => tap(760, 700, undefined, { x: 300, y: 700 }),
-      ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => (os?.live_asleep() ? press() : reading ? leave() : tap(place('Home'), LINE)), p: press,
+      ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => (os?.live_asleep() ? press() : reading ? leave() : tap(os ? os.live_place(0) : 536, LINE)), p: press,
     };
     const act = n >= 1 && n <= 5 ? () => { if (!reading) tap(196 + (n - 1) * 169, LINE); } : keys[e.key]; // the bar's slots, left to right
     if (!act) return;
@@ -236,12 +236,14 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
 
   // Takes the running Kindle to one of its screens, the way a finger would.
   // Places are found where they stand now, so a reordered bar still leads to the right page.
-  const place = (name: string) => (os ? os.live_place(PLACES.indexOf(name)) : 536);
+  // A strip or the mascot raises the bar with a first tap, and its places stand higher.
+  const onBar = (x: number) => (os && os.live_line() >= 2 ? [[536, LINE], [x, 1368]] : [[x, LINE]]);
+  const place = (name: string) => onBar(os ? os.live_place(PLACES.indexOf(name)) : 536);
   const ways: Record<string, () => number[][]> = {
-    Library: () => [[place('Library'), LINE]], List: () => [[place('Library'), LINE], [1000, 160]], Show: () => [[place('Library'), LINE], [113, 160]],
-    Search: () => [[60, LINE]], Book: () => [[place('Library'), LINE], [129, 350, 700]], Reading: () => [[215, 380]], 'Quick controls': () => [[536, 40]],
-    'Reading time': () => [[200, 1110], [200, 140]], Files: () => [[place('Files'), LINE]], Apps: () => [[place('Apps'), LINE]],
-    Settings: () => [[place('Settings'), LINE]], LocalSend: () => [[place('Settings'), LINE], [322, 345]],
+    Library: () => place('Library'), List: () => [...place('Library'), [1000, 160]], Show: () => [...place('Library'), [113, 160]],
+    Search: () => onBar(60), Book: () => [...place('Library'), [129, 350, 700]], Reading: () => [[215, 380]], 'Quick controls': () => [[536, 40]],
+    'Reading time': () => [[200, 1110]], Files: () => place('Files'), Apps: () => place('Apps'),
+    Settings: () => place('Settings'), LocalSend: () => [...place('Settings'), [322, 345]],
   };
   return {
     /** Opens a book by its number, for those who do not point. */

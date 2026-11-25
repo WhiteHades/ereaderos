@@ -99,7 +99,7 @@ enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE };
-struct item { uint32_t path, title, detail, series; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format; bool finished; int64_t when, added; uint64_t letters; };
+struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
 
 /* One list at a time (books or one folder); strings live in one growing arena,
@@ -312,15 +312,30 @@ static int compare(const void *a, const void *b)
  * one found counts more, and a gap between them costs. */
 enum { HIT = 16, START = 8, RUN = 4, GAP = 1, TYPO = 12, NONE = -30000 };
 static int fold(unsigned char c) { return (unsigned)(c - 'A') < 26 ? c + 32 : c; }
-/* Which letters and digits a text holds, one bit each; bit 0 says it was counted. */
-static uint64_t letters_of(const char *s)
+/* Text as search reads it: lower case, and a Latin letter without its accent, so Été reads ete. */
+static int fold_into(const char *t, char out[256])
 {
-    uint64_t bits = 1;
-    for (int c; (c = fold((unsigned char)*s)); ++s) bits |= (unsigned)(c - 'a') < 26 ? 2ULL << (c - 'a') : (unsigned)(c - '0') < 10 ? 1ULL << (27 + c - '0') : 0;
+    static const char upper[] = "aaaaaaaceeeeiiiidnooooo*ouuuuyts", lower[] = "aaaaaaaceeeeiiiidnooooo/ouuuuyty",
+        extended[] = "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
+    int n = 0;
+    for (const unsigned char *p = (const unsigned char *)t; *p && n < 255; ++p)
+        if (*p == 0xc3 && p[1] >= 0x80 && p[1] <= 0xbf) out[n++] = (p[1] < 0xa0 ? upper : lower)[p[1] & 31], ++p;
+        else if ((*p == 0xc4 || *p == 0xc5) && p[1] >= 0x80 && p[1] <= 0xbf) out[n++] = extended[(*p - 0xc4) << 6 | (p[1] & 63)], ++p; /* ř reads r */
+        else if ((*p == 0xcc || (*p == 0xcd && p[1] <= 0xaf)) && p[1] >= 0x80) ++p; /* an accent written apart from its letter */
+        else out[n++] = (char)fold(*p);
+    out[n] = '\0';
+    return n;
+}
+/* Which letters and digits a folded text holds, one bit each, digits sharing the last six. */
+static uint32_t letters_of(const char *s)
+{
+    uint32_t bits = 0;
+    for (int c; (c = (unsigned char)*s); ++s) bits |= (unsigned)(c - 'a') < 26 ? 1U << (c - 'a') : (unsigned)(c - '0') < 10 ? 1U << (26 + (c - '0') % 6) : 0;
     return bits;
 }
-/* The query's words, read once a keystroke: each folded, with its letters and the typos it may have. */
-static struct { char at[48]; int m, typos; uint64_t letters; } words[24];
+/* The query's words, read once a keystroke: each folded, with its letters, the typos it may
+ * have, and where each byte stands in it, for counting the letters a title holds in order. */
+static struct { char at[48]; int m, typos; uint32_t letters, where[256]; } words[24];
 static int word_count;
 static void read_query(void)
 {
@@ -329,25 +344,55 @@ static void read_query(void)
         while (*w == ' ') ++w;
         int m = (int)strcspn(w, " ");
         if (!m) break;
-        for (int i = 0; i < m; ++i) words[word_count].at[i] = (char)fold((unsigned char)w[i]);
-        words[word_count].at[m] = '\0';
-        words[word_count].m = m, words[word_count].typos = m < 4 ? 0 : m / 4, words[word_count].letters = letters_of(words[word_count].at) & ~1ULL;
+        char one[48], folded[256];
+        snprintf(one, sizeof one, "%.*s", m, w);
+        int n = fold_into(one, folded);
+        typeof(*words) *k = &words[word_count];
+        memcpy(k->at, folded, (size_t)n + 1), k->m = n, k->typos = n < 4 ? 0 : n / 4, k->letters = letters_of(folded);
+        memset(k->where, 0, sizeof k->where);
+        for (int i = 0; i < n; ++i) { /* both cases, so the count reads a title as it is */
+            unsigned char c = (unsigned char)folded[i];
+            k->where[c] |= i < 32 ? 1U << i : 0;
+            if ((unsigned)(c - 'a') < 26) k->where[c - 32] |= i < 32 ? 1U << i : 0;
+        }
         ++word_count, w += m;
     }
 }
 
 static bool word_gap(char c) { switch (c) { case ' ': case '-': case ':': case ',': case '.': case ';': case '_': case '(': case '\'': case '"': case '/': return true; default: return false; } }
-static int word_score(int k, const char *t)
+/* A title of plain letters is read in place; one with accents or other scripts, from a folded copy. */
+static int word_score(int k, const char *title, bool plain)
 {
-    const char *w = words[k].at;
-    int m = words[k].m, typos = words[k].typos, n = (int)strnlen(t, 255), missed = 0, first = n, best = NONE;
-    for (int i = 0, j = 0; i < m; ++i) { /* letters in order, fast, before the full count */
+    const char *w = words[k].at, *t = title;
+    char copy[256];
+    int m = words[k].m, typos = words[k].typos, n = plain ? (int)strnlen(title, 255) : fold_into(title, copy), missed = 0, first = n, best = NONE;
+    if (!plain) t = copy;
+    for (int i = 0, j = 0; i < m && missed <= typos; ++i) { /* letters in order, first come first taken: fast, and never too many */
         int at = j;
         while (at < n && fold((unsigned char)t[at]) != w[i]) ++at;
-        if (at < n) j = at + 1;
-        else if (++missed > typos) return NONE;
+        if (at < n) j = at + 1; else ++missed;
     }
-    for (int i = 0; i <= typos; ++i) /* the alignment starts with one of the first typos + 1 letters */
+    if (missed > typos && !typos) return NONE; /* with no typo allowed, letters in order is the exact test */
+    if (missed > typos) { /* the quick count may take a wrong letter first: count exactly, by Hyyro's bit-parallel
+                           * longest common subsequence, one step a letter of the text, in 32 bits when the word fits */
+        int held;
+        if (m <= 32) {
+            uint32_t v = ~0U;
+            for (int j = 0; j < n; ++j) { uint32_t u = v & (uint32_t)words[k].where[(unsigned char)t[j]]; v = (v + u) | (v - u); }
+            held = __builtin_popcount(~v & (uint32_t)((1ULL << m) - 1));
+        } else { /* a word of more than 32 letters, seldom typed: its 64 bit table, made here */
+            uint64_t where[256] = {}, v = ~0ULL;
+            for (int i = 0; i < m; ++i) {
+                unsigned char c = (unsigned char)w[i];
+                where[c] |= 1ULL << i;
+                if ((unsigned)(c - 'a') < 26) where[c - 32] |= 1ULL << i;
+            }
+            for (int j = 0; j < n; ++j) { uint64_t u = v & where[(unsigned char)t[j]]; v = (v + u) | (v - u); }
+            held = __builtin_popcountll(~v & ((1ULL << m) - 1));
+        }
+        if (m - held > typos) return NONE;
+    }
+    for (int i = 0; i <= typos && i < m; ++i) /* the alignment starts with one of the first typos + 1 letters */
         for (int at = 0; at < first; ++at) if (fold((unsigned char)t[at]) == w[i]) { first = at; break; }
     if (m == 1) { /* one letter: its best place is where a word starts */
         for (int j = first; j < n; ++j) if (fold((unsigned char)t[j]) == *w && (best = !j || word_gap(t[j - 1]) ? HIT + START : HIT) == HIT + START) break;
@@ -355,23 +400,22 @@ static int word_score(int k, const char *t)
     }
     /* Rows run from just before the first place: every cell before it holds what column 0 holds. */
     int16_t row[2][2][256];
-    const char *tx = t + first - 1;
-    n -= first;
-    for (int j = 0; j <= n; ++j) row[0][0][j] = NONE, row[0][1][j] = 0;
+    int span = n - first;
+    for (int j = 0; j <= span; ++j) row[0][0][j] = NONE, row[0][1][j] = 0;
     for (int i = 1; i <= m; ++i) {
         int16_t (*was)[256] = row[(i - 1) & 1], (*now)[256] = row[i & 1];
         now[0][0] = NONE, now[1][0] = (int16_t)(was[1][0] - TYPO);
-        for (int j = 1; j <= n; ++j) {
-            int found = NONE;
-            if (fold((unsigned char)tx[j]) == w[i - 1]) {
+        for (int j = 1; j <= span; ++j) {
+            int found = NONE, at = first + j - 1;
+            if (fold((unsigned char)t[at]) == w[i - 1]) {
                 int from = was[0][j - 1] + RUN > was[1][j - 1] ? was[0][j - 1] + RUN : was[1][j - 1];
-                found = from + HIT + (first + j == 1 || word_gap(tx[j - 1]) ? START : 0);
+                found = from + HIT + (!at || word_gap(t[at - 1]) ? START : 0);
             }
             int kept = now[1][j - 1] - GAP, skipped = was[1][j] - TYPO, b = found > kept ? found : kept;
             now[0][j] = (int16_t)found, now[1][j] = (int16_t)(b > skipped ? b : skipped);
         }
     }
-    for (int j = 0; j <= n; ++j) if (row[m & 1][1][j] > best) best = row[m & 1][1][j];
+    for (int j = 0; j <= span; ++j) if (row[m & 1][1][j] > best) best = row[m & 1][1][j];
     return best * 4 >= m * HIT * 3 ? best : NONE; /* three quarters of a clean match, or it is noise */
 }
 
@@ -380,13 +424,26 @@ static int word_score(int k, const char *t)
  * one test of its letters, before any text is read. */
 static bool matches(struct item *it)
 {
-    if (!it->letters) it->letters = letters_of(at(it->title)) | letters_of(at(it->detail)) | (it->series ? letters_of(at(it->series)) : 0);
-    for (int k = 0; k < word_count; ++k) if (__builtin_popcountll(words[k].letters & ~it->letters) > words[k].typos) return false;
+    if (!it->searched) { /* once a book: each field's letters, and whether any field is not plain */
+        char f[256];
+        it->searched = 1;
+        for (int field = 0; field < 3; ++field) {
+            const char *text = field == 0 ? at(it->title) : field == 1 ? at(it->detail) : it->series ? at(it->series) : "";
+            fold_into(text, f), it->marks[field] = letters_of(f);
+            for (const unsigned char *c = (const unsigned char *)text; *c; ++c) if (*c >= 0x80) { it->searched |= 2; break; }
+        }
+    }
+    bool plain = !(it->searched & 2);
+    uint32_t any = it->marks[0] | it->marks[1] | it->marks[2];
+    for (int k = 0; k < word_count; ++k) if (__builtin_popcount(words[k].letters & ~any) > words[k].typos) return false;
     int total = 0;
     for (int k = 0; k < word_count; ++k) {
-        int t = word_score(k, at(it->title)), a = word_score(k, at(it->detail)), s = it->series ? word_score(k, at(it->series)) : NONE;
-        int best = t, by = a == NONE ? NONE : a - 2, in = s == NONE ? NONE : s - 4;
-        best = by > best ? by : best, best = in > best ? in : best;
+        int score[3] = { NONE, NONE, NONE }, best = NONE; /* a field lacking more letters than the typos allow is not read */
+        for (int field = 0; field < 3; ++field)
+            if ((field < 2 || it->series) && __builtin_popcount(words[k].letters & ~it->marks[field]) <= words[k].typos)
+                score[field] = word_score(k, field == 0 ? at(it->title) : field == 1 ? at(it->detail) : at(it->series), plain);
+        /* the title counts most, then the author, then the series */
+        for (int field = 0; field < 3; ++field) if (score[field] != NONE && score[field] - 2 * field > best) best = score[field] - 2 * field;
         if (best == NONE) return false;
         total += best;
     }
@@ -2294,11 +2351,19 @@ static void delete_book(const struct item *it)
     snprintf(sidecar, sizeof sidecar, "%.*s.sdr", (int)(ext - path - 1), path);
     (void)unlink(path);
     if (!strcmp(path, current.path)) *current.path = '\0';
-    snprintf(own, sizeof own, "%s/metadata.%s.lua", sidecar, ext), (void)unlink(own);
-    snprintf(own, sizeof own, "%s/metadata.%s.lua.old", sidecar, ext), (void)unlink(own);
+    const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    for (int old = 0; old < 2; ++old) { /* KOReader's name, and the one it used before: Book.sdr/Book.pdf.lua */
+        snprintf(own, sizeof own, "%s/metadata.%s.lua%s", sidecar, ext, old ? ".old" : ""), (void)unlink(own);
+        snprintf(own, sizeof own, "%s/%s.lua%s", sidecar, name, old ? ".old" : ""), (void)unlink(own);
+    }
+    /* The folder stays while another book of this name stands beside it: Book.pdf for Book.epub. */
+    char folder_path[4096];
+    size_t stem = (size_t)(ext - name - 1);
+    snprintf(folder_path, sizeof folder_path, "%.*s", (int)(name - path), path);
     bool others = false;
-    DIR *d = opendir(sidecar);
-    for (struct dirent *e; d && (e = readdir(d));) others |= !strncmp(e->d_name, "metadata.", 9);
+    DIR *d = opendir(*folder_path ? folder_path : ".");
+    for (struct dirent *e; d && (e = readdir(d));)
+        others |= !strncmp(e->d_name, name, stem) && e->d_name[stem] == '.' && strcmp(e->d_name, name) && format_of(e->d_name) != FORMATS;
     if (d) closedir(d);
     if (!others) (void)nftw(sidecar, forget, 8, FTW_DEPTH | FTW_PHYS);
 }
@@ -2776,8 +2841,9 @@ static void on_shelf(struct ui_touch t, int y, size_t k)
     size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, *now = &shelves.page[k];
     struct ui_box label = { M - 16, y - 4, UI_W / 2, LABEL_H + 8 };
     bool more = *now + 1 < pages;
-    if (more && (t.gesture == UI_LEFT_SWIPE || (pages > 1 && press_icon(t, shelf_turn(y, true))))) ++*now;
-    else if (*now && (t.gesture == UI_RIGHT_SWIPE || (pages > 1 && press_icon(t, shelf_turn(y, false))))) --*now;
+    bool arrows = pages > 1 && y + LABEL_H + 56 < NAV; /* only where draw_shelf drew them */
+    if (more && (t.gesture == UI_LEFT_SWIPE || (arrows && press_icon(t, shelf_turn(y, true))))) ++*now;
+    else if (*now && (t.gesture == UI_RIGHT_SWIPE || (arrows && press_icon(t, shelf_turn(y, false))))) --*now;
     else {
         for (size_t i = *now * SHELF; i < shelves.n[k] && i < (*now + 1) * SHELF; ++i) {
             struct ui_box b = shelf_box(y, i % SHELF);
@@ -2800,8 +2866,9 @@ static void on_home(struct ui_touch t)
     struct ui_box b = blocks[i].box, label = { M - 16, b.y - 4, UI_W - 2 * M + 32, LABEL_H + 8 };
     char id = blocks[i].id;
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
-    /* A tap on one that is cut off turns to it; a hold on a heading arranges them. */
-    if (b.y + b.h > NAV && touch) { home_scroll(true); return; }
+    /* A tap on what is cut off turns to it, but its heading, arrows and all, is whole and
+     * works at once; a hold on a heading arranges them. */
+    if (b.y + b.h > NAV && touch && (id == 'c' || t.y >= b.y + LABEL_H + 4)) { home_scroll(true); return; } /* the cover has no heading */
     if (id != 'c' && id != '+' && t.gesture == UI_HOLD && t.y < b.y + LABEL_H) { arrange(); return; }
     switch (id) {
     case 'c':
@@ -2925,7 +2992,7 @@ static void go_to(int slot, bool held)
     snprintf(folder, sizeof folder, LIBRARY);
     load();
     if (held && tab == HOME) { draw(SCREEN); return; }
-    if (slot == SEEK) searching = true, *query = '\0', key_layer = 0, refine();
+    if (slot == SEEK) shelf = ALL, searching = true, *query = '\0', key_layer = 0, refine(); /* all books, whatever shelf was left */
     if (held && tab == APPS) { open_terminal(); if (launching) return; }
     if (held && tab == SETTINGS) settings_page = WIFI_PAGE, wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
     draw(BELOW);
@@ -2984,7 +3051,8 @@ static void on_touch(struct ui_touch t)
     bool on_line = !typing() && t.y >= NAV, slide = on_line && (t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE);
     if (dock && touch) {
         dock = false;
-        if (ui_inside(DOCK, t.x, t.y)) { go_to(slot_at(t.x), false); return; }
+        int slot = slot_at(t.x); /* an empty end, as with no book, only lowers the bar */
+        if (ui_inside(DOCK, t.x, t.y) && slot >= 0 && (slot != THE_BOOK || *current.path)) { go_to(slot, false); return; }
         draw(BELOW);
         return;
     }
@@ -3177,7 +3245,8 @@ int ereaderos_home_main(int, char **)
         }
         close(input);
         ui_close();
-        (void)ereaderos_app_run(launch_argv);
+        /* KOReader's own "ereaderOS Home" in its menus ends with 88: Home, not the page left. */
+        if (ereaderos_app_run(launch_argv) == 88) tab = HOME, page = home_top = home_depth = 0, settings_page = TOP, stats_open = false;
         record_session();
         books_stale = stats_stale = true;
     }

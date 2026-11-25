@@ -24,6 +24,11 @@ static size_t stories(void)
     STORY("move a quick control") { ++n; tap_at(536, 48); drag_to(toggle_box(4).x + 90, BAR + 70, 60, BAR + 70); if (control_at(0) != 4) fail("story", "%s", story); }
     STORY("find a book by its name") { ++n; go(LIBRARY_TAB); tap_at(60, 1400); key("moby"); see("Moby Dick"); gone("Dracula"); }
     STORY("find a book with a typo") { ++n; go(HOME); tap_at(60, 1400); key("mobu"); see("Moby Dick"); gone("Dracula"); gone("Treasure Island"); }
+    STORY("find a book whose first letter was mistyped") { ++n; go(HOME); tap_at(60, 1400); key("aracula"); see("Dracula"); }
+    STORY("search from another place looks in every book, whatever shelf the library was left on") { ++n; go(LIBRARY_TAB); tap("All books"); tap("Finished"); go(APPS); tap_at(60, 1400); key("dracula"); see("Dracula"); }
+    STORY("with the book as Home and the strip, the empty end of the raised bar lowers it") { ++n; go(SETTINGS); tap("Personalize"); tap("Book in the bottom bar"); tap("Bottom bar"); tap_at(line_card(STRIP).x + 100, line_card(STRIP).y + 200); tap("Personalize"); tap("Settings"); tap_at(536, 1430); tap_at(UI_W - 60, DOCK.y + 60); if (dock) fail("story", "%s", story); tap_at(536, 1430); tap_at(slot_box(FIRST_PLACE + tab_place(HOME), DOCK).x + TAB / 2, DOCK.y + 60); see("Continue reading"); }
+    STORY("a heading works at once, even when its block is cut off below") { ++n; tap("This week"); see("Days in a row"); }
+    STORY("every word of a long search counts, the ninth too") { ++n; go(HOME); tap_at(60, 1400); key("the of the of the of the of zq"); gone("The Adventures of Sherlock Holmes"); }
     STORY("find a book by author and title together") { ++n; go(HOME); tap_at(60, 1400); key("stoker drac"); see("Dracula"); gone("Moby Dick"); }
     STORY("a collections file cut short shows none of it") { ++n; static const char cut[] = "return {\n    [\"Poems\"] = {\n        [1] = {\n            [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n        },\n    },\n    [\"Voyages\"] = {\n        [1] = {\n"; disk_put(KO_HOME "/settings/collection.lua", cut, sizeof cut - 1, 0); collections_load(); go(LIBRARY_TAB); tap("All books"); gone("Poems"); gone("Voyages"); }
     STORY("books by one shelf") { ++n; go(LIBRARY_TAB); tap("All books"); tap("New"); gone("The Count of Monte Cristo"); see("Moby Dick"); }

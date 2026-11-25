@@ -92,11 +92,16 @@ static int config_write(const char *key, const char *value)
     int added = snprintf(out + used, sizeof out - used, "%s=%s\n", key, value);
     if (added < 0 || (size_t)added >= sizeof out - used) return -1;
     used += (size_t)added;
-    static const char temporary[] = EREADEROS_CONFIG ".new";
+    char temporary[64]; /* a name of its own, so even an unlocked writer never cuts another's */
+#ifdef __wasi__
+    snprintf(temporary, sizeof temporary, EREADEROS_CONFIG ".new"); /* one writer in the page */
+#else
+    snprintf(temporary, sizeof temporary, EREADEROS_CONFIG ".new.%d", (int)getpid());
+#endif
     int fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
     bool ok = write(fd, out, used) == (ssize_t)used && fsync(fd) == 0;
-    if (close(fd) || !ok || rename(temporary, EREADEROS_CONFIG)) return -1;
+    if (close(fd) || !ok || rename(temporary, EREADEROS_CONFIG)) { (void)unlink(temporary); return -1; }
     /* The rename lives in the directory: make it durable too. */
     int directory = open("/mnt/us/ereaderos", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     ok = directory >= 0 && fsync(directory) == 0;
