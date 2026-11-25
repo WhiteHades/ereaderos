@@ -2977,7 +2977,7 @@ static void go_to(int slot, bool held)
     snprintf(folder, sizeof folder, LIBRARY);
     load();
     if (held && tab == HOME) { draw(SCREEN); return; }
-    if (slot == SEEK) searching = true, *query = '\0', key_layer = 0, refine();
+    if (slot == SEEK) shelf = ALL, searching = true, *query = '\0', key_layer = 0, refine(); /* all books, whatever shelf was left */
     if (held && tab == APPS) { open_terminal(); if (launching) return; }
     if (held && tab == SETTINGS) settings_page = WIFI_PAGE, wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
     draw(BELOW);
