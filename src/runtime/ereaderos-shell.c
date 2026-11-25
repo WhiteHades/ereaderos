@@ -1134,7 +1134,7 @@ static void draw_files(void)
 enum { SHELF = 4, SHELF_MAX = 4 * SHELF };
 enum { RECENT_SHELF, NEW_SHELF, NEAR_SHELF, SHELVES };
 static const char *const shelf_titles[] = { "Recent books", "New books", "Nearly finished" };
-static struct { uint32_t lead, books[SHELVES][SHELF_MAX]; size_t n[SHELVES], page[SHELVES]; } home;
+static struct { uint32_t lead, books[SHELVES][SHELF_MAX]; size_t n[SHELVES], page[SHELVES]; } shelves;
 static struct { char id; struct ui_box box; } blocks[10];  /* as drawn, to the edge of the bottom bar */
 static size_t block_count, home_blocks, home_top, home_back[10], home_depth;
 
@@ -1153,18 +1153,18 @@ static void home_fill(void)
         if (k <= SHELF_MAX) fresh[k] = (uint32_t)i;
     }
     while (at_n < opened_n && list.items[list.view[at_n]].finished) ++at_n;
-    home.lead = at_n < opened_n ? list.view[at_n] : fresh_n ? fresh[0] : list.shown ? list.view[0] : 0;
-    memset(home.n, 0, sizeof home.n);
+    shelves.lead = at_n < opened_n ? list.view[at_n] : fresh_n ? fresh[0] : list.shown ? list.view[0] : 0;
+    memset(shelves.n, 0, sizeof shelves.n);
     for (size_t i = 0; i < opened_n; ++i) {
         uint32_t b = list.view[i];
-        if (b == home.lead) continue;
-        if (home.n[RECENT_SHELF] < SHELF_MAX) home.books[RECENT_SHELF][home.n[RECENT_SHELF]++] = b;
-        if (home.n[NEAR_SHELF] < SHELF_MAX && list.items[b].progress >= 7500 && !list.items[b].finished) home.books[NEAR_SHELF][home.n[NEAR_SHELF]++] = b;
+        if (b == shelves.lead) continue;
+        if (shelves.n[RECENT_SHELF] < SHELF_MAX) shelves.books[RECENT_SHELF][shelves.n[RECENT_SHELF]++] = b;
+        if (shelves.n[NEAR_SHELF] < SHELF_MAX && list.items[b].progress >= 7500 && !list.items[b].finished) shelves.books[NEAR_SHELF][shelves.n[NEAR_SHELF]++] = b;
     }
     /* New books have their own shelf, or follow the recent ones without it. */
     size_t into = block_shown('n') ? NEW_SHELF : RECENT_SHELF;
-    for (size_t i = 0; i < fresh_n && home.n[into] < SHELF_MAX; ++i) if (fresh[i] != home.lead) home.books[into][home.n[into]++] = fresh[i];
-    for (size_t i = 0; i < SHELVES; ++i) if (home.page[i] * SHELF >= home.n[i]) home.page[i] = 0;
+    for (size_t i = 0; i < fresh_n && shelves.n[into] < SHELF_MAX; ++i) if (fresh[i] != shelves.lead) shelves.books[into][shelves.n[into]++] = fresh[i];
+    for (size_t i = 0; i < SHELVES; ++i) if (shelves.page[i] * SHELF >= shelves.n[i]) shelves.page[i] = 0;
 }
 
 /* Today's reading time stands beside Home's title and opens the Reading page. */
@@ -1245,7 +1245,7 @@ static void draw_heading(int y, const char *title, bool opens)
 
 static void draw_reading(struct ui_box r)
 {
-    const struct item *b = &list.items[home.lead];
+    const struct item *b = &list.items[shelves.lead];
     char done[16];
     int x = M + HERO_W + 40, w = UI_W - M - x, bottom = r.y + r.h;
     progress_text(b, done);
@@ -1263,11 +1263,11 @@ static void draw_reading(struct ui_box r)
 
 static void draw_shelf(int y, size_t k)
 {
-    size_t pages = (home.n[k] + SHELF - 1) / SHELF, now = home.page[k];
+    size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, now = shelves.page[k];
     draw_heading(y, shelf_titles[k], true);
-    for (size_t i = now * SHELF; i < home.n[k] && i < (now + 1) * SHELF; ++i) {
+    for (size_t i = now * SHELF; i < shelves.n[k] && i < (now + 1) * SHELF; ++i) {
         struct ui_box b = cover_box(y + LABEL_H + 8, i % SHELF);
-        if (b.y + 48 < NAV) draw_book(b, &list.items[home.books[k][i]]);
+        if (b.y + 48 < NAV) draw_book(b, &list.items[shelves.books[k][i]]);
     }
     if (pages < 2) return;
     ui_text(shelf_arrow(y, false), UI_BACK, sz.small, UI_ICON, UI_CENTER, now ? 0 : 0xcc, 1);
@@ -1307,9 +1307,9 @@ static int block_height(char id)
     size_t collections = collections_count();
     switch (id) {
     case 'c': return HERO_H;
-    case 'r': return home.n[RECENT_SHELF] ? LABEL_H + 8 + SHELF_H : 0;
-    case 'n': return home.n[NEW_SHELF] ? LABEL_H + 8 + SHELF_H : 0;
-    case 'f': return home.n[NEAR_SHELF] ? LABEL_H + 8 + SHELF_H : 0;
+    case 'r': return shelves.n[RECENT_SHELF] ? LABEL_H + 8 + SHELF_H : 0;
+    case 'n': return shelves.n[NEW_SHELF] ? LABEL_H + 8 + SHELF_H : 0;
+    case 'f': return shelves.n[NEAR_SHELF] ? LABEL_H + 8 + SHELF_H : 0;
     case 'w': return stats.all ? LABEL_H + 8 + 160 + 56 : 0;
     case 'q': return day_book() >= 0 ? LABEL_H + 20 + sz.body * 9 / 2 + sz.caption * 3 / 2 : 0;
     case 'k': return collections ? LABEL_H + (int)(collections < 4 ? collections : 4) * BLOCK_ROW : 0;
@@ -2061,7 +2061,7 @@ static void open_book(const struct item *it, const struct app *a)
     if (!a) a = app_for(formats[it->format].mime);
     if (!a) return;
     busy("Opening…");
-    memset(home.page, 0, sizeof home.page); /* it leads Home now */
+    memset(shelves.page, 0, sizeof shelves.page); /* it leads Home now */
     home_top = home_depth = 0;
     snprintf(session_book.path, sizeof session_book.path, "%s", at(it->path));
     session_book.started = time(nullptr);
@@ -2531,16 +2531,16 @@ static void home_scroll(bool on)
 
 static void on_shelf(struct ui_touch t, int y, size_t k)
 {
-    size_t pages = (home.n[k] + SHELF - 1) / SHELF, *now = &home.page[k];
+    size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, *now = &shelves.page[k];
     struct ui_box label = { M - 16, y - 4, UI_W / 2, LABEL_H + 8 };
     bool more = *now + 1 < pages;
     if (more && (t.gesture == UI_LEFT_SWIPE || press_icon(t, shelf_arrow(y, true)))) ++*now;
     else if (*now && (t.gesture == UI_RIGHT_SWIPE || press_icon(t, shelf_arrow(y, false)))) --*now;
     else {
-        for (size_t i = *now * SHELF; i < home.n[k] && i < (*now + 1) * SHELF; ++i) {
+        for (size_t i = *now * SHELF; i < shelves.n[k] && i < (*now + 1) * SHELF; ++i) {
             struct ui_box b = cover_box(y + LABEL_H + 8, i % SHELF);
-            if (hold_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { show_details(home.books[k][i]); return; }
-            if (press_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { open_book(&list.items[home.books[k][i]], nullptr); return; }
+            if (hold_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { show_details(shelves.books[k][i]); return; }
+            if (press_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { open_book(&list.items[shelves.books[k][i]], nullptr); return; }
         }
         if (press(t, label)) open_shelf(k == NEW_SHELF ? NEW : k == NEAR_SHELF ? READING : ALL, BY_RECENT);
         return;
@@ -2564,8 +2564,8 @@ static void on_home(struct ui_touch t)
     if (id != 'c' && id != '+' && t.gesture == UI_HOLD && t.y < b.y + LABEL_H) { arrange(); return; }
     switch (id) {
     case 'c':
-        if (hold_cover(t, b, M, b.y, HERO_W, HERO_H)) show_details(home.lead);
-        else if (press_cover(t, b, M, b.y, HERO_W, HERO_H)) open_book(&list.items[home.lead], nullptr);
+        if (hold_cover(t, b, M, b.y, HERO_W, HERO_H)) show_details(shelves.lead);
+        else if (press_cover(t, b, M, b.y, HERO_W, HERO_H)) open_book(&list.items[shelves.lead], nullptr);
         return;
     case 'r': on_shelf(t, b.y, RECENT_SHELF); return;
     case 'n': on_shelf(t, b.y, NEW_SHELF); return;
@@ -2690,7 +2690,7 @@ static void on_touch(struct ui_touch t)
         draw_nav();
         bool moved = next == last || (ui_show(tab_box(last), UI_SETTLE) >= 0 && ui_show(tab_box(next), UI_SETTLE) >= 0);
         page = home_top = home_depth = 0;
-        memset(home.page, 0, sizeof home.page);
+        memset(shelves.page, 0, sizeof shelves.page);
         details = -1;
         stats_open = false;
         panel = NO_PANEL;
@@ -2730,7 +2730,7 @@ static void start_covers(void)
     if (setting("sleep_cover", 1) == 1 && cover_style() != COVER_FRAMED && tab != FILES) {
         enum tab now = tab;
         tab = HOME, refine_for_tab();
-        if (list.shown) home_fill(), snprintf(book, sizeof book, "%s", at(list.items[home.lead].path));
+        if (list.shown) home_fill(), snprintf(book, sizeof book, "%s", at(list.items[shelves.lead].path));
         tab = now, refine_for_tab();
         if (*book && cover_ready(book)) *book = '\0';
     }
@@ -3000,12 +3000,12 @@ int ereaderos_sleep_screen(bool show)
         if (choice == 2 && draw_whole(picture, UI_W, UI_H)) goto shown;
         bool cover = list.shown && choice;
         if (cover) home_fill(); /* the book Home leads with */
-        if (cover && choice == 1 && cover_style() != COVER_FRAMED) { draw_sleeping(&list.items[home.lead]); goto shown; }
+        if (cover && choice == 1 && cover_style() != COVER_FRAMED) { draw_sleeping(&list.items[shelves.lead]); goto shown; }
         int y = cover ? 1000 : 480;
         if (cover) {
             struct ui_box c = { UI_W / 2 - 270, 220, 540, 720 };
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
-            draw_cover(c, at(list.items[home.lead].path), at(list.items[home.lead].title));
+            draw_cover(c, at(list.items[shelves.lead].path), at(list.items[shelves.lead].title));
         }
         draw_note(y, cover ? UI_ASLEEP : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
     shown:;
