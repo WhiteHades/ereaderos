@@ -2043,15 +2043,17 @@ static size_t settings_entries(struct entry e[18])
     return n;
 }
 
-/* Rows fill the page and shrink only when a page would overflow. */
+/* Rows of a group sit close; the space goes between groups, before each heading. Rows shrink only when a
+ * page would overflow, and never below a thumb's reach. */
+constexpr int SETTING_ROW = 96, GROUP_GAP = 56;
 static struct ui_box entry_box(const struct entry *e, size_t n, size_t i)
 {
     int sections = 0, rows = 0, y = BAR + HEAD;
     for (size_t k = 0; k < n; ++k) e[k].act == SECTION ? ++sections : ++rows;
-    int h = rows ? (NAV - 16 - BAR - HEAD - sections * (LABEL_H + 24)) / rows : ROW;
-    if (h > ROW) h = ROW;
-    for (size_t k = 0; k < i; ++k) y += e[k].act == SECTION ? LABEL_H + (k ? 24 : 0) : h;
-    return (struct ui_box){ 0, y, UI_W, e[i].act == SECTION ? LABEL_H + (i ? 24 : 0) : h };
+    int h = rows ? (NAV - 16 - BAR - HEAD - sections * (LABEL_H + GROUP_GAP)) / rows : SETTING_ROW;
+    if (h > SETTING_ROW) h = SETTING_ROW;
+    for (size_t k = 0; k < i; ++k) y += e[k].act == SECTION ? LABEL_H + (k ? GROUP_GAP : 0) : h;
+    return (struct ui_box){ 0, y, UI_W, e[i].act == SECTION ? LABEL_H + (i ? GROUP_GAP : 0) : h };
 }
 
 /* The page above this one; leaving the join page forgets what was typed there. */

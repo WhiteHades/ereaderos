@@ -442,6 +442,13 @@ static void opened_book(const char *title)
     if (b < 0 || strcmp(books[b].title, title)) fail("story", "%s: %s did not open", story, title);
 }
 static void back_from_book(int page_now) { int b = live_book(); on_n = 0; launching = false; live_back(b, page_now); }
+/* Group by space: the step from c to d (into the next group) is larger than from a to b (inside one). */
+static void grouped(const char *a, const char *b, const char *c, const char *d)
+{
+    struct shown *w = need(a), *x = need(b), *y = need(c), *z = need(d);
+    if (w && x && y && z && z->at.y - y->at.y <= x->at.y - w->at.y + 24)
+        fail("story", "%s: \"%s\" to \"%s\" is no farther than a row inside a group", story, c, d);
+}
 static void above(const char *a, const char *b)
 {
     struct shown *x = need(a), *y = need(b);
