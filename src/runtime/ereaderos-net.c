@@ -3,6 +3,8 @@
 #include "ereaderos-net.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <netdb.h>
 #include <openssl/ssl.h>
 #include <stdio.h>
@@ -10,6 +12,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 static int fail(struct ereaderos_http *h, const char *what) { int saved = errno; h->error = what; ereaderos_http_close(h); errno = saved; return -1; }
@@ -44,6 +47,36 @@ static char *field(char *head, const char *name)
     return nullptr;
 }
 
+/* Every address the name has, each started a quarter second after the last while those before keep
+ * trying (RFC 8305): the first to connect wins, so a dead route, IPv6 or IPv4, never costs the whole wait. */
+static int dial(const struct addrinfo *a)
+{
+    struct pollfd p[8];
+    int n = 0, won = -1;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    long long end = now.tv_sec * 1000LL + now.tv_nsec / 1000000 + 20000, left = 20000;
+    for (; won < 0 && (a || n) && left > 0; clock_gettime(CLOCK_MONOTONIC, &now), left = end - now.tv_sec * 1000LL - now.tv_nsec / 1000000) {
+        if (a && n < 8) {
+            int fd = socket(a->ai_family, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+            if (fd >= 0 && (!connect(fd, a->ai_addr, a->ai_addrlen) || errno == EINPROGRESS)) p[n++] = (struct pollfd){ fd, POLLOUT, 0 };
+            else if (fd >= 0) close(fd);
+            a = a->ai_next;
+        }
+        int ready = n ? poll(p, (nfds_t)n, a && n < 8 && left > 250 ? 250 : (int)left) : 0;
+        for (int i = 0; ready > 0 && i < n; ++i) {
+            int error = 1;
+            if (!p[i].revents) continue;
+            (void)getsockopt(p[i].fd, SOL_SOCKET, SO_ERROR, &error, &(socklen_t){ sizeof error });
+            if (!error && won < 0) { won = p[i].fd, p[i--] = p[--n]; continue; }
+            close(p[i].fd), p[i--] = p[--n];
+        }
+    }
+    while (n) close(p[--n].fd);
+    if (won >= 0) (void)fcntl(won, F_SETFL, fcntl(won, F_GETFL) & ~O_NONBLOCK);
+    return won;
+}
+
 static int get(struct ereaderos_http *h, const char *url, long long from, const char *same, const char *agent, int redirects)
 {
     char host[256], request[1600], head[8192];
@@ -53,15 +86,14 @@ static int get(struct ereaderos_http *h, const char *url, long long from, const 
     if (!n || n >= sizeof host || redirects > 5) return fail(h, "address");
     snprintf(host, sizeof host, "%.*s", (int)n, path);
     path += n;
-    struct addrinfo hints = { .ai_socktype = SOCK_STREAM }, *found = nullptr;
+    struct addrinfo hints = { .ai_socktype = SOCK_STREAM, .ai_flags = AI_ADDRCONFIG }, *found = nullptr;
     if (getaddrinfo(host, "443", &hints, &found)) return fail(h, "no network, or the address was not found");
-    h->fd = socket(found->ai_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    h->fd = dial(found);
+    freeaddrinfo(found);
+    if (h->fd < 0) return fail(h, "connection");
     struct timeval limit = { 20, 0 };
     (void)setsockopt(h->fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     (void)setsockopt(h->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
-    int connected = h->fd < 0 ? -1 : connect(h->fd, found->ai_addr, found->ai_addrlen);
-    freeaddrinfo(found);
-    if (connected) return fail(h, "connection");
     static SSL_CTX *context;
     if (!context && (!(context = SSL_CTX_new(TLS_client_method())) ||
         SSL_CTX_load_verify_locations(context, getenv("EREADEROS_CA") ? getenv("EREADEROS_CA") : "/opt/koreader/data/ca-bundle.crt", nullptr) != 1)) return fail(h, "certificates");
