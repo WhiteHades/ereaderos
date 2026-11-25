@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <sys/epoll.h>
 #include <sys/ioctl.h>
 #include <linux/netlink.h>
@@ -30,7 +31,7 @@
 
 enum { WATCHDOG_TIMEOUT_S = 16, WATCHDOG_PING_S = 4, TRIAL_CONFIRM_S = 30 };
 enum { SSH, DHCP, SHARE, UI, WPA, DHCPC, FILES, CHILDREN };
-enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM, TAG_WPA, TAG_ATTACH, TAG_POWER, TAG_NOTICE, TAG_USB };
+enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM, TAG_WPA, TAG_ATTACH, TAG_POWER, TAG_NOTICE, TAG_USB, TAG_COVER };
 
 struct child {
     const char *const *argv;
@@ -60,13 +61,13 @@ static const char *const files_argv[] = { "/usr/sbin/umtprd", "-conf", EREADEROS
 static const char *const ui_argv[] = { "/usr/bin/ereaderos-home", NULL };
 
 static struct {
-    int epoll, signal, watchdog, ping, idle, respawn, key, control, confirm, wpa, attach, power, notice, usb;
+    int epoll, signal, watchdog, ping, idle, respawn, key, cover, control, confirm, wpa, attach, power, notice, usb;
     struct child child[CHILDREN];
     unsigned idle_minutes;
     unsigned long touch_irqs;
     uint64_t key_ignore_until_ms, key_down_ms;
     bool stopping, wifi, empty;
-} d = { .epoll = -1, .watchdog = -1, .key = -1, .control = -1, .confirm = -1, .wpa = -1,
+} d = { .epoll = -1, .watchdog = -1, .key = -1, .cover = -1, .control = -1, .confirm = -1, .wpa = -1,
         .child = { { .argv = ssh_argv, .off = true }, { .argv = dhcp_argv, .off = true }, { .argv = share_argv }, { .argv = ui_argv },
                    { .argv = wpa_argv, .off = true }, { .argv = dhcpc_argv, .off = true }, { .argv = files_argv } },
         .idle_minutes = 10 };
@@ -462,9 +463,19 @@ static void power_open(void)
     watch(d.notice, TAG_NOTICE);
 }
 
+/* Whether a magnetic cover is closed, where one is wanted. */
+static bool cover_closed(void)
+{
+    unsigned long on = 0;
+    char wanted[8];
+    if (!ereaderos_config_get("cover", wanted, sizeof wanted) && *wanted == '0') return false;
+    return d.cover >= 0 && ioctl(d.cover, EVIOCGSW(sizeof on), &on) >= 0 && on & 1UL << SW_LID;
+}
+
 /* Blocks until the device wakes. The e-ink panel keeps the last frame, the
- * kernel freezes every task, and the PMIC driver leaves only the power key
- * and the RTC as wake sources. */
+ * kernel freezes every task, and only the power key, the cover and the RTC wake
+ * it. A cover that closes on a sleeping device wakes the kernel and nothing
+ * else; the power key always wakes, whatever the cover's sensor says. */
 static int sleep_now(unsigned wake_after_s, char *report, size_t size)
 {
     char light[16] = "0";
@@ -476,7 +487,7 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     sync();
     /* A low battery is checked each hour, so an empty one ends in a clean power off. */
     long before = rtc_seconds(), started;
-    bool check;
+    bool check, shut;
     int result = -1;
     do {
         check = !wake_after_s && battery_left() <= BATTERY_LOW;
@@ -494,7 +505,8 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
         }
         ping();
         check = check && !result && rtc_seconds() - started >= LOW_SLEEP_S - 1;
-    } while (check && battery_left() > BATTERY_EMPTY);
+        shut = !result && !check && !wake_after_s && cover_closed() && !poll(&(struct pollfd){ d.key, POLLIN, 0 }, 1, 100);
+    } while (shut || (check && battery_left() > BATTERY_EMPTY));
     if (check) { restore_display(); battery_empty(); return 0; }
     /* Light first: the e-ink refresh that restores the screen takes ~0.4 s. */
     (void)ereaderos_write_file(backlight, light);
@@ -504,6 +516,7 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     long after = rtc_seconds();
     (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
     drain(d.key);
+    if (d.cover >= 0) drain(d.cover);
     d.key_ignore_until_ms = ereaderos_now_ms() + 800;
     idle_rearm();
     snprintf(report, size, "%s slept=%lds", result ? "failed" : "awake", before >= 0 && after >= before ? after - before : -1L);
@@ -524,6 +537,13 @@ static void on_key(void)
         char report[96];
         (void)sleep_now(0, report, sizeof report);
     }
+}
+
+static void on_cover(void)
+{
+    drain(d.cover);
+    char report[96];
+    if (cover_closed()) (void)sleep_now(0, report, sizeof report);
 }
 
 static void on_idle(void)
@@ -663,6 +683,8 @@ int ereaderos_daemon_main(int argc, char **argv)
     watch(d.idle, TAG_IDLE);
     watch(d.respawn, TAG_RESPAWN);
     usb_start();
+    d.cover = open_named_input(ereaderos_device()->cover);
+    if (d.cover >= 0) watch(d.cover, TAG_COVER);
     d.key = open_named_input(ereaderos_device()->power_key);
     if (d.key >= 0) {
         (void)ioctl(d.key, EVIOCGRAB, 1);
@@ -719,6 +741,7 @@ int ereaderos_daemon_main(int argc, char **argv)
             case TAG_IDLE: on_idle(); break;
             case TAG_RESPAWN: drain(d.respawn); respawn_due(); break;
             case TAG_KEY: on_key(); break;
+            case TAG_COVER: on_cover(); break;
             case TAG_CONTROL: on_control(); break;
             case TAG_CONFIRM: on_confirm(); break;
             case TAG_WPA: on_wpa(); break;
