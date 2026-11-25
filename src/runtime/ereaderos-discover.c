@@ -184,9 +184,11 @@ static int get(const char *id, const char *title, const char *author)
     snprintf(tag_file, sizeof tag_file, "%s.tag", part); /* the version the kept bytes belong to */
     (void)ereaderos_read_file(tag_file, tag, sizeof tag);
     tag[strcspn(tag, "\r\n")] = '\0'; /* one line, never a header of its own */
+    if (*tag != '"') *tag = '\0'; /* a strong ETag or none: a weak one or a date from before this version is no version */
+    long long best = 0; /* the most bytes held this run: a turn without a retry only for real progress, 512 at most */
     /* Self healing: a cut answer resumes from the bytes kept, for the same version only; five tries, waiting
      * longer each time. */
-    for (int attempt = 0; attempt < 5; ++attempt) {
+    for (int attempt = 0, turns = 0; attempt < 5; ++attempt) {
         if (attempt) sleep(1u << attempt);
         struct stat st;
         /* Kept bytes resume only under a strong validator; without one they are no book of a known version. */
@@ -200,11 +202,16 @@ static int get(const char *id, const char *title, const char *author)
                 continue;
             }
         } else {
+            if (h.status == 206 && *h.tag && strcmp(h.tag, tag)) { /* another version's bytes after ours: none of it */
+                ereaderos_http_close(&h), (void)unlink(part), (void)unlink(tag_file), *tag = '\0';
+                continue;
+            }
             if (h.status == 200) have = 0; /* the whole book: another version, or the server would not resume */
             int fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | (have ? O_APPEND : O_TRUNC), 0644);
-            if (fd >= 0 && strcmp(h.tag, tag)) /* the version saved only once the old bytes are gone */
-                snprintf(tag, sizeof tag, "%s", h.tag), (void)ereaderos_write_file(tag_file, tag);
-            long long total = h.total, got = have;
+            /* A new version's tag goes down only once the old bytes are gone from the storage, never before. */
+            if (fd >= 0 && h.status == 200 && !fsync(fd) && strcmp(h.tag, tag))
+                snprintf(tag, sizeof tag, "%s", *h.tag == '"' ? h.tag : ""), (void)ereaderos_write_file(tag_file, tag);
+            long long total = h.total, got = have, expected = h.length;
             bool broken = fd < 0;
             char buffer[65536];
             ssize_t n;
@@ -213,11 +220,12 @@ static int get(const char *id, const char *title, const char *author)
                 got += n;
                 state("%lld %lld", got, total);
             }
-            broken |= h.broken && got != total; /* a stream cut without its length said is not a book */
+            broken |= h.broken && (expected < 0 || got - have != expected); /* each answer whole by its own length */
             ereaderos_http_close(&h);
             broken |= fd < 0 || fsync(fd);
             if (fd >= 0) close(fd);
-            if (!broken && total > got && got > have) { --attempt; continue; } /* a server that sends parts: the next one, no wait */
+            if (!broken && total > got && got > best && ++turns < 512) { best = got, --attempt; continue; } /* parts: the next, no wait */
+            if (got > best) best = got;
             if (broken || (total >= 0 && got != total)) continue;
         }
         if (!whole_epub(part)) { (void)unlink(part), (void)unlink(tag_file), *tag = '\0'; state("failed %s", "the book arrived damaged"); continue; }

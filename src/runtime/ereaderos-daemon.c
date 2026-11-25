@@ -503,9 +503,10 @@ static void hold_ui(bool still)
         pid_t pid = (pid_t)atoi(e->d_name);
         snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
         if (pid <= 1 || pid == home || ereaderos_read_file(path, stat, sizeof stat) <= 0 || !(at = strrchr(stat, ')'))) continue;
-        int session = 0;
+        int group = 0, session = 0;
         char state = at[2];
-        if (sscanf(at + 4, "%*d %*d %d", &session) != 1 || session != home || state == 'T' || state == 't' || state == 'Z') continue;
+        /* Home's group has its stop already; the slots are for the ones outside it, a resuming reader first among them. */
+        if (sscanf(at + 4, "%*d %d %d", &group, &session) != 2 || session != home || group == home || state == 'T' || state == 't' || state == 'Z') continue;
         int fd = (int)syscall(434 /* pidfd_open */, pid, 0); /* the process itself, from here on */
         if (fd >= 0 && !syscall(424, fd, SIGSTOP, nullptr, 0)) held[held_n++] = fd;
         else if (fd >= 0) close(fd);

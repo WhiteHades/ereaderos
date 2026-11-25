@@ -349,6 +349,7 @@ void ereaderos_warm_end(void)
         }
         if (pid && mine) reap_killed(pid);
         else if (pid && ereaderos_process(pid, &now) && now == since) kill(pid, SIGKILL);
+        (void)unlink(EREADEROS_OPEN); /* a request no reader took is no request for the next one */
     }
     warm.pid = 0;
     (void)unlink(EREADEROS_WARM);
@@ -390,6 +391,7 @@ static int run(char *const argv[], bool warmable)
 void ereaderos_app_prewarm(char *const argv[], const char *file)
 {
     if (warm.pid) return;
+    (void)unlink(EREADEROS_OPEN); /* a hidden opening waits for a request made to it */
     pid_t pid = spawn(argv, true, true);
     if (pid > 0) warm_keep(pid, argv[0], file);
 }
