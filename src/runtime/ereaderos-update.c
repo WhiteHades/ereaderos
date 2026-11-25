@@ -260,11 +260,12 @@ done:
     return result;
 }
 
-int ereaderos_discover(int argc, char **argv);
+int ereaderos_discover(int argc, char **argv), ereaderos_gray(int argc, char **argv);
 int main(int argc, char **argv)
 {
     const char *self = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
     if (!strcmp(self, "ereaderos-discover")) return ereaderos_discover(argc, argv); /* one program holds OpenSSL */
+    if (!strcmp(self, "ereaderos-gray")) return ereaderos_gray(argc, argv); /* and the picture decoder */
     char url[512];
     if (ereaderos_config_get("update_url", url, sizeof url)) snprintf(url, sizeof url, "%s", DEFAULT_URL);
     bool check = argc == 2 && !strcmp(argv[1], "check"), newest = argc == 2;

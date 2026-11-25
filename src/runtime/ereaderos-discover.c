@@ -9,6 +9,7 @@
 #include "ereaderos-net.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -22,6 +23,7 @@
 #include <unistd.h>
 
 #define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
 #define STBI_NO_STDIO
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_RESIZE_IMPLEMENTATION
@@ -90,30 +92,56 @@ static bool text_at(const char *from, const char *end, char *out, size_t size)
     return *p == '<';
 }
 
+/* A picture as Home draws it: gray, WIDTH x HEIGHT, its clear parts white. `fill` crops evenly to fill the
+ * box (a cover); else the whole picture fits inside it (a logo). Written whole, then put in place. */
+static bool gray(const uint8_t *data, size_t size, int width, int height, bool fill, const char *path)
+{
+    int w, h, channels;
+    uint8_t *image = size < INT_MAX ? stbi_load_from_memory(data, (int)size, &w, &h, &channels, 2) : nullptr;
+    if (!image) return false;
+    uint8_t *out = malloc((size_t)width * (size_t)height);
+    double a = (double)width / w, b = (double)height / h, scale = fill == (a > b) ? a : b;
+    int dx = (int)(w * scale - width) / 2, dy = (int)(h * scale - height) / 2;
+    for (int y = 0; out && y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            double fx = (x + dx) / scale, fy = (y + dy) / scale; /* outside the picture is the page: white */
+            const uint8_t *p = fx < 0 || fy < 0 || fx >= w || fy >= h ? (const uint8_t[]){ 255, 255 } : image + 2 * ((size_t)fy * (size_t)w + (size_t)fx);
+            out[(size_t)y * (size_t)width + (size_t)x] = (uint8_t)((p[0] * p[1] + 255 * (255 - p[1])) / 255);
+        }
+    stbi_image_free(image);
+    char temp[300];
+    snprintf(temp, sizeof temp, "%s.part", path);
+    int fd = out ? open(temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
+    size_t bytes = (size_t)width * (size_t)height;
+    bool ok = fd >= 0 && write(fd, out, bytes) == (ssize_t)bytes;
+    if (fd >= 0) close(fd);
+    free(out);
+    return ok && !rename(temp, path);
+}
+
 /* A cover as Home draws one: 240 x 320 gray, filled and cropped evenly. */
 static bool cover(const char *url, const char *path)
 {
     size_t size;
     char *jpeg = fetch(url, 1 << 20, &size);
-    int w, h, channels;
-    uint8_t *image = jpeg ? stbi_load_from_memory((const uint8_t *)jpeg, (int)size, &w, &h, &channels, 1) : nullptr;
+    bool ok = jpeg && gray((const uint8_t *)jpeg, size, COVER_W, COVER_H, true, path);
     free(jpeg);
-    if (!image) return false;
-    static uint8_t out[COVER_W * COVER_H];
-    double scale = (double)COVER_W / w > (double)COVER_H / h ? (double)COVER_W / w : (double)COVER_H / h;
-    int dx = (int)(w * scale - COVER_W) / 2, dy = (int)(h * scale - COVER_H) / 2;
-    for (int y = 0; y < COVER_H; ++y)
-        for (int x = 0; x < COVER_W; ++x) {
-            int sx = (int)((x + dx) / scale), sy = (int)((y + dy) / scale);
-            out[y * COVER_W + x] = image[(sy < h ? sy : h - 1) * w + (sx < w ? sx : w - 1)];
-        }
-    stbi_image_free(image);
-    char temp[256];
-    snprintf(temp, sizeof temp, "%s.part", path);
-    int fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    bool ok = fd >= 0 && write(fd, out, sizeof out) == (ssize_t)sizeof out;
+    return ok;
+}
+
+/* ereaderos-gray PICTURE OUT SIZE: an app's own logo, PNG or JPEG, fitted in a gray square for Home, its
+ * time the picture's so Home sees when the app changes it. */
+int ereaderos_gray(int argc, char **argv)
+{
+    int side = argc == 4 ? atoi(argv[3]) : 0, fd = side > 0 && side <= 512 ? open(argv[1], O_RDONLY | O_CLOEXEC) : -1;
+    struct stat st;
+    uint8_t *data = fd >= 0 && !fstat(fd, &st) && st.st_size > 0 && st.st_size <= 4 << 20 ? malloc((size_t)st.st_size) : nullptr;
+    bool ok = data && read(fd, data, (size_t)st.st_size) == st.st_size && gray(data, (size_t)st.st_size, side, side, false, argv[2]);
     if (fd >= 0) close(fd);
-    return ok && !rename(temp, path);
+    free(data);
+    if (ok) (void)utimensat(AT_FDCWD, argv[2], (struct timespec[]){ st.st_mtim, st.st_mtim }, 0);
+    else fputs("usage: ereaderos-gray PICTURE OUT SIZE (a PNG or JPEG)\n", stderr);
+    return !ok;
 }
 
 static int search(const char *words)
