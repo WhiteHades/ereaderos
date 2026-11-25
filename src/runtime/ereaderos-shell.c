@@ -315,10 +315,13 @@ static int fold(unsigned char c) { return (unsigned)(c - 'A') < 26 ? c + 32 : c;
 /* Text as search reads it: lower case, and a Latin letter without its accent, so Été reads ete. */
 static int fold_into(const char *t, char out[256])
 {
-    static const char upper[] = "aaaaaaaceeeeiiiidnooooo*ouuuuyts", lower[] = "aaaaaaaceeeeiiiidnooooo/ouuuuyty";
+    static const char upper[] = "aaaaaaaceeeeiiiidnooooo*ouuuuyts", lower[] = "aaaaaaaceeeeiiiidnooooo/ouuuuyty",
+        extended[] = "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
     int n = 0;
     for (const unsigned char *p = (const unsigned char *)t; *p && n < 255; ++p)
         if (*p == 0xc3 && p[1] >= 0x80 && p[1] <= 0xbf) out[n++] = (p[1] < 0xa0 ? upper : lower)[p[1] & 31], ++p;
+        else if ((*p == 0xc4 || *p == 0xc5) && p[1] >= 0x80 && p[1] <= 0xbf) out[n++] = extended[(*p - 0xc4) << 6 | (p[1] & 63)], ++p; /* ř reads r */
+        else if ((*p == 0xcc || (*p == 0xcd && p[1] <= 0xaf)) && p[1] >= 0x80) ++p; /* an accent written apart from its letter */
         else out[n++] = (char)fold(*p);
     out[n] = '\0';
     return n;
@@ -332,12 +335,12 @@ static uint32_t letters_of(const char *s)
 }
 /* The query's words, read once a keystroke: each folded, with its letters, the typos it may
  * have, and where each byte stands in it, for counting the letters a title holds in order. */
-static struct { char at[48]; int m, typos; uint32_t letters; uint64_t where[256]; } words[8];
+static struct { char at[48]; int m, typos; uint32_t letters, where[256]; } words[24];
 static int word_count;
 static void read_query(void)
 {
     word_count = 0;
-    for (const char *w = query; *w && word_count < 8;) {
+    for (const char *w = query; *w && word_count < 24;) {
         while (*w == ' ') ++w;
         int m = (int)strcspn(w, " ");
         if (!m) break;
@@ -349,8 +352,8 @@ static void read_query(void)
         memset(k->where, 0, sizeof k->where);
         for (int i = 0; i < n; ++i) { /* both cases, so the count reads a title as it is */
             unsigned char c = (unsigned char)folded[i];
-            k->where[c] |= 1ULL << i;
-            if ((unsigned)(c - 'a') < 26) k->where[c - 32] |= 1ULL << i;
+            k->where[c] |= i < 32 ? 1U << i : 0;
+            if ((unsigned)(c - 'a') < 26) k->where[c - 32] |= i < 32 ? 1U << i : 0;
         }
         ++word_count, w += m;
     }
@@ -377,9 +380,14 @@ static int word_score(int k, const char *title, bool plain)
             uint32_t v = ~0U;
             for (int j = 0; j < n; ++j) { uint32_t u = v & (uint32_t)words[k].where[(unsigned char)t[j]]; v = (v + u) | (v - u); }
             held = __builtin_popcount(~v & (uint32_t)((1ULL << m) - 1));
-        } else {
-            uint64_t v = ~0ULL;
-            for (int j = 0; j < n; ++j) { uint64_t u = v & words[k].where[(unsigned char)t[j]]; v = (v + u) | (v - u); }
+        } else { /* a word of more than 32 letters, seldom typed: its 64 bit table, made here */
+            uint64_t where[256] = {}, v = ~0ULL;
+            for (int i = 0; i < m; ++i) {
+                unsigned char c = (unsigned char)w[i];
+                where[c] |= 1ULL << i;
+                if ((unsigned)(c - 'a') < 26) where[c - 32] |= 1ULL << i;
+            }
+            for (int j = 0; j < n; ++j) { uint64_t u = v & where[(unsigned char)t[j]]; v = (v + u) | (v - u); }
             held = __builtin_popcountll(~v & ((1ULL << m) - 1));
         }
         if (m - held > typos) return NONE;
