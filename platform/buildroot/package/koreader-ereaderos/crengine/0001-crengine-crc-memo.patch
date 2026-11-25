@@ -1,0 +1,252 @@
+crengine: remember the CRC32 of each opened book by the file's identity (path, size,
+mtime with nanoseconds, inode, device) in crc32.memo in the cache directory, so a book
+that was opened before is not read whole again before its cache is found. Cache
+names and validation use the same CRC as before.
+
+diff --git a/thirdparty/kpvcrlib/crengine/crengine/include/crcmemo.h b/thirdparty/kpvcrlib/crengine/crengine/include/crcmemo.h
+new file mode 100644
+index 0000000..03519a6
+--- /dev/null
++++ b/thirdparty/kpvcrlib/crengine/crengine/include/crcmemo.h
+@@ -0,0 +1,163 @@
++/** \file crcmemo.h
++    \brief The CRC32 of a whole file, remembered by the file's identity.
++
++    Opening a book computes the CRC32 of the whole file before the document cache
++    is looked up, which reads the whole file. The memo keeps that CRC in a small
++    file in the cache directory, one line per file, newest first:
++
++        crc dev ino mtime_sec mtime_nsec size path
++
++    A line is used only when every field matches the open file, so a changed,
++    moved or replaced file is read again. The memo holds at most CRC_MEMO_LINES
++    lines in CRC_MEMO_BYTES bytes, and is replaced whole by a rename, so a torn
++    write leaves the old memo or a new one. Lines that do not parse are dropped.
++
++    Plain C, so a host test can use it as is.
++*/
++#ifndef CRCMEMO_H_INCLUDED
++#define CRCMEMO_H_INCLUDED
++
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#define CRC_MEMO_NAME "crc32.memo"
++#define CRC_MEMO_LINES 64
++#define CRC_MEMO_BYTES 65536
++#define CRC_MEMO_PATH 1024
++
++struct crc_memo {
++    unsigned crc;
++    unsigned long long dev, ino, size;
++    long long sec;
++    long nsec;
++    char path[CRC_MEMO_PATH];
++};
++
++/* The identity of the file open as fd at path; 0 when it cannot be had. */
++static int crc_memo_identity(int fd, const char * path, struct crc_memo * m)
++{
++    struct stat st;
++    size_t n = strlen(path);
++    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || n == 0 || n >= CRC_MEMO_PATH || strchr(path, '\n'))
++        return 0;
++    m->crc = 0;
++    m->dev = (unsigned long long)st.st_dev;
++    m->ino = (unsigned long long)st.st_ino;
++    m->size = (unsigned long long)st.st_size;
++    m->sec = (long long)st.st_mtim.tv_sec;
++    m->nsec = (long)st.st_mtim.tv_nsec;
++    memcpy(m->path, path, n + 1);
++    return 1;
++}
++
++/* The memo's lines, read whole into buf (CRC_MEMO_BYTES + 1 bytes); their length. */
++static size_t crc_memo_read(const char * dir, char * buf)
++{
++    char name[CRC_MEMO_PATH + 32];
++    size_t got = 0;
++    ssize_t r = 0;
++    int fd;
++    buf[0] = 0;
++    snprintf(name, sizeof name, "%s/" CRC_MEMO_NAME, dir);
++    fd = open(name, O_RDONLY | O_CLOEXEC);
++    if (fd < 0)
++        return 0;
++    while (got < CRC_MEMO_BYTES && (r = read(fd, buf + got, CRC_MEMO_BYTES - got)) > 0)
++        got += (size_t)r;
++    close(fd);
++    buf[got] = 0;
++    return r < 0 ? 0 : got;
++}
++
++/* The next whole line from *at into m; 0 at the end. A line that does not parse is skipped. */
++static int crc_memo_next(char ** at, struct crc_memo * m, char ** line, size_t * length)
++{
++    while (**at) {
++        char * start = *at, * end = strchr(start, '\n');
++        int used = -1;
++        size_t n;
++        if (!end)
++            return 0; /* a torn last line */
++        *at = end + 1;
++        if (sscanf(start, "%8x %llu %llu %lld %ld %llu %n", &m->crc, &m->dev, &m->ino, &m->sec, &m->nsec, &m->size, &used) < 6
++                || used < 0 || start + used >= end || (n = (size_t)(end - start - used)) >= CRC_MEMO_PATH)
++            continue;
++        memcpy(m->path, start + used, n);
++        m->path[n] = 0;
++        *line = start;
++        *length = (size_t)(end - start + 1);
++        return 1;
++    }
++    return 0;
++}
++
++static int crc_memo_same(const struct crc_memo * a, const struct crc_memo * b)
++{
++    return a->dev == b->dev && a->ino == b->ino && a->size == b->size && a->sec == b->sec && a->nsec == b->nsec
++        && !strcmp(a->path, b->path);
++}
++
++/* Fills m->crc from the memo in dir when a line matches m; 1 then. */
++static int crc_memo_find(const char * dir, struct crc_memo * m)
++{
++    char * buf = (char *)malloc(CRC_MEMO_BYTES + 1), * at = buf, * line;
++    struct crc_memo seen;
++    size_t length;
++    int found = 0;
++    if (!buf)
++        return 0;
++    crc_memo_read(dir, buf);
++    while (!found && crc_memo_next(&at, &seen, &line, &length))
++        if (crc_memo_same(&seen, m))
++            m->crc = seen.crc, found = 1;
++    free(buf);
++    return found;
++}
++
++/* Puts m first in the memo in dir, keeping the newest other lines that fit. */
++static void crc_memo_store(const char * dir, const struct crc_memo * m)
++{
++    char * old = (char *)malloc(CRC_MEMO_BYTES + 1), * out = (char *)malloc(CRC_MEMO_BYTES), * at = old, * line;
++    char name[CRC_MEMO_PATH + 32], temp[CRC_MEMO_PATH + 32];
++    struct crc_memo seen;
++    size_t length, used = 0;
++    int lines = 1, fd, n;
++    if (!old || !out)
++        goto done;
++    n = snprintf(out, CRC_MEMO_BYTES, "%08x %llu %llu %lld %ld %llu %s\n", m->crc, m->dev, m->ino, m->sec, m->nsec, m->size, m->path);
++    if (n <= 0 || n >= CRC_MEMO_BYTES)
++        goto done;
++    used = (size_t)n;
++    crc_memo_read(dir, old);
++    while (lines < CRC_MEMO_LINES && crc_memo_next(&at, &seen, &line, &length)) {
++        if (!strcmp(seen.path, m->path))
++            continue;
++        if (used + length > CRC_MEMO_BYTES)
++            break;
++        memcpy(out + used, line, length);
++        used += length;
++        lines++;
++    }
++    snprintf(name, sizeof name, "%s/" CRC_MEMO_NAME, dir);
++    snprintf(temp, sizeof temp, "%s/" CRC_MEMO_NAME ".tmp", dir);
++    fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
++    if (fd < 0)
++        goto done;
++    if (write(fd, out, used) == (ssize_t)used && !fsync(fd)) {
++        close(fd);
++        if (rename(temp, name))
++            unlink(temp);
++    } else {
++        close(fd);
++        unlink(temp);
++    }
++done:
++    free(old);
++    free(out);
++}
++
++#endif /* CRCMEMO_H_INCLUDED */
+diff --git a/thirdparty/kpvcrlib/crengine/crengine/include/lvstream.h b/thirdparty/kpvcrlib/crengine/crengine/include/lvstream.h
+index 7de8c82..270f708 100644
+--- a/thirdparty/kpvcrlib/crengine/crengine/include/lvstream.h
++++ b/thirdparty/kpvcrlib/crengine/crengine/include/lvstream.h
+@@ -817,6 +817,9 @@ LVStreamRef LVOpenFileStream( const lChar32 * pathname, int mode );
+ */
+ LVStreamRef LVOpenFileStream( const lChar8 * pathname, int mode );
+ 
++/// Sets the directory where the CRC32 of each file opened for reading is remembered, empty for none
++void LVSetCrcMemoDir( const lString32 & dir );
++
+ /// Open memory mapped file
+ /**
+     \param pathname is file name to open (unicode)
+diff --git a/thirdparty/kpvcrlib/crengine/crengine/src/lvstream.cpp b/thirdparty/kpvcrlib/crengine/crengine/src/lvstream.cpp
+index 00bfa70..3af3552 100644
+--- a/thirdparty/kpvcrlib/crengine/crengine/src/lvstream.cpp
++++ b/thirdparty/kpvcrlib/crengine/crengine/src/lvstream.cpp
+@@ -61,6 +61,12 @@ extern "C" {
+ #include <unistd.h>
+ #include <dlfcn.h>
+ #include <errno.h>
++#include "../include/crcmemo.h"
++/// The document cache directory, where the CRC32 of each opened file is remembered.
++static lString8 crcMemoDir;
++void LVSetCrcMemoDir( const lString32 & dir ) { crcMemoDir = UnicodeToUtf8(dir); }
++#else
++void LVSetCrcMemoDir( const lString32 & ) { }
+ #endif
+ 
+ 
+@@ -1037,6 +1043,25 @@ protected:
+     lvsize_t               m_size;
+     lvpos_t                m_pos;
+ public:
++#ifdef _LINUX
++    /// calculate crc32 code for the whole file, or take it from the memo when the file is the one it was taken from
++    virtual lverror_t getcrc32( lUInt32 & dst )
++    {
++        struct crc_memo memo;
++        bool known = !_crc && !_crcFailed && m_mode == LVOM_READ && m_fd != -1 && !crcMemoDir.empty()
++            && crc_memo_identity( m_fd, UnicodeToUtf8(m_fname).c_str(), &memo );
++        if ( known && crc_memo_find( crcMemoDir.c_str(), &memo ) ) {
++            dst = _crc = memo.crc;
++            return LVERR_OK;
++        }
++        lverror_t res = LVNamedStream::getcrc32( dst );
++        if ( known && res == LVERR_OK ) {
++            memo.crc = dst;
++            crc_memo_store( crcMemoDir.c_str(), &memo );
++        }
++        return res;
++    }
++#endif
+     /// flushes unsaved data from buffers to file, with optional flush of OS buffers
+     virtual lverror_t Flush( bool sync )
+     {
+diff --git a/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp b/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
+index 0ef7ac2..a955520 100644
+--- a/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
++++ b/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
+@@ -19022,13 +19022,16 @@ bool ldomDocCache::init( lString32 cacheDir, lvsize_t maxSize )
+     if ( !_cacheInstance->init() ) {
+         delete _cacheInstance;
+         _cacheInstance = NULL;
++        LVSetCrcMemoDir( lString32::empty_str );
+         return false;
+     }
++    LVSetCrcMemoDir( cacheDir );
+     return true;
+ }
+ 
+ bool ldomDocCache::close()
+ {
++    LVSetCrcMemoDir( lString32::empty_str );
+     if ( !_cacheInstance )
+         return false;
+     delete _cacheInstance;

@@ -1,0 +1,160 @@
+cre: document:updateCache(ms) saves the layout cache as closing does, without
+closing, for at most ms milliseconds; true when done, false to go on, nil on error.
+crengine: a timed save starts over after any change and after it ends, so a later
+save never marks the cache fresh without writing it; and a stage it finished is
+not done again, so a short limit still ends.
+
+diff --git a/cre.cpp b/cre.cpp
+index 6a6ac00..b0dc6a0 100644
+--- a/cre.cpp
++++ b/cre.cpp
+@@ -758,6 +758,25 @@ static int invalidateCacheFile(lua_State *L) {
+     return 0;
+ }
+ 
++/* Saves what changed to the cache file, as closing does, but keeps the document open.
++ * Works for at most ms milliseconds when given (more than 0); call it again to go on.
++ * Returns true when all is saved, false when the time ran out, nil on an error. */
++static int updateCache(lua_State *L) {
++    CreDocument *doc = (CreDocument*) luaL_checkudata(L, 1, "credocument");
++    lInt64 ms = luaL_optinteger(L, 2, 0);
++    if (doc->text_view == NULL) {
++        lua_pushboolean(L, true);
++        return 1;
++    }
++    CRTimerUtil limit = ms > 0 ? CRTimerUtil(ms) : CRTimerUtil();
++    ContinuousOperationResult res = doc->text_view->updateCache(limit);
++    if (res == CR_ERROR)
++        lua_pushnil(L);
++    else
++        lua_pushboolean(L, res == CR_DONE);
++    return 1;
++}
++
+ static int getCacheFilePath(lua_State *L) {
+     CreDocument *doc = (CreDocument*) luaL_checkudata(L, 1, "credocument");
+     lString32 cache_path = doc->dom_doc->getCacheFilePath();
+@@ -4430,6 +4449,7 @@ static const struct luaL_Reg credocument_meth[] = {
+     {"hasCacheFile", hasCacheFile},
+     {"isCacheFileStale", isCacheFileStale},
+     {"invalidateCacheFile", invalidateCacheFile},
++    {"updateCache", updateCache},
+     {"getCacheFilePath", getCacheFilePath},
+     {"updateTocAndPageMap", updateTocAndPageMap},
+     {"getStatistics", getStatistics},
+diff --git a/thirdparty/kpvcrlib/crengine/crengine/include/lvtinydom.h b/thirdparty/kpvcrlib/crengine/crengine/include/lvtinydom.h
+index b1c7044..41ff780 100644
+--- a/thirdparty/kpvcrlib/crengine/crengine/include/lvtinydom.h
++++ b/thirdparty/kpvcrlib/crengine/crengine/include/lvtinydom.h
+@@ -676,7 +676,7 @@ public:
+     }
+ 
+     /// add named BLOB data to document
+-    bool addBlob(lString32 name, const lUInt8 * data, int size) { _cacheFileStale = true ; return _blobCache.addBlob(data, size, name); }
++    bool addBlob(lString32 name, const lUInt8 * data, int size) { setCacheFileStale(true); return _blobCache.addBlob(data, size, name); }
+     /// get BLOB by name
+     LVStreamRef getBlob(lString32 name) { return _blobCache.getBlob(name); }
+ 
+@@ -755,7 +755,8 @@ public:
+     /// is cache file stale
+     bool isCacheFileStale() { return _cacheFileStale; }
+     /// set cache file stale flag
+-    void setCacheFileStale( bool stale ) { _cacheFileStale = stale; }
++    /// a change after part of a timed save makes the next save start over, so no stage keeps older data
++    void setCacheFileStale( bool stale ) { _cacheFileStale = stale; if ( stale ) _mapSavingStage = 0; }
+ 
+     /// is built (and cached) DOM possibly invalid (can happen when some nodes have changed display style)
+     bool isBuiltDomStale() {
+diff --git a/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp b/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
+index a955520..b8aae7b 100644
+--- a/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
++++ b/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
+@@ -17998,6 +17998,9 @@ static const char * styles_magic = "CRSTYLES";
+ 
+ #define CHECK_EXPIRATION(s) \
+     if ( maxTime.expired() ) { CRLog::info("timer expired while " s); return CR_TIMEOUT; }
++/// a stage done whole is not done again: a timed save goes on from the next one, so a short limit still ends
++#define CHECK_EXPIRATION_THEN(next, s) \
++    if ( maxTime.expired() ) { _mapSavingStage = next; CRLog::info("timer expired after " s); return CR_TIMEOUT; }
+ 
+ /// saves changes to cache file, limited by time interval (can be called again to continue after TIMEOUT)
+ ContinuousOperationResult ldomDocument::saveChanges( CRTimerUtil & maxTime, LVDocViewCallback * progressCallback )
+@@ -18017,7 +18020,7 @@ ContinuousOperationResult ldomDocument::saveChanges( CRTimerUtil & maxTime, LVDo
+     }
+ 
+     CRLog::trace("ldomDocument::saveChanges(timeout=%d stage=%d)", maxTime.interval(), _mapSavingStage);
+-    setCacheFileStale(true);
++    _cacheFileStale = true; // a timed save goes on where it stopped
+ 
+     switch (_mapSavingStage) {
+     default:
+@@ -18103,7 +18106,7 @@ ContinuousOperationResult ldomDocument::saveChanges( CRTimerUtil & maxTime, LVDo
+         }
+         if (!maxTime.infinite())
+             _cacheFile->flush(false, maxTime); // intermediate flush
+-        CHECK_EXPIRATION("saving props data")
++        CHECK_EXPIRATION_THEN(6, "saving props data")
+         if (progressCallback) progressCallback->OnSaveCacheFileProgress(45);
+         // fall through
+     case 6:
+@@ -18119,7 +18122,7 @@ ContinuousOperationResult ldomDocument::saveChanges( CRTimerUtil & maxTime, LVDo
+         }
+         if (!maxTime.infinite())
+             _cacheFile->flush(false, maxTime); // intermediate flush
+-        CHECK_EXPIRATION("saving ID data")
++        CHECK_EXPIRATION_THEN(7, "saving ID data")
+         if (progressCallback) progressCallback->OnSaveCacheFileProgress(50);
+         // fall through
+     case 7:
+@@ -18135,7 +18138,7 @@ ContinuousOperationResult ldomDocument::saveChanges( CRTimerUtil & maxTime, LVDo
+         }
+         if (!maxTime.infinite())
+             _cacheFile->flush(false, maxTime); // intermediate flush
+-        CHECK_EXPIRATION("saving page data")
++        CHECK_EXPIRATION_THEN(8, "saving page data")
+         if (progressCallback) progressCallback->OnSaveCacheFileProgress(60);
+         // fall through
+     case 8:
+@@ -18148,7 +18151,7 @@ ContinuousOperationResult ldomDocument::saveChanges( CRTimerUtil & maxTime, LVDo
+         }
+         if (!maxTime.infinite())
+             _cacheFile->flush(false, maxTime); // intermediate flush
+-        CHECK_EXPIRATION("saving node data")
++        CHECK_EXPIRATION_THEN(9, "saving node data")
+         if (progressCallback) progressCallback->OnSaveCacheFileProgress(70);
+         // fall through
+     case 9:
+@@ -18194,7 +18197,7 @@ ContinuousOperationResult ldomDocument::saveChanges( CRTimerUtil & maxTime, LVDo
+         }
+         if (!maxTime.infinite())
+             _cacheFile->flush(false, maxTime); // intermediate flush
+-        CHECK_EXPIRATION("saving TOC data")
++        CHECK_EXPIRATION_THEN(10, "saving TOC data")
+         if (progressCallback) progressCallback->OnSaveCacheFileProgress(80);
+         // fall through
+     case 10:
+@@ -18216,7 +18219,7 @@ ContinuousOperationResult ldomDocument::saveChanges( CRTimerUtil & maxTime, LVDo
+                 CRLog::error("Error while saving embedded font data");
+                 return CR_ERROR;
+             }
+-            CHECK_EXPIRATION("saving embedded fonts")
++            CHECK_EXPIRATION_THEN(12, "saving embedded fonts")
+         }
+         if (progressCallback) progressCallback->OnSaveCacheFileProgress(95);
+         // fall through
+@@ -18229,13 +18232,13 @@ ContinuousOperationResult ldomDocument::saveChanges( CRTimerUtil & maxTime, LVDo
+                 CRLog::error("Error while updating index of cache file");
+                 return CR_ERROR;
+             }
+-            CHECK_EXPIRATION("flushing")
++            CHECK_EXPIRATION_THEN(13, "flushing")
+         }
+         if (progressCallback) progressCallback->OnSaveCacheFileProgress(100);
+         // fall through
+     case 13:
+-        _mapSavingStage = 13;
+         setCacheFileStale(false);
++        _mapSavingStage = 0; // the next save writes what changes after this one
+     }
+     CRLog::trace("ldomDocument::saveChanges() - done");
+     if (progressCallback) progressCallback->OnSaveCacheFileEnd();
