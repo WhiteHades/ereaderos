@@ -310,7 +310,7 @@ static void every_page(void)
         struct ui_box reach[128];
         size_t n = 0;
         for (size_t i = 0; i < target_n && !keys && n < 120; ++i) reach[n++] = target[i].box;
-        for (int i = 0; i < TABS && !keys && !over && !page_back && line < STRIP; ++i) reach[n++] = tab_box(i);
+        for (int i = 0; i < TABS && !keys && !over && !page_back && line < STRIP; ++i) reach[n++] = slot_box(FIRST_PLACE + i, NAVBAR);
         /* The book being read is one swipe away from every page. */
         if (!keys && !over) {
             follow(&p);
@@ -378,7 +378,7 @@ static void key(const char *keys)
         else tap_at(on[i].at.x + on[i].at.w / 2, on[i].at.y + on[i].at.h / 2);
     }
 }
-static void go(enum tab t) { tap_at(tab_box(tab_place(t)).x + TAB / 2, NAV + 60); }
+static void go(enum tab t) { tap_at(slot_box(FIRST_PLACE + tab_place(t), NAVBAR).x + TAB / 2, NAV + 60); }
 static void opened_book(const char *title)
 {
     int b = launching ? live_book() : -1;

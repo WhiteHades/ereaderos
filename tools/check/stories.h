@@ -9,6 +9,7 @@ static size_t stories(void)
     STORY("turn the new books") { ++n; swipe(500, 1100, 500, 500); see("Treasure Island"); struct shown *t = need("New books"); int y = t ? t->at.y + 200 : 900; swipe(800, y, 300, y); gone("Treasure Island"); swipe(300, y, 800, y); see("Treasure Island"); }
     STORY("the edge of the next cover turns the shelf") { ++n; swipe(500, 1100, 500, 500); struct shown *t = need("New books"); if (t) tap_at(UI_W - 20, t->at.y + 200); gone("Treasure Island"); }
     STORY("the book in the middle of the bottom bar opens it, and Home stands at the end") { ++n; go(SETTINGS); tap("Personalize"); tap("Book in the bottom bar"); see("In the middle"); tap("Settings"); tap_at(UI_W - 50, 1400); see("Continue reading"); tap_at(536, 1400); opened_book("Frankenstein"); }
+    STORY("with the book in the middle, a place dragged to the end stands there") { ++n; go(SETTINGS); tap("Personalize"); tap("Book in the bottom bar"); tap("Settings"); drag_to(slot_box(FIRST_PLACE + 3, NAVBAR).x + 80, NAV + 60, UI_W - 30, NAV + 60); if (tab_at(2) != APPS) fail("story", "%s", story); }
     STORY("the cover at the end of the line opens the book, from a page inside Settings too") { ++n; go(SETTINGS); tap("Display"); tap_at(UI_W - 50, 1400); opened_book("Frankenstein"); }
     STORY("search from any place") { ++n; go(APPS); tap_at(60, 1400); key("moby"); see("Moby Dick"); }
     STORY("all recent books") { ++n; tap("Recent books"); see("All books"); see("By recent"); see("Frankenstein"); }
@@ -20,7 +21,7 @@ static size_t stories(void)
     STORY("move a block by dragging it") { ++n; above("Continue reading", "Recent books"); drag_text("Recent books", "Frankenstein", -60); above("Recent books", "Continue reading"); }
     STORY("reset Home") { ++n; hold_on("Recent books"); tap("Recent books"); tap("Reset"); tap("Home"); see("Recent books"); }
     STORY("Home stands in the middle") { ++n; if (tab_at(2) != HOME) fail("story", "%s", story); }
-    STORY("move a place") { ++n; drag_to(tab_box(4).x + 80, NAV + 60, SIDE + 20, NAV + 60); if (tab_at(0) != SETTINGS) fail("story", "%s", story); go(SETTINGS); see("Software update"); }
+    STORY("move a place") { ++n; drag_to(slot_box(FIRST_PLACE + 4, NAVBAR).x + 80, NAV + 60, SIDE + 20, NAV + 60); if (tab_at(0) != SETTINGS) fail("story", "%s", story); go(SETTINGS); see("Software update"); }
     STORY("move a quick control") { ++n; tap_at(536, 48); drag_to(toggle_box(4).x + 90, BAR + 70, 60, BAR + 70); if (control_at(0) != 4) fail("story", "%s", story); }
     STORY("find a book by its name") { ++n; go(LIBRARY_TAB); tap_at(60, 1400); key("moby"); see("Moby Dick"); gone("Dracula"); }
     STORY("find a book with a typo") { ++n; go(HOME); tap_at(60, 1400); key("mobu"); see("Moby Dick"); gone("Dracula"); gone("Treasure Island"); }
@@ -33,7 +34,7 @@ static size_t stories(void)
     STORY("a book's notes") { ++n; hold_at(200, 480); tap("Notes and highlights"); see("We are unfashioned"); tap("Book"); see("Read in KOReader"); }
     STORY("deleting asks first") { ++n; hold_at(200, 480); tap("Delete book"); see("Delete this book?"); tap("Cancel"); see("Read in KOReader"); }
     STORY("larger text") { ++n; go(SETTINGS); tap("Personalize"); tap("Text size"); see("Large"); }
-    STORY("the bottom bar as icons") { ++n; go(SETTINGS); tap("Personalize"); tap("Bottom bar"); tap_at(line_card(ICONS).x + 100, line_card(ICONS).y + 200); if (line != ICONS) fail("story", "%s", story); tap("Personalize"); tap("Settings"); tap_at(tab_box(2).x + 80, 1400); see("Continue reading"); }
+    STORY("the bottom bar as icons") { ++n; go(SETTINGS); tap("Personalize"); tap("Bottom bar"); tap_at(line_card(ICONS).x + 100, line_card(ICONS).y + 200); if (line != ICONS) fail("story", "%s", story); tap("Personalize"); tap("Settings"); tap_at(slot_box(FIRST_PLACE + 2, NAVBAR).x + 80, 1400); see("Continue reading"); }
     STORY("the bottom bar as a strip: press, slide, let go") { ++n; go(SETTINGS); tap("Personalize"); tap("Bottom bar"); tap_at(line_card(STRIP).x + 100, line_card(STRIP).y + 200); tap("Personalize"); tap("Settings"); swipe(536, 1430, SIDE + 80, DOCK.y + 60); see("All books"); tap_at(536, 1430); tap("Settings"); see("Connections"); }
     STORY("the bottom bar as the mascot") { ++n; go(SETTINGS); tap("Personalize"); tap("Bottom bar"); tap_at(line_card(MASCOT).x + 100, line_card(MASCOT).y + 200); tap("Personalize"); tap("Settings"); tap_at(536, 1430); tap("Library"); see("All books"); }
     STORY("no date, no percentage") { ++n; go(SETTINGS); tap("Personalize"); tap("Date"); gone("Wed 25 Nov"); tap("Battery percentage"); gone("76%"); }

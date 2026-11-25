@@ -989,7 +989,6 @@ static const char *const tab_names[] = { "Home", "Library", "Files", "Apps", "Se
 static const char *const tab_icons[] = { UI_HOME, UI_BOOKS, UI_FOLDER, UI_APPS, UI_GEAR };
 static enum tab tab_at(int i) { return (enum tab)(strchr("hlfas", layouts[TAB_ORDER].now[i]) - "hlfas"); }
 static int tab_place(enum tab t) { int i = 0; while (tab_at(i) != t) ++i; return i; }
-static struct ui_box tab_box(int i) { return (struct ui_box){ SIDE + i * TAB, NAV, TAB, UI_H - NAV }; }
 static struct ui_box toggle_box(int i) { return (struct ui_box){ M + i * (UI_W - 2 * M) / 5, BAR + 16, (UI_W - 2 * M) / 5, 184 }; }
 static int control_at(int i) { return (int)(strchr("wntzs", layouts[CONTROLS].now[i]) - "wntzs"); }
 static int control_place(int c) { int i = 0; while (control_at(i) != c) ++i; return i; }
@@ -2829,8 +2828,8 @@ static void drag_sources(struct ui_touch t)
         drag_over(&layouts[CONTROLS], 5, true);
         for (size_t i = 0; i < 5; ++i) drag.box[i] = toggle_box((int)i), drag.place[i] = (uint8_t)i;
     } else if (!page_back && line < STRIP && ui_inside(NAVBAR, t.x, t.y)) {
-        drag_over(&layouts[TAB_ORDER], TABS, true);
-        for (size_t i = 0; i < TABS; ++i) drag.box[i] = shrink(tab_box((int)i), 24, 12), drag.place[i] = (uint8_t)i;
+        drag_over(&layouts[TAB_ORDER], TABS, true); /* in the order the reader sees: with the book in the middle, the third place stands last */
+        for (size_t i = 0; i < TABS; ++i) drag.box[i] = shrink(slot_box(FIRST_PLACE + (int)(book_middle() ? "01342"[i] - '0' : i), NAVBAR), 24, 12), drag.place[i] = (uint8_t)i;
     } else if (panel == ARRANGE) {
         drag_over(&layouts[BLOCKS], strlen(layouts[BLOCKS].now), false);
         for (size_t i = 0; i < drag.n; ++i) drag.box[i] = shrink(arrange_row(i), M / 2, 4), drag.place[i] = (uint8_t)i;
@@ -2876,8 +2875,12 @@ static bool on_drag(struct ui_touch t)
     struct layout *o = drag.over;
     drag.over = nullptr;
     if (!drag.moved) return t.gesture == UI_NONE;
+    bool seen = o == &layouts[TAB_ORDER] && book_middle();
+    char *p = o->now, c;
+    if (seen) c = p[2], memmove(p + 2, p + 3, 2), p[4] = c; /* the places as seen */
     if (t.gesture != UI_NONE && drag.to != drag.from && drag.to != drag.from + 1)
         layout_move(o, drag.place[drag.from], drag.to < drag.n ? drag.place[drag.to] : (size_t)drag.place[drag.n - 1] + 1);
+    if (seen) c = p[4], memmove(p + 3, p + 2, 2), p[2] = c, (void)ereaderos_config_set(o->key, o->now); /* and as kept */
     draw(sheet ? OPEN_SHEET : SCREEN);
     return true;
 }
