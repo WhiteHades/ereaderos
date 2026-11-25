@@ -85,10 +85,12 @@ int ereaderos_notice(const char *text);
 /* Launches an app in the foreground and waits; returns its exit status. */
 int ereaderos_app_run(char *const argv[]);
 int ereaderos_app_open(char *const argv[], const char *file);
-void ereaderos_app_prewarm(char *const argv[]);
+void ereaderos_app_prewarm(char *const argv[], const char *file);
 void ereaderos_warm_end(void);
 int ereaderos_touch_open(int flags);
 #define EREADEROS_WARM EREADEROS_RUN "/warm"
 #define EREADEROS_LEFT EREADEROS_RUN "/left"
 #define EREADEROS_OPEN EREADEROS_RUN "/open"
+#define EREADEROS_WAKE EREADEROS_RUN "/wake"
+#define EREADEROS_SHOWN EREADEROS_RUN "/shown" /* the book whose kept page the shell put on screen */
 #endif

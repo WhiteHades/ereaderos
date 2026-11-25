@@ -3211,7 +3211,7 @@ static void prewarm(void)
     snprintf(tried, sizeof tried, "%s", current.path);
     start(a, current.path);
     launching = false, *launch_file = '\0';
-    ereaderos_app_prewarm(launch_argv);
+    ereaderos_app_prewarm(launch_argv, current.path);
 }
 
 /* Milliseconds to the next minute, when the clock and battery redraw. */
@@ -3472,7 +3472,9 @@ int ereaderos_home_main(int, char **)
         size_t shown_bytes;
         uint8_t *shown = ui_pixels(&shown_bytes);
         if ((home_shown = malloc(shown_bytes))) memcpy(home_shown, shown, shown_bytes), shown_tab = tab;
-        if (*launch_file) (void)page_show(launch_file); /* without a kept page the app draws its own first */
+        /* Without a kept page the app draws its own first; with one, a warm app need not draw it again. */
+        if (*launch_file && page_show(launch_file)) (void)ereaderos_write_file(EREADEROS_SHOWN, launch_file);
+        else (void)unlink(EREADEROS_SHOWN);
         ui_close();
         /* KOReader's own "ereaderOS Home" in its menus ends with 88: Home, not the page left. */
         if (ereaderos_app_open(launch_argv, launch_file) == 88) tab = HOME, page = home_top = home_depth = 0, settings_page = TOP, stats_open = false;

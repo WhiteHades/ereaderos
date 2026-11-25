@@ -74,11 +74,22 @@ function M.install(Device)
         reset(self)
         seed(self)
     end
-    -- The shell wakes a warm reader through the panel: F6, which nothing on the panel sends.
-    local key = input.handleKeyBoardEv
-    input.handleKeyBoardEv = function(self, ev)
-        if ev.code ~= 64 then return key(self, ev) end -- KEY_F6
-        if ev.value == 1 then self:resetState() M.resumed() end
+    -- The shell wakes a warm reader with F6 through a pipe read as one more input device, on any Kindle.
+    -- This process keeps a writer open too, so the pipe never reads as hung up between the shell's writes.
+    if os.getenv("EREADEROS_WARM") == "1" then
+        require("ffi/posix_h")
+        pcall(ffi.cdef, "int mkfifo(const char *path, unsigned int mode);")
+        local wake = "/run/ereaderos/wake"
+        C.mkfifo(wake, 384)
+        if pcall(input.open, input, wake) then M.wake_writer = C.open(wake, bit.bor(C.O_WRONLY, C.O_NONBLOCK, C.O_CLOEXEC)) end
+    end
+    -- In both handlers: while KOReader holds input back (a book opening), it reads keys with the second.
+    for _, name in ipairs{ "handleKeyBoardEv", "handlePowerManagementOnlyEv" } do
+        local handle = input[name]
+        input[name] = function(self, ev)
+            if ev.code ~= 64 then return handle(self, ev) end -- KEY_F6
+            if ev.value == 1 then self:resetState() M.resumed() end
+        end
     end
     input.handleTouchEv = function(self, ev)
         if M.away then return end -- the rest of the move that went Home, read before the shell took the panel
@@ -216,8 +227,8 @@ function M.resumed()
     local c, UIManager, Event = C(), require("ui/uimanager"), require("ui/event")
     c.setpgid(0, c.getpgid(c.getppid()))
     c.setpriority(0, 0, 0)
-    local f, want = io.open("/run/ereaderos/open"), ""
-    if f then want = f:read("*a") or "" f:close() os.remove("/run/ereaderos/open") end
+    local function take(path) local f = io.open(path) local text = f and f:read("*a") or "" if f then f:close() os.remove(path) end return text end
+    local want, shown = take("/run/ereaderos/open"), take("/run/ereaderos/shown")
     M.leaving, M.away = false, want == ":close" -- one that closes stays out of sight
     UIManager:nextTick(function()
         local ReaderUI = require("apps/reader/readerui")
@@ -232,7 +243,7 @@ function M.resumed()
             if ReaderUI.instance then ReaderUI.instance:switchDocument(want, true) else ReaderUI:showReader(want) end
         else
             UIManager:broadcastEvent(Event:new("ReadingResumed"))
-            UIManager:setDirty("all", "full")
+            if shown ~= reading then UIManager:setDirty("all", "full") end -- the shell showed this very page already
         end
     end)
 end

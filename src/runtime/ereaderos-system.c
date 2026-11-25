@@ -252,19 +252,22 @@ int ereaderos_touch_open(int flags)
  * open book at no processor cost, and the next opening of the same program resumes it with the book asked
  * for. One warm app at most: another program, a helper that changes the books, a restart of the shell or
  * a power-down ends it, and the kernel may take it back when memory runs short. */
-static struct { pid_t pid; bool stopped; char exec[256]; } warm;
+static struct { pid_t pid; bool stopped; char exec[256], file[4096]; } warm; /* file: the book opened hidden */
 
 static void wake(void);
 
-/* The warm app done leaving: true once it stopped itself, false when it is gone. A stop is reported once. */
+/* The warm app done leaving or opening hidden: true once it stopped itself, false when it is gone. A stop is
+ * reported once. One that has not stopped within 20 s (a hidden dialog, a fault) is ended: nobody waits on it. */
 static bool warm_ready(void)
 {
+    struct timespec pause = { 0, 10000000 };
     int status;
-    while (warm.pid && !warm.stopped) {
-        pid_t got = waitpid(warm.pid, &status, WUNTRACED);
-        if (got < 0 && errno == EINTR) continue;
-        if (got == warm.pid && WIFSTOPPED(status)) warm.stopped = true;
-        else warm.pid = 0;
+    for (int waited = 0; warm.pid && !warm.stopped; ++waited) {
+        pid_t got = waitpid(warm.pid, &status, WUNTRACED | WNOHANG);
+        if (got == warm.pid) { if (WIFSTOPPED(status)) warm.stopped = true; else warm.pid = 0; }
+        else if (got < 0 && errno != EINTR) warm.pid = 0;
+        else if (waited == 2000) kill(warm.pid, SIGKILL), (void)waitpid(warm.pid, NULL, 0), warm.pid = 0;
+        else nanosleep(&pause, NULL);
     }
     if (warm.pid && waitpid(warm.pid, &status, WNOHANG) == warm.pid) warm.pid = 0; /* taken back */
     if (!warm.pid) (void)unlink(EREADEROS_WARM);
@@ -303,11 +306,11 @@ void ereaderos_warm_end(void)
     (void)unlink(EREADEROS_WARM);
 }
 
-/* Tells a resumed app, through the panel it reads, to look at EREADEROS_OPEN: a press of F6, a key the
- * panel declares (the kernel passes on only those) and nothing sends. */
+/* Tells a resumed app to look at EREADEROS_OPEN: a press of F6 into EREADEROS_WAKE, a pipe the app reads
+ * as one more input device, so it works on every Kindle whatever keys its touch panel declares. */
 static void wake(void)
 {
-    int fd = ereaderos_touch_open(O_WRONLY);
+    int fd = open(EREADEROS_WAKE, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     struct input_event e[] = { { .type = EV_KEY, .code = KEY_F6, .value = 1 }, { .type = EV_SYN, .code = SYN_REPORT },
                                { .type = EV_KEY, .code = KEY_F6, .value = 0 }, { .type = EV_SYN, .code = SYN_REPORT } };
     if (fd >= 0) (void)!write(fd, e, sizeof e), close(fd);
@@ -346,7 +349,7 @@ static int run(char *const argv[], bool warmable)
 
 /* The book being read, opened hidden at the lowest priority in an app that declares it can be: it draws
  * nothing, and once the book is ready it stops itself as a warm app does. The first opening resumes it. */
-void ereaderos_app_prewarm(char *const argv[])
+void ereaderos_app_prewarm(char *const argv[], const char *file)
 {
     char text[16];
     if (warm.pid) return;
@@ -354,6 +357,7 @@ void ereaderos_app_prewarm(char *const argv[])
     if (pid <= 0) return;
     warm = (typeof(warm)){ .pid = pid };
     snprintf(warm.exec, sizeof warm.exec, "%s", argv[0]);
+    snprintf(warm.file, sizeof warm.file, "%s", file);
     snprintf(text, sizeof text, "%d", (int)pid);
     (void)ereaderos_write_file(EREADEROS_WARM, text);
 }
@@ -396,6 +400,9 @@ int ereaderos_app_run(char *const argv[])
 int ereaderos_app_open(char *const argv[], const char *file)
 {
     int status;
+    if (warm.pid && !warm.stopped && *warm.file && file && strcmp(file, warm.file)) /* another book: the hidden opening is not worth its wait */
+        kill(warm.pid, SIGKILL), (void)waitpid(warm.pid, NULL, 0), warm.pid = 0;
+    if (warm.pid && !warm.stopped) (void)setpriority(PRIO_PROCESS, (id_t)warm.pid, 0); /* still opening hidden: it is awaited now */
     if (warm_ready() && strcmp(warm.exec, argv[0])) ereaderos_warm_end();
     if (!warm.pid) {
         while ((status = run(argv, true)) == 85) {}
