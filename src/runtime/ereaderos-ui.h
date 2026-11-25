@@ -40,6 +40,7 @@ struct ui_touch { enum ui_gesture gesture; int x, y, to_x, to_y; };
 #define UI_SEARCH "\ue151"
 #define UI_LIST "\ue1d9"
 #define UI_RECEIVE "\ue0b2"
+#define UI_DISCOVER "\ue87a" /* a compass: books to find and read */
 #define UI_UPDATE "\ue145"
 #define UI_CLOCK "\ue087"
 #define UI_INK "\ue0b4"

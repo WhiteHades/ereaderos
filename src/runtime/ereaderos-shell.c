@@ -1648,7 +1648,7 @@ static void draw_home(void)
 static const char *app_icon(const struct app *a)
 {
     for (size_t f = 0; f < FORMATS; ++f) if (handles(a, formats[f].mime)) return UI_BOOK;
-    return a->terminal ? UI_TERMINAL : !strcmp(a->exec, "ereaderos:discover") ? UI_RECEIVE : UI_APP;
+    return a->terminal ? UI_TERMINAL : !strcmp(a->exec, "ereaderos:discover") ? UI_DISCOVER : UI_APP;
 }
 
 /* Apps fill pages like the library; one page keeps the hint where the pager would be. */

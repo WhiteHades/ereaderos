@@ -1,5 +1,5 @@
 [Desktop Entry]
 Type=Application
 Name=Discover
-Comment=Free books from Standard Ebooks
+Comment=Find free books and start reading
 Exec=ereaderos:discover
