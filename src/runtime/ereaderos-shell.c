@@ -2610,6 +2610,7 @@ static void on_details(struct ui_touch t)
 
 static int key_hit(struct ui_touch t, char *text, size_t size);
 static void typed(void);
+static void update_quietly(void);
 static bool turn(struct ui_touch t, size_t *now, size_t all);
 
 /* ---- Discover: free books from Standard Ebooks, found and fetched by ereaderos-discover, its own process so
@@ -2738,7 +2739,7 @@ static void discover_ended(void)
         open_path(path, format_of(path), nullptr);
         return;
     }
-    if (panel == DISCOVER && !sheet && !dialog) draw(BELOW);
+    if (panel == DISCOVER && !sheet && !dialog) update_quietly();
 }
 
 /* The books, shown the moment the list lands; their covers come with the worker's end. */
@@ -2746,7 +2747,7 @@ static void discover_found(void)
 {
     if (discover.job < 0) return;
     discover_read();
-    if (strstr(discover.state, " found") && panel == DISCOVER && !discover.typing && !sheet && !dialog) draw(BELOW);
+    if (strstr(discover.state, " found") && panel == DISCOVER && !discover.typing && !sheet && !dialog) update_quietly();
 }
 
 /* Progress, drawn when it moves on by a tenth, so the page does not flash on every block. */
@@ -2755,7 +2756,7 @@ static void discover_progress(void)
     discover_read();
     long long got = 0, total = 0;
     int now = sscanf(discover.state, "%lld %lld", &got, &total) == 2 && total > 0 ? (int)(got * 10 / total) : -1;
-    if (now != discover.shown && panel == DISCOVER && !discover.typing && !sheet && !dialog) discover.shown = now, draw(BELOW);
+    if (now != discover.shown && panel == DISCOVER && !discover.typing && !sheet && !dialog) discover.shown = now, update_quietly();
 }
 
 static void on_panel(struct ui_touch t)
@@ -3522,6 +3523,24 @@ static void prewarm(void)
 
 /* Draws the whole screen without showing it, then shows only the rows that differ from `before`, not awaited:
  * a touch comes first. */
+/* A change no touch asked for (an answer from the network, a cover made, a new day): the page is drawn
+ * again and only the rows that changed settle, never with a flash; a page that came out the same is left. */
+static void update_quietly(void)
+{
+    size_t bytes;
+    const uint8_t *px = ui_pixels(&bytes);
+    size_t stride = bytes / UI_H;
+    uint8_t *before = malloc(bytes);
+    if (!before) { draw(BELOW); return; }
+    memcpy(before, px, bytes);
+    hushed = true, draw(BELOW), hushed = false;
+    int top = UI_H, bottom = -1;
+    for (int y = 0; y < UI_H; ++y)
+        if (memcmp(px + (size_t)y * stride, before + (size_t)y * stride, UI_W)) top = y < top ? y : top, bottom = y;
+    free(before);
+    if (bottom >= top) (void)ui_show((struct ui_box){ 0, top, UI_W, bottom - top + 1 }, UI_SETTLE);
+}
+
 static void redraw_quietly(const uint8_t *before, bool whole)
 {
     size_t bytes;
@@ -3721,13 +3740,13 @@ int ereaderos_home_main(int, char **)
                 cover_job = -1;
                 books_stale = true;
                 if (pictures_came) pictures_came = false, start_covers();
-                if (lists_books()) { load(); draw(BELOW); }
-                else if (picture_page()) draw(BELOW);
+                if (lists_books()) { load(); update_quietly(); }
+                else if (picture_page()) update_quietly();
                 continue;
             }
             if (discover.job >= 0 && p[7].revents) { discover_ended(); continue; }
             if (p[6].revents) {
-                if (update_read() && tab == SETTINGS && settings_page == UPDATE_PAGE && !sheet && !dialog) draw(BELOW);
+                if (update_read() && tab == SETTINGS && settings_page == UPDATE_PAGE && !sheet && !dialog) update_quietly();
                 continue;
             }
             if (p[5].revents) {
@@ -3785,7 +3804,7 @@ int ereaderos_home_main(int, char **)
                     wifi_refresh();
                     char was[sizeof status_text];
                     memcpy(was, status_text, sizeof was);
-                    if (tab == SETTINGS && (settings_page == WIFI_PAGE || settings_page == TOP) && !sheet && !dialog && details < 0) draw(BELOW);
+                    if (tab == SETTINGS && (settings_page == WIFI_PAGE || settings_page == TOP) && !sheet && !dialog && details < 0) update_quietly();
                     if (!*recovered) draw_status(); /* the top bar's mark follows the network, on every page */
                     if (!*recovered && strcmp(was, status_text)) show(STATUS, false);
                 }
@@ -3801,9 +3820,9 @@ int ereaderos_home_main(int, char **)
                         if (ev->wd == picture_watch) pictures_came = true;
                         else books = true;
                     }
-                if (pictures_came && cover_job < 0) { pictures_came = false, start_covers(); if (picture_page()) draw(BELOW); }
+                if (pictures_came && cover_job < 0) { pictures_came = false, start_covers(); if (picture_page()) update_quietly(); }
                 books_stale |= books;
-                if (books && lists_books()) { load(); draw(BELOW); start_covers(); }
+                if (books && lists_books()) { load(); update_quietly(); start_covers(); }
                 continue;
             }
             if (!ready && keep) { keep = false, page_keep(left, inverted); continue; }
@@ -3815,7 +3834,7 @@ int ereaderos_home_main(int, char **)
                 draw_status();
                 if (strcmp(before, status_text)) show(STATUS, false);
                 /* Midnight starts a new day of reading. */
-                if (tab == HOME && !*recovered && !sheet && !dialog && details < 0 && !panel && stats_day != day_of(time(nullptr))) draw(BELOW);
+                if (tab == HOME && !*recovered && !sheet && !dialog && details < 0 && !panel && stats_day != day_of(time(nullptr))) update_quietly();
                 continue;
             }
             struct input_event events[64];
