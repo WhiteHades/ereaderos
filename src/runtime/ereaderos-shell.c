@@ -119,6 +119,13 @@ static size_t net_count;
 static char wifi_ssid[33], wifi_note[80], join_ssid[33], password[64];
 static int wpa_events = -1, forget_id = -1;
 static bool join_secured, show_password;
+/* ereaderos-update does the work; its lines arrive through a pipe. */
+static struct {
+    pid_t pid;
+    int fd, percent;
+    bool checking, ready;
+    char line[160], found[32], size[16], note[96], file[320];
+} update = { .fd = -1 };
 /* LocalSend asks before it saves what another device on Wi-Fi sends. */
 #define RECEIVE_ASK EREADEROS_RUN "/localsend-ask"
 #define RECEIVE_ANSWER EREADEROS_RUN "/localsend-answer"
@@ -922,29 +929,32 @@ static void draw_book(struct ui_box b, const struct item *it)
     ui_text((struct ui_box){ b.x, b.y + COVER_H + 16, COVER_W, CAPTION_H - 16 }, at(it->title), sz.caption, UI_REGULAR, UI_LEFT, 0x22, 1);
 }
 
-/* The bottom bar has its own line; a row that ends beside it draws none. */
-static void draw_line(int y) { if (y < NAV - 32) ui_fill((struct ui_box){ M, y, UI_W - 2 * M, 2 }, 0xdd); }
-
-/* Time on the left, a small arrow that says the bar pulls down, or up while
- * Quick controls are open, charge on the right. A tap or a swipe down on it opens Quick controls. */
+/* Time and day on the left, charge on the right, and before it a mark for each
+ * thing that is on and worth knowing. The small arrow says the bar pulls down,
+ * or up while Quick controls are open. Letters and marks are equally tall. */
 static void draw_status(void)
 {
     struct ereaderos_battery b = {};
     bool known = ereaderos_battery(&b), power = known && !b.draining; /* the bolt says the cable feeds it */
-    char clock[8] = "", battery[8] = "";
+    char clock[8] = "", day[16] = "", battery[8] = "", cell[] = UI_BATTERY_0;
     time_t now = time(nullptr);
     struct tm tm;
-    if (localtime_r(&now, &tm) && tm.tm_year >= 124) strftime(clock, sizeof clock, setting("clock_12", 0) ? "%-I:%M" : "%H:%M", &tm);
+    if (localtime_r(&now, &tm) && tm.tm_year >= 124) {
+        strftime(clock, sizeof clock, setting("clock_12", 0) ? "%-I:%M" : "%H:%M", &tm);
+        strftime(day, sizeof day, "%a %-d %b", &tm);
+    }
     if (known) snprintf(battery, sizeof battery, "%d%%", b.percent);
-    char cell[] = UI_BATTERY_0;
     cell[2] = (char)(cell[2] + (known ? (b.percent + 5) / 10 : 0) + 11 * power);
-    snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, power, *wifi_ssid != '\0');
+    const char *const marks[] = { *wifi_ssid ? UI_WIFI : nullptr, night_shown ? UI_MOON : nullptr, update.ready || *update.found ? UI_UPDATE : nullptr };
+    snprintf(status_text, sizeof status_text, "%s %s %d %d%d%d", clock, battery, power, !!marks[0], !!marks[1], !!marks[2]);
     ui_fill(STATUS, 255);
-    ui_text((struct ui_box){ M, 0, 240, BAR }, clock, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
+    struct ui_box c = ui_text((struct ui_box){ M, 0, 200, BAR }, clock, sz.caption, UI_BOLD, UI_LEFT, 0, 1);
+    ui_text((struct ui_box){ c.x + c.w + 20, 0, 260, BAR }, day, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
     ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, sheet ? UI_UP : UI_DOWN, sz.small, UI_ICON, UI_CENTER, 0x88, 1);
-    int x = ui_text((struct ui_box){ UI_W - M - 80, 0, 80, BAR }, cell, sz.icon, UI_ICON, UI_RIGHT, 0, 1).x;
-    x = ui_text((struct ui_box){ x - 160, 0, 148, BAR }, battery, sz.body, UI_REGULAR, UI_RIGHT, 0, 1).x;
-    if (*wifi_ssid) ui_text((struct ui_box){ x - 96, 0, 80, BAR }, UI_WIFI, sz.icon, UI_ICON, UI_RIGHT, 0, 1);
+    int x = ui_text((struct ui_box){ UI_W - M - 72, 0, 72, BAR }, cell, sz.small + 6, UI_ICON, UI_RIGHT, 0, 1).x;
+    x = ui_text((struct ui_box){ x - 150, 0, 142, BAR }, battery, sz.caption, UI_REGULAR, UI_RIGHT, 0, 1).x;
+    for (size_t i = 0; i < sizeof marks / sizeof *marks; ++i)
+        if (marks[i]) x = ui_text((struct ui_box){ x - 92, 0, 72, BAR }, marks[i], sz.small, UI_ICON, UI_RIGHT, 0, 1).x;
 }
 
 /* One hairline sets the bar apart, and is dark over the current tab. */
@@ -986,7 +996,6 @@ static void draw_row(struct ui_box r, const char *icon, const char *book, const 
         ui_text((struct ui_box){ x, top, right - x, line }, title, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
         ui_text((struct ui_box){ x, top + line, right - x, small }, detail, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
     } else ui_text((struct ui_box){ x, r.y, right - x, r.h }, title, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
-    draw_line(r.y + r.h - 1);
 }
 
 /* A book in the Library list: its cover, title and author, then how far it is read. */
@@ -1002,7 +1011,6 @@ static void draw_book_row(struct ui_box r, const struct item *it)
     int dx = ui_text((struct ui_box){ x, top + line + small + 8, w, small }, done, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1).w;
     draw_progress((struct ui_box){ x + dx + 24, top + line + small + 8 + small / 2 - 3, w / 2, 6 }, it);
     ui_text((struct ui_box){ UI_W - M - 56, r.y, 56, r.h }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x77, 1);
-    draw_line(r.y + r.h - 2);
 }
 
 static void draw_pages(size_t now, size_t all)
@@ -1224,7 +1232,7 @@ static void draw_stats(void)
     draw_row((struct ui_box){ 0, y, UI_W, 96 }, nullptr, nullptr, "Days in a row", nullptr, text, false);
     y += 96 + 8;
     if (!stats.top[0].seconds) return;
-    ui_text((struct ui_box){ M, y, 600, LABEL_H }, "MOST READ THIS MONTH", sz.caption, UI_BOLD, UI_LEFT, 0x55, 1);
+    ui_text((struct ui_box){ M, y, 600, LABEL_H }, "Most read this month", sz.caption, UI_BOLD, UI_LEFT, 0x55, 1);
     y += LABEL_H;
     for (int k = 0; k < 3 && stats.top[k].seconds && y + 96 <= NAV; ++k, y += 96) {
         const char *path = at(stats.top[k].path), *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
@@ -1510,16 +1518,9 @@ enum act : uint8_t {
     WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
     REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, HOME_BLOCKS, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, /* the last five are switches */
 };
-struct entry { const char *name; enum act act; uint8_t arg; char value[48]; };
+struct entry { const char *name, *icon; enum act act; uint8_t arg; char value[48]; };
 static bool is_switch(enum act a) { return a >= WIFI_SWITCH; }
 
-/* ereaderos-update does the work; its lines arrive through a pipe. */
-static struct {
-    pid_t pid;
-    int fd, percent;
-    bool checking, ready;
-    char line[160], found[32], size[16], note[96], file[320];
-} update = { .fd = -1 };
 
 static void update_run(const char *what, const char *source)
 {
@@ -1591,7 +1592,7 @@ static size_t settings_entries(struct entry e[14])
 {
     size_t n = 0;
     char text[48];
-#define ROW_OF(label, what, ...) (e[n] = (struct entry){ label, what, 0, "" } __VA_OPT__(, snprintf(e[n].value, sizeof e[n].value, __VA_ARGS__)), ++n)
+#define ROW_OF(label, what, ...) (e[n] = (struct entry){ .name = label, .act = what } __VA_OPT__(, snprintf(e[n].value, sizeof e[n].value, __VA_ARGS__)), ++n)
     switch (settings_page) {
     case TOP:
         ROW_OF("Connections", SECTION);
@@ -1607,6 +1608,8 @@ static size_t settings_entries(struct entry e[14])
         ROW_OF("Software update", UPDATE_OPEN, "%s", update.ready ? "Restart to finish" : *update.found ? "Available" : "");
         ROW_OF("About ereaderOS", ABOUT_PAGE, "0.0.1");
         ROW_OF("Advanced", ADVANCED_PAGE);
+        static const char *const icons[] = { nullptr, UI_WIFI, UI_RECEIVE, nullptr, UI_SUN, UI_ASLEEP, UI_CLOCK, nullptr, UI_UPDATE, UI_LOGO, UI_TERMINAL };
+        for (size_t i = 0; i < n; ++i) e[i].icon = icons[i];
         break;
     case DISPLAY_PAGE:
         light_text(ereaderos_light_get(), text);
@@ -1618,7 +1621,7 @@ static size_t settings_entries(struct entry e[14])
             ROW_OF("Ends", NIGHT_TO, "%d:00", setting("dark_to", 7));
         }
         ROW_OF("Front light", LIGHT, "%s", text);
-        ROW_OF("Home", HOME_BLOCKS);
+        ROW_OF("Arrange Home", HOME_BLOCKS);
         break;
     case WIFI_PAGE:
         ROW_OF("Wi-Fi", WIFI_SWITCH, "%s", wifi_on() ? "On" : "Off");
@@ -1795,12 +1798,8 @@ static void draw_settings(void)
             if (nets[e[i].arg].secured) ui_text((struct ui_box){ UI_W - M - 56, b.y, 56, b.h }, UI_LOCK, sz.small, UI_ICON, UI_RIGHT, 0x55, 1);
             continue;
         }
-        if (e[i].act != SECTION) { draw_row(b, nullptr, nullptr, e[i].name, nullptr, e[i].value, e[i].act > INFO); continue; }
-        char label[24];
-        size_t k = 0;
-        for (; e[i].name[k] && k + 1 < sizeof label; ++k) label[k] = (char)(e[i].name[k] >= 'a' && e[i].name[k] <= 'z' ? e[i].name[k] - 32 : e[i].name[k]);
-        label[k] = '\0';
-        ui_text((struct ui_box){ M, b.y + 16, 600, b.h - 16 }, label, sz.caption, UI_BOLD, UI_LEFT, 0x55, 1);
+        if (e[i].act != SECTION) draw_row(b, e[i].icon, nullptr, e[i].name, nullptr, e[i].value, e[i].act > INFO);
+        else ui_text((struct ui_box){ M, b.y + 20, 600, b.h - 20 }, e[i].name, sz.caption, UI_BOLD, UI_LEFT, 0x55, 1);
     }
 }
 
@@ -1878,7 +1877,6 @@ static void draw_panel(void)
             if (*notes[i].note) ui_text((struct ui_box){ M + 28, text.y + text.h + 4, UI_W - 2 * M - 28, 56 }, notes[i].note, sz.caption, UI_BOLD, UI_LEFT, 0x22, 1);
             snprintf(where, sizeof where, "%s%sPage %d", notes[i].chapter, *notes[i].chapter ? ", " : "", notes[i].page);
             ui_text((struct ui_box){ M + 28, y + h - 60, UI_W - 2 * M - 28, 44 }, where, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
-            draw_line(y + h - 6);
         }
         draw_pages(panel_page, all);
         return;
@@ -2050,7 +2048,7 @@ static bool hold_cover(struct ui_touch t, struct ui_box hit, int x, int y, int w
 /* An action that takes seconds says so where the pull-down handle sits. */
 static void busy(const char *what)
 {
-    struct ui_box b = { UI_W / 2 - 200, 0, 400, BAR };
+    struct ui_box b = { UI_W / 2 - 150, 0, 300, BAR };
     ui_fill(b, 255);
     ui_text(b, what, sz.caption, UI_BOLD, UI_CENTER, 0, 1);
     (void)ui_show(b, UI_FAST);
