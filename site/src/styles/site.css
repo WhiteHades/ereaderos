@@ -27,11 +27,25 @@
   .front .action:hover { background: var(--paper-soft); }
   .front .action.main:hover { background: color-mix(in oklch, var(--ink), var(--paper) 18%); }
 }
-/* The device on the front page opens a closer look. */
-.reader { justify-self: center; inline-size: min(100%, 25rem, max(13rem, 62svh)); padding: 5.5% 5.5% 13%; border-radius: 1.6rem; background: var(--bezel); border: 1px solid var(--bezel-edge); cursor: zoom-in; touch-action: manipulation; }
-.reader:active { transform: scale(0.98); }
-@media (prefers-reduced-motion: no-preference) { .reader { transition: transform var(--press); } }
-.reader img, .viewer .face img { display: block; inline-size: 100%; block-size: auto; aspect-ratio: 1072 / 1448; border-radius: 0.2rem; margin: 0; }
+/* The device on the front page runs: its screen is used, and its frame opens a closer look. The frame
+   rounds by the screen's radius and its own thickness, so the gap is even around a corner, at any size. */
+.reader { justify-self: center; inline-size: min(100%, 25rem, max(13rem, 62svh)); }
+.seat { aspect-ratio: 1 / 1.3872; }
+.face { position: relative; inline-size: 100%; padding: 5.5% 5.5% 13%; border-radius: calc(6.9% + 1px) / calc(4.974% + 1px); background: var(--bezel); border: 1px solid var(--bezel-edge); overflow: clip; }
+.frame { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; cursor: zoom-in; touch-action: manipulation; }
+.frame:focus-visible { outline-offset: -4px; }
+.frame:active { background: oklch(1 0 none / 0.04); }
+.viewer .frame { cursor: default; }
+.screen { position: relative; aspect-ratio: 1072 / 1448; border-radius: 1.573% / 1.165%; overflow: clip; background: var(--bezel); cursor: pointer; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.viewer .screen { touch-action: none; }
+.screen > * { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; pointer-events: none; }
+.screen canvas { visibility: hidden; }
+.screen.on canvas { visibility: visible; }
+.screen::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: oklch(0 0 none); opacity: var(--dim, 0); }
+.power { position: absolute; inset-block-end: 0; inset-inline-start: 50%; translate: -50% 0; inline-size: 4rem; block-size: 2rem; padding: 0; border: 0; background: transparent; cursor: pointer; touch-action: manipulation; }
+.power::after { content: ""; position: absolute; inset-inline: 22%; inset-block-end: 0; block-size: 0.3rem; border-radius: 0.3rem 0.3rem 0 0; background: oklch(0.45 0 none); }
+.power:active::after { background: oklch(0.6 0 none); }
+.hint { margin-block-start: var(--space-s); min-block-size: 1.5em; color: var(--ink-soft); font-size: 0.875rem; text-align: center; text-wrap: balance; }
 .formats { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; list-style: none; }
 .formats li { margin: 0; padding: 0.35rem 0.85rem; border: 1px solid var(--line); border-radius: 999px; font-weight: 560; font-variant-numeric: tabular-nums; }
 .front .aside { color: var(--ink-soft); }
@@ -51,10 +65,11 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
 .viewer::backdrop { background: oklch(0.1 0 none / 0.88); backdrop-filter: blur(4px); opacity: 0; }
 .viewer[open]::backdrop { opacity: 1; }
 .viewer .stage { display: grid; place-items: center; block-size: 100%; padding: var(--space-m) 1rem; perspective: 1400px; touch-action: none; }
-.viewer .device { position: relative; inline-size: min(88vw, 26rem, 62dvh); transform-style: preserve-3d; }
-.viewer .face { position: relative; padding: 5.5% 5.5% 13%; border-radius: 1.6rem; background: var(--bezel); border: 1px solid oklch(0.36 0 none); overflow: clip; }
-.viewer .device i { position: absolute; inset: 0; border-radius: 1.6rem; background: oklch(0.17 0 none); transform: translateZ(calc(var(--z) * 4px)); }
-.viewer .glare { position: absolute; inset: -50%; pointer-events: none; background: radial-gradient(closest-side, oklch(1 0 none / 0.3), oklch(1 0 none / 0)); opacity: 0.2; mix-blend-mode: soft-light; }
+.viewer .device { position: relative; inline-size: min(88vw, 34rem, 58dvh); transform-style: preserve-3d; }
+.viewer .face { border-color: oklch(0.36 0 none); }
+.viewer .hint { position: absolute; inset-inline: 1rem; inset-block-end: max(0.75rem, env(safe-area-inset-bottom)); margin: 0; color: oklch(0.85 0 none); pointer-events: none; }
+.viewer .device i { position: absolute; inset: 0; border-radius: calc(6.9% + 1px) / calc(4.974% + 1px); background: oklch(0.17 0 none); transform: translateZ(calc(var(--z) * 4px)); }
+.glare { position: absolute; inset: -50%; pointer-events: none; background: radial-gradient(closest-side, oklch(1 0 none / 0.3), oklch(1 0 none / 0)); opacity: 0; mix-blend-mode: soft-light; }
 .viewer .close { position: fixed; inset-block-start: max(1rem, env(safe-area-inset-top)); inset-inline-end: max(1rem, env(safe-area-inset-right)); display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; border: 1px solid oklch(1 0 none / 0.25); border-radius: 999px; background: oklch(1 0 none / 0.1); color: inherit; cursor: pointer; touch-action: manipulation; }
 .viewer .close svg { inline-size: 1.25rem; block-size: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .viewer .close:active { transform: scale(0.97); }

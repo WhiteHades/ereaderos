@@ -1,0 +1,209 @@
+// The Kindle on the page runs ereaderOS's own interface, compiled to
+// WebAssembly. It loads once the page is idle, draws only what a touch
+// changed, and does nothing in between.
+import wasm from '../assets/live/ereaderos.wasm?url';
+
+const pictures = import.meta.glob<string>('../assets/live/pages/*.avif', { eager: true, query: '?url', import: 'default' });
+const names = ['frankenstein', 'dracula', 'mobydick', 'mrsdalloway', 'pride', 'sherlock', 'gatsby', 'dorian', 'timemachine', 'treasure'];
+const pagesOf = (name: string) => Object.keys(pictures).filter((p) => p.includes(`/${name}-`)).sort().map((p) => pictures[p]);
+const pages = names.map(pagesOf);
+const menu = pictures['../assets/live/pages/menu.avif'], terminal = pictures['../assets/live/pages/terminal.avif'];
+const W = 1072, H = 1448, CUE = 'This one is running. Try it.';
+
+type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_books' | 'live_touch' | 'live_lift' | 'live_book' | 'live_page' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
+
+export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLElement) {
+  const canvas = screen.querySelector('canvas')!;
+  const ctx = canvas.getContext('2d', { alpha: false })!;
+  let os: Live | null = null, module: Promise<WebAssembly.Module> | null = null, ready: Promise<void> | null = null;
+  let image: ImageData | null = null, off = false, light = -1, pictured = false;
+  let reading: { book: number; page: number; menu: boolean } | null = null;
+  const idle = () => new Promise<void>((r) => ('requestIdleCallback' in window ? requestIdleCallback(() => r(), { timeout: 300 }) : setTimeout(r, 16)));
+
+  // ---- drawing ----
+  const size = () => {
+    const w = Math.max(1, Math.round(screen.clientWidth * devicePixelRatio));
+    const at = Math.min(w, W * 1.5); // drawn at the page's own pixels
+    return [at, Math.round((at * H) / W)];
+  };
+  const flush = () => {
+    if (!os) return;
+    if (pictured) { pictured = false; os.live_whole(); } // a picture covered the panel
+    const n = os.live_changed(os.live_boxes());
+    if (n) {
+      const boxes = new Int32Array(os.memory.buffer, os.live_boxes(), n * 4), at = os.live_pixels();
+      if (image?.data.buffer !== os.memory.buffer || image.data.byteOffset !== at || image.width !== canvas.width || image.height !== canvas.height)
+        image = new ImageData(new Uint8ClampedArray(os.memory.buffer, at, canvas.width * canvas.height * 4) as Uint8ClampedArray<ArrayBuffer>, canvas.width, canvas.height);
+      for (let i = 0; i < n * 4; i += 4) ctx.putImageData(image, 0, 0, boxes[i], boxes[i + 1], boxes[i + 2] - boxes[i], boxes[i + 3] - boxes[i + 1]);
+    }
+    const level = os.live_light();
+    if (level !== light) { light = level; screen.style.setProperty('--dim', ((1 - level / 24) * 0.16).toFixed(3)); }
+  };
+  const loaded = new Map<string, HTMLImageElement>();
+  const fetchPicture = (url: string) => {
+    let img = loaded.get(url);
+    if (!img) { img = new Image(); img.decoding = 'async'; img.src = url; loaded.set(url, img); }
+    return img;
+  };
+  const paint = (img: HTMLImageElement) => {
+    pictured = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    if (os!.live_dark()) { // as the panel does it
+      ctx.globalCompositeOperation = 'difference';
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  };
+  const turn = async (to: number) => {
+    const r = reading!;
+    const list = r.book < 0 ? [terminal] : pages[r.book];
+    const page = Math.max(0, Math.min(list.length - 1, to));
+    hint.textContent = to >= list.length && r.book >= 0 ? 'These are the pages this demo holds. Your own device opens the whole book.' : CUE;
+    r.page = page;
+    const img = fetchPicture(list[page]);
+    for (const next of [page + 1, page + 2]) if (list[next]) fetchPicture(list[next]);
+    if (!img.complete) await img.decode().catch(() => {});
+    if (reading !== r || r.page !== page || os!.live_asleep() || !img.naturalWidth) return;
+    r.menu = false;
+    paint(img);
+  };
+
+  // ---- the device ----
+  const boot = async () => {
+    off = false; reading = null;
+    module ??= WebAssembly.compileStreaming(fetch(wasm));
+    const made = await WebAssembly.instantiate(await module, { live: { now: () => Date.now() } });
+    const next = made.exports as unknown as Live;
+    const [w, h] = size();
+    next._initialize();
+    next.live_start(w, h, -new Date().getTimezoneOffset());
+    for (let i = 0; i < next.live_books(); i++) { await idle(); next.live_shelve(i); }
+    await idle();
+    next.live_home();
+    canvas.width = w; canvas.height = h;
+    os = next; image = null; light = -1; pictured = false;
+    flush();
+    screen.classList.add('on');
+    hint.textContent = CUE;
+    tick();
+  };
+  const start = () => (ready ??= boot().catch(() => { ready = module = null; })); // the picture stays; the next touch tries again
+  const fit = () => {
+    const [w, h] = size();
+    if (!os || !screen.clientWidth || (canvas.width === w && canvas.height === h)) return;
+    canvas.width = w; canvas.height = h;
+    image = null;
+    os.live_size(w, h);
+    flush();
+    if (reading && !os.live_asleep()) void turn(reading.page);
+  };
+  new ResizeObserver(() => fit()).observe(screen);
+  const leave = () => {
+    const r = reading!;
+    reading = null; hint.textContent = CUE;
+    os!.live_back(r.book, r.page);
+    flush();
+  };
+  const after = () => {
+    flush();
+    const wish = os!.live_wish();
+    if (wish === 1) setTimeout(again, 900);
+    if (wish === 2) setTimeout(() => { os!.live_off(); flush(); off = true; }, 900);
+  };
+  const again = () => { os = null; ready = null; void start(); };
+  const press = () => {
+    if (!os) return;
+    if (off) { again(); return; }
+    os.live_power();
+    if (reading && !os.live_asleep()) { os.live_changed(os.live_boxes()); void turn(reading.page); } else flush();
+  };
+  let timer = 0;
+  const tick = () => {
+    clearTimeout(timer);
+    if (os && !off && !reading && !document.hidden) { os.live_tick(); flush(); }
+    timer = window.setTimeout(tick, 60050 - (Date.now() % 60000));
+  };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && os) tick(); });
+
+  // ---- touch ----
+  let down: { x: number; y: number; t: number } | null = null, held = false, lift = 0;
+  const at = (e: PointerEvent) => {
+    const r = screen.getBoundingClientRect();
+    return { x: Math.round(Math.max(0, Math.min(W - 1, ((e.clientX - r.left) / r.width) * W))), y: Math.round(Math.max(0, Math.min(H - 1, ((e.clientY - r.top) / r.height) * H))), t: e.timeStamp };
+  };
+  const read = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const r = reading!, dx = b.x - a.x, dy = b.y - a.y;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx > 0 && a.x < 64) leave(); else if (r.book >= 0) void turn(r.page + (dx < 0 ? 1 : -1));
+    } else if (r.menu) {
+      if (a.y > H * 0.07 && a.y < H * 0.13) leave(); else void turn(r.page); // the menu's own row for Home
+    } else if (a.y < H * 0.12 || dy > 120) {
+      const img = fetchPicture(menu);
+      void img.decode().then(() => { if (reading === r) { r.menu = true; paint(img); } }).catch(() => {});
+    } else if (r.book >= 0) void turn(r.page + (a.x < W * 0.25 ? -1 : 1));
+  };
+  const tap = (x: number, y: number, t = performance.now(), from = { x, y }, since = t - 60) => {
+    if (!os || off) return;
+    if (os.live_asleep()) { press(); return; }
+    if (reading) { read(from, { x, y }); return; }
+    if (!held) os.live_touch(0, from.x, from.y, since);
+    held = false;
+    const started = os.live_touch(2, x, y, t);
+    after();
+    if (!started) return;
+    const book = os.live_book();
+    reading = { book, page: 0, menu: false };
+    void turn(book < 0 ? 0 : os.live_page(book));
+  };
+  screen.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || e.button) return;
+    void start();
+    const from = down = at(e);
+    screen.setPointerCapture(e.pointerId);
+    clearTimeout(lift);
+    lift = window.setTimeout(() => { // still for half a second: lifted, to be dragged
+      if (!os || off || reading || down !== from || os.live_asleep()) return;
+      held = true;
+      os.live_touch(0, from.x, from.y, from.t);
+      os.live_lift(from.t + 510);
+      flush();
+    }, 500);
+  });
+  screen.addEventListener('pointermove', (e) => {
+    if (!down || !e.isPrimary) return;
+    const to = at(e);
+    if (held) { os!.live_touch(1, to.x, to.y, to.t); flush(); }
+    else if (Math.hypot(to.x - down.x, to.y - down.y) > 40) clearTimeout(lift);
+  });
+  screen.addEventListener('touchmove', (e) => { if (held) e.preventDefault(); }, { passive: false });
+  screen.addEventListener('contextmenu', (e) => e.preventDefault());
+  screen.addEventListener('pointerup', async (e) => {
+    const from = down;
+    clearTimeout(lift);
+    down = null;
+    if (!from || !e.isPrimary) return;
+    const to = at(e);
+    if (!os) await start(); // the first touch may come before the program
+    try { tap(to.x, to.y, to.t, from, from.t); } catch { again(); } // a program that failed starts over
+  });
+  screen.addEventListener('pointercancel', () => { clearTimeout(lift); if (held) { os?.live_touch(3, 0, 0, performance.now()); flush(); } down = null; held = false; });
+  screen.addEventListener('keydown', async (e) => {
+    const n = Number(e.key);
+    const keys: Record<string, () => void> = {
+      ArrowRight: () => tap(300, 700, undefined, { x: 760, y: 700 }), ArrowLeft: () => tap(760, 700, undefined, { x: 300, y: 700 }),
+      ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => (reading ? leave() : tap(107, 1364)), p: press,
+    };
+    const act = n >= 1 && n <= 5 ? () => { if (!reading) tap((n - 0.5) * (W / 5), 1364); } : keys[e.key];
+    if (!act) return;
+    e.preventDefault();
+    await start();
+    act();
+  });
+  power.addEventListener('click', async () => { if (!os) await start(); else press(); });
+
+  const data = (navigator as { connection?: { saveData?: boolean } }).connection;
+  if (!data?.saveData) addEventListener('load', () => void idle().then(() => setTimeout(start, 400)), { once: true });
+  if (document.readyState === 'complete' && !data?.saveData) void idle().then(start);
+}

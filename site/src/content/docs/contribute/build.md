@@ -31,3 +31,7 @@ scripts/package.sh my1    # the owner's ZIP
 ```
 
 The [simulator](https://github.com/WhiteHades/ereader-simulator) runs a release on your computer.
+
+## The Kindle on this site
+
+The front page runs the interface itself, compiled to WebAssembly from the same C sources by `site/live/build.sh`. It needs [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) 34 in `build/wasi-sdk`, after one system build. The pages of its books are pictures taken from KOReader in the simulator.
