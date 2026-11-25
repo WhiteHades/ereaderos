@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -28,6 +29,19 @@ ssize_t ereaderos_http_read(struct ereaderos_http *h, void *out, size_t size)
         got += (size_t)n;
     }
     return (ssize_t)got;
+}
+
+/* A header's value: the name at a line's start, its colon, then any spaces or tabs (RFC 9112 allows none). */
+static char *field(char *head, const char *name)
+{
+    size_t n = strlen(name);
+    for (char *line = strstr(head, "\r\n"); line; line = strstr(line + 2, "\r\n"))
+        if (!strncasecmp(line + 2, name, n) && line[2 + n] == ':') {
+            char *value = line + 3 + n;
+            while (*value == ' ' || *value == '\t') ++value;
+            return value;
+        }
+    return nullptr;
 }
 
 static int get(struct ereaderos_http *h, const char *url, long long from, const char *same, const char *agent, int redirects)
@@ -64,17 +78,21 @@ static int get(struct ereaderos_http *h, const char *url, long long from, const 
         if (ereaderos_http_read(h, head + n, 1) != 1) return fail(h, "answer");
     head[n] = '\0';
     h->status = atoi(head + 9);
-    const char *length = strcasestr(head, "\r\ncontent-length: "), *tag = strcasestr(head, "\r\netag: ");
-    if (length) h->length = atoll(length + 18);
-    if (tag) snprintf(h->tag, sizeof h->tag, "%.*s", (int)strcspn(tag + 8, "\r\n"), tag + 8); /* the ETag as sent, weak or strong */
-    const char *span = strcasestr(head, "\r\ncontent-range: bytes ");
-    if (h->status == 206 && (!span || atoll(span + 23) != from)) return fail(h, "the server sent another part"); /* only the bytes asked for */
-    const char *whole = span ? strchr(span + 23, '/') : nullptr;
+    const char *length = field(head, "content-length"), *tag = field(head, "etag");
+    if (length) h->length = atoll(length);
+    if (tag) { /* the ETag as sent, weak or strong, its trailing spaces off */
+        int n = (int)strcspn(tag, "\r\n");
+        while (n > 0 && (tag[n - 1] == ' ' || tag[n - 1] == '\t')) --n;
+        snprintf(h->tag, sizeof h->tag, "%.*s", n, tag);
+    }
+    const char *span = field(head, "content-range");
+    if (span && strncasecmp(span, "bytes ", 6)) span = nullptr;
+    if (h->status == 206 && (!span || atoll(span + 6) != from)) return fail(h, "the server sent another part"); /* only the bytes asked for */
+    const char *whole = span ? strchr(span + 6, '/') : nullptr;
     h->total = whole && whole[1] != '*' ? atoll(whole + 1) : h->status == 200 ? h->length : -1;
-    char *next = strcasestr(head, "\r\nlocation: ");
+    char *next = field(head, "location");
     if (h->status / 100 == 3 && next) {
         char to[1200];
-        next += 12;
         next[strcspn(next, "\r\n")] = '\0';
         if (*next == '/') snprintf(to, sizeof to, "https://%s%s", host, next); /* a path on the same host */
         else if (*next == '?') snprintf(to, sizeof to, "https://%s%.*s%s", host, (int)strcspn(path, "?"), *path ? path : "/", next); /* the same path, new query */

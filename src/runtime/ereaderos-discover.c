@@ -207,8 +207,7 @@ static int get(const char *id, const char *title, const char *author)
                 ereaderos_http_close(&h), (void)unlink(part), (void)unlink(tag_file), *tag = '\0';
                 continue;
             }
-            if (h.status == 200 && strcmp(h.tag, tag)) best = 0; /* another version counts its progress again; the turns stay */
-            if (h.status == 200) have = 0;
+            if (h.status == 200) have = 0, best = 0; /* the bytes before are gone; this answer costs a try, whatever it brings */
             int fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | (have ? O_APPEND : O_TRUNC), 0644);
             /* A new version's tag goes down only once the old bytes are gone from the storage; if that cannot be
              * promised, or the version is not strong, the part keeps no tag and never resumes. */
@@ -230,7 +229,7 @@ static int get(const char *id, const char *title, const char *author)
             ereaderos_http_close(&h);
             broken |= fd < 0 || fsync(fd);
             if (fd >= 0) close(fd);
-            if (!broken && total > got && got > best && ++turns < 512) { best = got, --attempt; continue; } /* parts: the next, no wait */
+            if (!broken && h.status == 206 && total > got && got > best && ++turns < 512) { best = got, --attempt; continue; } /* parts that grow: free */
             if (got > best) best = got;
             if (broken || (total >= 0 && got != total)) continue;
         }
