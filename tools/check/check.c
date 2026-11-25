@@ -224,6 +224,10 @@ static void check_page(void)
         for (size_t j = 0; j < i && icon(&on[i]); ++j) /* one mark, one meaning: not twice in a row */
             if (icon(&on[j]) && !strcmp(on[i].text, on[j].text) && abs(on[i].at.y - on[j].at.y) < 24 && on[i].at.y > BAR && on[i].at.y < NAV)
                 fail("twin", "the same mark twice in the row at %d (%s)", on[i].at.y, label(on[i].at.x - 40, on[i].at.y + 16, on[i].in));
+        /* One way to search, wherever it is drawn: the line's own, never a second on the page. */
+        if (icon(&on[i]) && !strcmp(on[i].text, UI_SEARCH))
+            for (size_t j = 0; j < i; ++j)
+                if (icon(&on[j]) && !strcmp(on[j].text, UI_SEARCH)) fail("twice", "two ways to search, at %d and %d", on[j].at.y, on[i].at.y);
         if (icon(&on[i])) continue;
         titles += on[i].px == sz.display && on[i].at.y < BAR + HEAD;
         int k = 0;
@@ -366,7 +370,8 @@ static void key(const char *keys)
 {
     for (; *keys; ++keys) {
         size_t i = 0;
-        while (i < on_n && (on[i].text[1] || tolower(on[i].text[0]) != tolower(*keys) || on[i].at.y < KEYS_Y)) ++i;
+        const char *want = *keys == ' ' ? "space" : (char[2]){ (char)tolower(*keys) };
+        while (i < on_n && (on[i].at.y < KEYS_Y || (*keys == ' ' ? strcmp(on[i].text, want) : on[i].text[1] || tolower(on[i].text[0]) != *want))) ++i;
         if (i == on_n) fail("story", "%s: no key %c", story, *keys);
         else tap_at(on[i].at.x + on[i].at.w / 2, on[i].at.y + on[i].at.h / 2);
     }
