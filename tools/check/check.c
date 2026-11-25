@@ -147,7 +147,8 @@ static void start_over(void)
     static const char opened_books[] = "return {\n    [1] = {\n        [\"file\"] = \"" DOCS "The Count of Monte Cristo - Alexandre Dumas.epub\",\n    },\n    [2] = {\n        [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n    },\n}\n";
     disk_put(KO_HOME "/history.lua", opened_books, sizeof opened_books - 1, 0);
     *shelf_name = '\0';
-    launching = asleep = stats_open = searching = dock = false;
+    launching = asleep = stats_open = searching = dock = sheet = false;
+    details = -1, panel = NO_PANEL, panel_page = 0, dialog = NO_DIALOG, key_layer = 0; /* nothing of the last page carries over */
     tab = HOME, shelf = ALL, order = BY_RECENT, page = home_top = home_depth = app_page = 0, grid = true, settings_page = TOP;
     memset(shelves.page, 0, sizeof shelves.page);
     snprintf(folder, sizeof folder, LIBRARY);
@@ -308,10 +309,15 @@ static void every_page(void)
         on_touch((struct ui_touch){ UI_TAP, -99, -99, -99, -99 });
         probing = false;
         check_targets();
+        /* A page with the keyboard up still has a way back, at its top left. */
+        bool back = !keys;
+        for (size_t i = 0; i < target_n && !back; ++i) back = target[i].box.y < BAR + TYPED && target[i].box.x < UI_W / 3;
+        if (!back) fail("back", "no way back from the keyboard on %s", where);
         struct ui_box reach[128];
         size_t n = 0;
         for (size_t i = 0; i < target_n && !keys && n < 120; ++i) reach[n++] = target[i].box;
         for (int i = 0; i < TABS && !keys && !over && !page_back && line < STRIP; ++i) reach[n++] = slot_box(FIRST_PLACE + i, NAVBAR);
+        if (!keys && !over && !page_back && line < STRIP) reach[n++] = slot_box(SEEK, NAVBAR); /* search, from the bar */
         /* The book being read is one swipe away from every page. */
         if (!keys && !over) {
             follow(&p);
@@ -422,6 +428,8 @@ static void shots(void)
         tap("Bottom bar"), shot("bottom-bar");
         tap("Personalize"), tap("Book in the bottom bar"), tap("Settings"), tap_at(536, 1400), shot("book-home");
         go(SETTINGS), shot("book-home-settings");
+        start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
+        start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection");
     }
     night = 0; /* the site's pictures */
     start_over(), shot("site-home");

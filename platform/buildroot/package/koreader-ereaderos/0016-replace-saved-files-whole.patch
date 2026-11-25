@@ -1,17 +1,18 @@
 --- a/koreader/frontend/luasettings.lua
 +++ b/koreader/frontend/luasettings.lua
-@@ -259,8 +259,19 @@
+@@ -259,8 +259,20 @@
          -- that the OS may have itself sync'ed that file content in the meantime.
          local mtime = lfs.attributes(file, "modification")
          if mtime < os.time() - 60 then
 -            os.rename(file, file .. ".old")
 -            directory_updated = true -- fsync directory content
 +            -- A copy, not a rename: the file stays in place until the new one
-+            -- replaces it whole, and the last backup stays until this one is whole.
++            -- replaces it whole, and the last backup stays until this one is
++            -- whole and on the storage, so a power cut keeps one or the other.
 +            local next = file .. ".old.ereaderos-save"
 +            local from, to = io.open(file, "rb"), io.open(next, "wb")
 +            local data = from and from:read("*a")
-+            local ok = data and to and to:write(data) and true
++            local ok = data and to and to:write(data) and to:flush() and require("ffi/util").fsyncOpenedFile(to) and true
 +            if from then from:close() end
 +            if to then ok = to:close() and ok end
 +            if ok and os.rename(next, file .. ".old") then

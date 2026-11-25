@@ -307,6 +307,8 @@ const char *EXPORT(live_says)(void)
     snprintf(says, sizeof says, "%s%s%s", sheet ? "Quick controls over " : "", page_back && page_title && *page_title ? page_title : details >= 0 ? at(list.items[details].title) : tab_names[tab], page_back ? ", a page inside" : "");
     return says;
 }
+/* Where a place stands in the bottom bar now: places move by hold and drag. */
+int EXPORT(live_place)(int t) { struct ui_box b = slot_box(FIRST_PLACE + tab_place((enum tab)t), NAVBAR); return b.x + b.w / 2; }
 int EXPORT(live_page)(int book) { return books[book].page; }
 int EXPORT(live_pages)(int book) { return books[book].pages; }
 /* The reader or the terminal ended; `page` is where the book stands. */

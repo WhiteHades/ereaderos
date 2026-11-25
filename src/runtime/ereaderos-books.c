@@ -92,11 +92,14 @@ void collections_load(void)
     free(coll_text), free(coll);
     coll = nullptr, colls = 0;
     coll_text = slurp(COLLECTIONS, &size);
+    /* A list cut short, at its end or inside one collection, loads nothing. */
+    while (coll_text && size && (coll_text[size - 1] == '\n' || coll_text[size - 1] == ' ')) --size;
+    if (!coll_text || size < 2 || coll_text[size - 1] != '}' || coll_text[size - 2] != '\n') return;
     for (const char *p = coll_text; p && (p = strstr(p, "\n    [\""));) {
         const char *key = p + 5, *line = key + strcspn(key, "\n");
         bool empty = line - key > 5 && !strncmp(line - 5, "= {},", 5);
         struct collection c = { .start = line, .end = empty ? line : strstr(line, "\n    }") };
-        if (!c.end) return;
+        if (!c.end) { colls = 0; return; }
         p = c.end;
         size_t n = books_lua_string(key, line, "[\"", c.name, sizeof c.name);
         if (!n || n + 1 == sizeof c.name || (!empty && line[-1] != '{')) continue;
