@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Discover
+Comment=Free books from Standard Ebooks
+Exec=ereaderos:discover

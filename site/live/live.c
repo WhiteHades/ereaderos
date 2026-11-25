@@ -221,6 +221,14 @@ void EXPORT(live_start)(int width, int height, int zone)
         { "/usr/share/applications/terminal.desktop", (const char[]){
 #embed "../../src/runtime/terminal.desktop" suffix(, 0)
         } },
+        { "/usr/share/applications/discover.desktop", (const char[]){
+#embed "../../src/runtime/discover.desktop" suffix(, 0)
+        } },
+        /* Discover's last search, as the worker leaves it: the demo cannot reach the network. */
+        { EREADEROS_RUN "/discover/state", "3 found" },
+        { EREADEROS_RUN "/discover/list", "/ebooks/herman-melville/moby-dick\tMoby Dick\tHerman Melville\n"
+                                          "/ebooks/bram-stoker/dracula\tDracula\tBram Stoker\n"
+                                          "/ebooks/jane-austen/pride-and-prejudice\tPride and Prejudice\tJane Austen\n" },
     };
     for (size_t i = 0; i < sizeof seed / sizeof *seed; ++i) disk_put(seed[i].path, seed[i].text, strlen(seed[i].text), 0);
     panel_size(width, height);
@@ -240,6 +248,8 @@ void EXPORT(live_shelve)(int i)
     disk_put(path, nullptr, (size_t)books[i].size, now - 86400 * (uint64_t)(BOOKS - i));
     snprintf(path, sizeof path, DOCS "%s.sdr/ereaderos-cover-fill.gray", books[i].name);
     if (gray) disk_put(path, gray, 240 * 320, now - 86400);
+    static const int found[] = { 2, 1, 4 }; /* Discover's three results wear the same covers */
+    for (int k = 0; k < 3 && gray; ++k) if (found[k] == i) snprintf(path, sizeof path, EREADEROS_RUN "/discover/%d.gray", k), disk_put(path, gray, 240 * 320, now);
     free(gray);
     if (books[i].page) keep_book(i, now - 3600);
 }
