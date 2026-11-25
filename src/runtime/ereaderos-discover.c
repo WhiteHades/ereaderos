@@ -15,6 +15,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <linux/fs.h> /* RENAME_NOREPLACE */
 #include <time.h>
 #include <unistd.h>
 
@@ -130,7 +132,8 @@ static int search(const char *words)
         char id[200], title[200] = "", author[200] = "", jpg[400] = "", path[64];
         p += 28;
         snprintf(id, sizeof id, "%.*s", (int)strcspn(p, "\""), p);
-        char *end = strstr(p, "typeof=\"schema:Book\" about=\"");
+        char *end = strstr(p, "typeof=\"schema:Book\" about=\""), *close = strstr(p, "</li>");
+        if (close && (!end || close < end)) end = close; /* the result's own end, never the page after it */
         char *name = strstr(p, "property=\"schema:name\">"), *person = strstr(p, "typeof=\"schema:Person\""), *img = strstr(p, "src=\"/images/covers/");
         if (name && (!end || name < end) && !text_at(name + 23, end, title, sizeof title)) *title = '\0';
         if (person && (!end || person < end) && (name = strstr(person, "property=\"schema:name\">")) && (!end || name < end) &&
@@ -186,16 +189,22 @@ static int get(const char *id, const char *title, const char *author)
     for (int attempt = 0; attempt < 5; ++attempt) {
         if (attempt) sleep(1u << attempt);
         struct stat st;
-        long long have = stat(part, &st) ? 0 : (long long)st.st_size;
+        /* Kept bytes resume only under a strong validator; without one they are no book of a known version. */
+        long long have = *tag && !stat(part, &st) ? (long long)st.st_size : 0;
         struct ereaderos_http h;
         if (ereaderos_https_get(&h, url, have, tag, AGENT)) {
             if (h.status == 416 && !whole_epub(part)) (void)unlink(part), (void)unlink(tag_file), *tag = '\0'; /* asked past its end */
-            else if (h.status != 416) { state("failed %s", h.error); continue; }
+            else if (h.status != 416) { /* a part that cannot resume starts over next time, so the server may send it whole */
+                if (have) (void)unlink(part), (void)unlink(tag_file), *tag = '\0';
+                state("failed %s", h.error);
+                continue;
+            }
         } else {
             if (h.status == 200) have = 0; /* the whole book: another version, or the server would not resume */
-            if (*h.tag && strcmp(h.tag, tag)) snprintf(tag, sizeof tag, "%s", h.tag), (void)ereaderos_write_file(tag_file, tag);
             int fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | (have ? O_APPEND : O_TRUNC), 0644);
-            long long total = h.length >= 0 ? have + h.length : -1, got = have;
+            if (fd >= 0 && strcmp(h.tag, tag)) /* the version saved only once the old bytes are gone */
+                snprintf(tag, sizeof tag, "%s", h.tag), (void)ereaderos_write_file(tag_file, tag);
+            long long total = h.total, got = have;
             bool broken = fd < 0;
             char buffer[65536];
             ssize_t n;
@@ -206,15 +215,21 @@ static int get(const char *id, const char *title, const char *author)
             }
             broken |= h.broken && got != total; /* a stream cut without its length said is not a book */
             ereaderos_http_close(&h);
-            broken |= fd < 0 || (total >= 0 && got != total) || fsync(fd);
+            broken |= fd < 0 || fsync(fd);
             if (fd >= 0) close(fd);
-            if (broken) continue;
+            if (!broken && total > got && got > have) { --attempt; continue; } /* a server that sends parts: the next one, no wait */
+            if (broken || (total >= 0 && got != total)) continue;
         }
         if (!whole_epub(part)) { (void)unlink(part), (void)unlink(tag_file), *tag = '\0'; state("failed %s", "the book arrived damaged"); continue; }
         /* Never over a book already there: the owner's own edition keeps its name, this one takes the next. */
-        snprintf(path, sizeof path, BOOKS "/%s.epub", name);
-        for (int k = 2; !access(path, F_OK) && k < 100; ++k) snprintf(path, sizeof path, BOOKS "/%s (%d).epub", name, k);
-        if (!access(path, F_OK) || rename(part, path)) { state("failed %s", strerror(errno ? errno : EEXIST)); return 1; }
+        int moved = -1;
+        for (int k = 1; moved && k < 100; ++k) { /* one step that fails on a name taken, even at the last moment */
+            if (k == 1) snprintf(path, sizeof path, BOOKS "/%s.epub", name);
+            else snprintf(path, sizeof path, BOOKS "/%s (%d).epub", name, k);
+            moved = (int)syscall(SYS_renameat2, AT_FDCWD, part, AT_FDCWD, path, RENAME_NOREPLACE);
+            if (moved && errno != EEXIST) break;
+        }
+        if (moved) { state("failed %s", strerror(errno)); return 1; }
         (void)unlink(tag_file);
         state("done %s", path);
         return 0;
