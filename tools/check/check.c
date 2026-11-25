@@ -79,7 +79,7 @@ static bool shooting; /* the shots own the output: a wrong step stops them */
     for (size_t i = 0; i < seen_n; ++i) if (!strcmp(seen[i], whole)) return;
     if (seen_n < 512) strcpy(seen[seen_n++], whole);
     ++wrong;
-    say("%-10s %-60s %s, %s, %s\n", rule, what, where, size_names[setting("interface_size", 0) % 3], line_names[line]);
+    say("%-10s %-60s %s, %s, %s\n", rule, what, where, choice_name(TEXT_SIZE), line_names[line]);
 }
 
 static void ck_fill(struct ui_box b, uint8_t gray)
@@ -484,7 +484,7 @@ static void shots(void)
         tap_at(60, 1400), key("mobu"), shot("search-typo");
         start_over(), go(SETTINGS), tap("Personalize"), shot("personalize");
         tap("Style"), shot("bottom-bar");
-        tap("Personalize"), tap("Book"), tap("Settings"), tap_at(536, 1400), shot("book-home");
+        tap("Personalize"), tap("Book"), tap("At the end"), tap("Personalize"), tap("Settings"), tap_at(536, 1400), shot("book-home");
         go(SETTINGS), shot("book-home-settings");
         start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
         start_over(), go(APPS), tap("Discover"), key("moby"), shot("discover-search");

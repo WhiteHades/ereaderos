@@ -121,6 +121,12 @@ bool ereaderos_dark(void)
     if (dark != 2) return dark == 1;
     time_t now = time(NULL);
     struct tm tm;
+    /* Quick controls hold the other state until the schedule next changes: "until:state". */
+    char hold[32];
+    long long until = 0;
+    int held = 0;
+    if (!ereaderos_config_get("dark_hold", hold, sizeof hold) && sscanf(hold, "%lld:%d", &until, &held) == 2 && now < (time_t)until)
+        return held;
     int from = hour_setting("dark_from", 20), to = hour_setting("dark_to", 7);
     if (!localtime_r(&now, &tm)) return false;
     return from < to ? tm.tm_hour >= from && tm.tm_hour < to : tm.tm_hour >= from || tm.tm_hour < to;
