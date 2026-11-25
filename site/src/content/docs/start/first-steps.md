@@ -10,7 +10,7 @@ The bottom bar opens **Home**, **Library**, **Files**, **Apps** and **Settings**
 | Read | Tap a cover |
 | See a book's page | Hold its cover |
 | Set the light, night mode or Wi-Fi | Tap the top bar, or swipe down from it |
-| Go back | Tap the name at the top left, or swipe right from the left edge |
+| Go back | Tap the name at the bottom left, or swipe in from either side |
 | Return from a book | Swipe up from the bottom edge, or open the reader's menu at the top and choose **ereaderOS Home** |
 | Sleep or wake | Press the power button |
 
