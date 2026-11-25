@@ -1504,7 +1504,7 @@ static void draw_shelf(int y, size_t k)
 {
     size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, first = shelves.page[k] * SHELF;
     char of[24];
-    draw_heading(y, shelf_titles[k], true);
+    draw_heading(y, shelf_titles[k], pages < 2 || y + LABEL_H + 56 >= NAV); /* one arrow a row: with its pager, the heading has none, and still opens the shelf */
     if (y + LABEL_H + 56 >= NAV) return;
     for (size_t i = 0; i < SHELF && first + i < shelves.n[k]; ++i) draw_book(shelf_box(y, i), &list.items[shelves.books[k][first + i]]);
     if (first + SHELF < shelves.n[k]) {
@@ -2399,6 +2399,7 @@ static void delete_book(const struct item *it)
     const char *path = at(it->path), *ext = extension(path);
     char sidecar[4128], own[4200];
     snprintf(sidecar, sizeof sidecar, "%.*s.sdr", (int)(ext - path - 1), path);
+    ereaderos_warm_end(); /* a warm reader closes first: it would write the book's notes back on closing */
     (void)unlink(path);
     if (!strcmp(path, current.path)) *current.path = '\0';
     const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
@@ -3083,7 +3084,8 @@ static bool on_slide(struct ui_touch t)
     /* A release picks the place it lifts on, once the finger slid there or the bar was already up. A second
      * finger or a lost touch picks nothing, and its coordinates may be none. */
     int slot = t.gesture != UI_NONE && dock && ui_inside(DOCK, t.to_x, t.to_y) ? slot_at(t.to_x) : -1;
-    bool marked = strip.under >= 0, chose = marked || strip.raised, opened = strip.opened;
+    /* A hold opened the bar and the finger moved onto a place before the next report: that place too. */
+    bool marked = strip.under >= 0, chose = marked || strip.raised || (strip.opened && abs(t.to_x - t.x) >= 40), opened = strip.opened;
     strip = (typeof(strip)){ .under = -1 };
     if (chose && slot >= 0 && (slot != THE_BOOK || *current.path)) {
         if (!marked) dock_mark(slot), (void)ui_show(DOCK, UI_FAST);
@@ -3244,6 +3246,22 @@ static void prewarm(void)
     ereaderos_app_prewarm(launch_argv, current.path);
 }
 
+/* Draws the whole screen without showing it, then shows only the rows that differ from `before`, not awaited:
+ * a touch comes first. */
+static void redraw_quietly(const uint8_t *before)
+{
+    size_t bytes;
+    const uint8_t *px = ui_pixels(&bytes);
+    size_t stride = bytes / UI_H;
+    int top = UI_H, bottom = -1;
+    hushed = true;
+    draw(SCREEN);
+    hushed = false;
+    for (int y = 0; y < UI_H; ++y)
+        if (memcmp(px + (size_t)y * stride, before + (size_t)y * stride, UI_W)) top = y < top ? y : top, bottom = y;
+    if (bottom >= top) (void)ui_show((struct ui_box){ 0, top, UI_W, bottom - top + 1 }, UI_SETTLE);
+}
+
 /* Milliseconds to the next minute, when the clock and battery redraw. */
 static int next_minute(void)
 {
@@ -3338,7 +3356,7 @@ static bool page_show(const char *book)
                 uint8_t two = packed[(y * UI_W + x) / 2];
                 px[y * stride + x] = (uint8_t)(((two >> 4) * 0x11) ^ flip), px[y * stride + x + 1] = (uint8_t)(((two & 15) * 0x11) ^ flip);
             }
-        (void)ui_show(SCREEN, UI_SETTLE);
+        whole = ui_show(SCREEN, UI_SETTLE) >= 0; /* shown only once the panel took it */
     }
     free(in), free(packed);
     return whole;
@@ -3352,6 +3370,10 @@ int ereaderos_home_main(int, char **)
     sigaddset(&stop, SIGINT);
     sigaddset(&stop, SIGHUP);
     sigaddset(&stop, SIGCONT); /* a wake: the daemon held the shell still while the Kindle slept */
+    sigset_t pipe_end;
+    sigemptyset(&pipe_end);
+    sigaddset(&pipe_end, SIGPIPE); /* a reader that ends while it is woken leaves a write error, not an ended shell */
+    sigprocmask(SIG_BLOCK, &pipe_end, nullptr);
     sigprocmask(SIG_BLOCK, &stop, nullptr);
     int signals = signalfd(-1, &stop, SFD_CLOEXEC);
     ereaderos_warm_end(); /* one a shell before this one left */
@@ -3385,16 +3407,8 @@ int ereaderos_home_main(int, char **)
         dialog = NO_DIALOG;
         details = -1;
         load();
-        hushed = home_shown;
-        draw(SCREEN);
-        hushed = false;
-        if (home_shown) { /* only what changed while the app was open, quietly */
-            int top = UI_H, bottom = -1;
-            for (int y = 0; y < UI_H; ++y)
-                if (memcmp(px + (size_t)y * (bytes / UI_H), home_shown + (size_t)y * (bytes / UI_H), UI_W)) top = y < top ? y : top, bottom = y;
-            if (bottom >= top) (void)ui_show((struct ui_box){ 0, top, UI_W, bottom - top + 1 }, UI_SETTLE); /* not awaited: touch comes first */
-            free(home_shown), home_shown = nullptr;
-        }
+        if (home_shown) redraw_quietly(home_shown), free(home_shown), home_shown = nullptr; /* only what changed while the app was open */
+        else draw(SCREEN);
         bool keep = *left; /* the page the app left, stored once Home is idle: touch comes first */
         start_covers();
         prewarm();
@@ -3439,11 +3453,21 @@ int ereaderos_home_main(int, char **)
             if (p[5].revents) {
                 alignas(struct inotify_event) char events[1024];
                 int asking = -1;
+                bool saved = false;
                 for (ssize_t got; (got = read(run_watch, events, sizeof events)) > 0;)
                     for (char *e = events; e < events + got; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len) {
                         const struct inotify_event *ev = (const struct inotify_event *)e;
                         if (ev->len && !strcmp(ev->name, "localsend-ask")) asking = !(ev->mask & IN_DELETE);
+                        if (ev->len && !strcmp(ev->name, "saved") && !(ev->mask & IN_DELETE)) saved = true;
                     }
+                if (saved) { /* the reader just left has saved: Home shows its progress as saved */
+                    (void)unlink(EREADEROS_RUN "/saved");
+                    size_t screen_bytes;
+                    const uint8_t *screen = ui_pixels(&screen_bytes);
+                    uint8_t *before = tab == HOME && lists_books() ? malloc(screen_bytes) : nullptr;
+                    if (before) memcpy(before, screen, screen_bytes), load(), redraw_quietly(before);
+                    free(before);
+                }
                 if (asking == 1) { read_receive(); if (dialog == ASK_RECEIVE) draw(BELOW); }
                 else if (asking == 0 && dialog == ASK_RECEIVE) { dialog = NO_DIALOG; draw(BELOW); }
                 continue;

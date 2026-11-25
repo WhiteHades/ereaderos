@@ -279,6 +279,8 @@ int EXPORT(live_touch)(int kind, int x, int y, double ms)
     struct ui_touch touched;
     grab_input();
     for (int i = 0; i < 4; ++i) if ((i != 2 || kind != 1) && ui_input_feed(&e[i], &touched)) on_touch(touched);
+    /* A lost pointer ends as the kernel ends a lost queue: a report after it, from which the next touch reads afresh. */
+    if (kind == 3 && ui_input_feed(&(struct input_event){ t, EV_SYN, SYN_REPORT, 0 }, &touched)) on_touch(touched);
     if (*wifi_note && tab == SETTINGS && settings_page == WIFI_PAGE) { /* the network answers at once */
         *wifi_note = '\0';
         wifi_refresh();
