@@ -22,7 +22,7 @@ size_t collections_size(size_t i);
 bool collections_has(size_t i, const char *book);
 int collections_put(const char *key, const char *book, bool in);
 /* A new one, with a first book when there is one. */
-int collections_add(const char *name, const char *book);
+int collections_add(const char *name, const char *book); /* 0, -2 when the name is taken, else -1 */
 int collections_remove(size_t i);
 
 /* A book's highlights and notes, in the book's order: counted in a metadata
