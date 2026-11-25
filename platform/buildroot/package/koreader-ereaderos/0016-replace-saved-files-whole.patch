@@ -1,0 +1,60 @@
+--- a/koreader/frontend/luasettings.lua
++++ b/koreader/frontend/luasettings.lua
+@@ -259,8 +259,19 @@
+         -- that the OS may have itself sync'ed that file content in the meantime.
+         local mtime = lfs.attributes(file, "modification")
+         if mtime < os.time() - 60 then
+-            os.rename(file, file .. ".old")
+-            directory_updated = true -- fsync directory content
++            -- A copy, not a rename: the file stays in place until the new one
++            -- replaces it whole, and the last backup stays until this one is whole.
++            local next = file .. ".old.ereaderos-save"
++            local from, to = io.open(file, "rb"), io.open(next, "wb")
++            local data = from and from:read("*a")
++            local ok = data and to and to:write(data) and true
++            if from then from:close() end
++            if to then ok = to:close() and ok end
++            if ok and os.rename(next, file .. ".old") then
++                directory_updated = true -- fsync directory content
++            else
++                os.remove(next)
++            end
+         end
+     end
+     return directory_updated
+--- a/koreader/frontend/util.lua
++++ b/koreader/frontend/util.lua
+@@ -1144,7 +1144,11 @@
+         local t = { "-- ", filepath, "\nreturn ", data, "\n" }
+         data = table.concat(t)
+     end
+-    local file, err = io.open(filepath, "wb")
++    -- Every save is written beside the file, under a name only this writer
++    -- uses, and takes its place whole: an interrupted save leaves the previous
++    -- file, and no file of the owner's is touched. force_flush makes it durable.
++    local target = filepath .. ".ereaderos-save"
++    local file, err = io.open(target, "wb")
+     if not file then
+         return nil, err
+     end
+@@ -1155,12 +1159,17 @@
+     end
+     -- Close exactly once, even after a write or sync error. Keep the first error.
+     local closed, close_err = file:close()
++    if ok and not closed then
++        ok, err = closed, close_err
++    end
++    if ok then
++        ok, err = os.rename(target, filepath)
++    end
+     if not ok then
++        os.remove(target)
+         return nil, err
+-    elseif not closed then
+-        return nil, close_err
+     end
+-    -- A new file name must also be durable, even when backup() did not rename.
++    -- The new name must also be durable.
+     if force_flush or directory_updated then
+         ok, err = ffiUtil.fsyncDirectory(filepath)
+         if not ok then

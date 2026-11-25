@@ -17,6 +17,10 @@ if [ "${1:-}" = --covers ]; then
         dofile("/usr/share/ereaderos/ereaderos-device.lua").prepare()
         dofile("/usr/share/ereaderos/ereaderos-covers.lua").all("/mnt/us/documents")' >>"$log" 2>&1
 fi
+if [ "${1:-}" = --books ]; then
+    shift
+    exec ./luajit /usr/share/ereaderos/ereaderos-books.lua "$@" >>"$log" 2>&1
+fi
 # KOReader exits with 85 to ask for a restart (after an update or a font change).
 while :; do
     ./luajit reader.lua "$@" >>"$log" 2>&1 && exit 0
