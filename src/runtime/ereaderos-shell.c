@@ -2041,13 +2041,27 @@ static void draw_settings(void)
     }
 }
 
+/* The light's slider, at a level. */
+static void draw_slider(int level)
+{
+    int mid = SLIDER.y + SLIDER.h / 2, knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / EREADEROS_LIGHT_MAX;
+    ui_fill(SLIDER, 255);
+    ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, SLIDER.w - 48, 8 }, 4, 0xcc);
+    ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, knob - SLIDER.x - 24 + 4, 8 }, 4, 0);
+    ui_round((struct ui_box){ knob - 22, mid - 22, 44, 44 }, 22, 0);
+    ui_round((struct ui_box){ knob - 18, mid - 18, 36, 36 }, 18, 255);
+}
+static int slider_level(int x)
+{
+    int level = ((x - SLIDER.x - 24) * EREADEROS_LIGHT_MAX + (SLIDER.w - 48) / 2) / (SLIDER.w - 48);
+    return level < 0 ? 0 : level > EREADEROS_LIGHT_MAX ? EREADEROS_LIGHT_MAX : level;
+}
+
 /* Quick controls hang from the status bar, as on a Kindle: round toggles for
  * night mode, the sleep timer, sleep now and settings, then the light. */
 static void draw_sheet(void)
 {
     static const char *const icons[] = { UI_WIFI, UI_MOON, UI_TIMER, UI_ASLEEP, UI_GEAR };
-    int level = ereaderos_light_get(), mid = SLIDER.y + SLIDER.h / 2;
-    int knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / EREADEROS_LIGHT_MAX;
     char names[5][24] = { "Wi-Fi", "Night mode", "", "Sleep now", "Settings" };
     snprintf(names[2], sizeof names[2], "%u min", (unsigned)setting("idle_minutes", 10));
     if (!setting("idle_minutes", 10)) snprintf(names[2], sizeof names[2], "No sleep");
@@ -2055,10 +2069,7 @@ static void draw_sheet(void)
     ui_fill((struct ui_box){ 0, SHEET.y + SHEET.h - 2, UI_W, 2 }, 0x99);
     ui_text(DIMMER, UI_SUN_DIM, sz.icon, UI_ICON, UI_CENTER, 0x33, 1);
     ui_text(BRIGHTER, UI_SUN, sz.icon, UI_ICON, UI_CENTER, 0, 1);
-    ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, SLIDER.w - 48, 8 }, 4, 0xcc);
-    ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, knob - SLIDER.x - 24 + 4, 8 }, 4, 0);
-    ui_round((struct ui_box){ knob - 22, mid - 22, 44, 44 }, 22, 0);
-    ui_round((struct ui_box){ knob - 18, mid - 18, 36, 36 }, 18, 255);
+    draw_slider(ereaderos_light_get());
     for (int i = 0; i < 5; ++i) {
         struct ui_box b = toggle_box(i), f = toggle_face(i);
         int c = control_at(i);
@@ -2782,6 +2793,20 @@ static void on_sheet(struct ui_touch t)
     char reply[64];
     int level = ereaderos_light_get();
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
+    /* A finger sliding along the light: each step shown at once, the last one remembered when it lifts. */
+    bool along = t.gesture == UI_DRAG || t.gesture == UI_NONE || t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE;
+    if (ui_inside(SLIDER, t.x, t.y) && along) {
+        static int shown = -1;
+        int to = slider_level(t.to_x);
+        if (t.gesture == UI_DRAG) {
+            if (to != shown) shown = to, (void)ereaderos_light_show(to), draw_slider(to), (void)ui_show(SLIDER, UI_FAST);
+            return;
+        }
+        shown = -1;
+        (void)ereaderos_light_set(to);
+        draw(SHEET);
+        return;
+    }
     if (t.gesture == UI_UP_SWIPE || (touch && ui_inside(HANDLE, t.x, t.y)) || (touch && !ui_inside(SHEET, t.x, t.y))) {
         sheet = false;
         draw(tab == SETTINGS ? SCREEN : OPEN_SHEET);  /* Settings shows what the sheet changed */
@@ -2801,8 +2826,7 @@ static void on_sheet(struct ui_touch t)
         }
     if (press_shape(t, DIMMER, shrink(DIMMER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? 0 : level - 1;
     else if (press_shape(t, BRIGHTER, shrink(BRIGHTER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? EREADEROS_LIGHT_MAX : level + 1;
-    else if (touch && ui_inside(SLIDER, t.x, t.y))
-        level = ((t.x - SLIDER.x - 24) * EREADEROS_LIGHT_MAX + (SLIDER.w - 48) / 2) / (SLIDER.w - 48);
+    else if (touch && ui_inside(SLIDER, t.x, t.y)) level = slider_level(t.x);
     else if (press_control(t, 0)) { wifi_toggle(); draw(OPEN_SHEET); return; }
     else if (press_control(t, 1)) { set_setting("dark", !night_shown); apply_settings(); draw(SCREEN); return; }
     else if (press_control(t, 2)) { next_sleep(); draw(SHEET); return; }
@@ -2945,7 +2969,7 @@ static bool on_drag(struct ui_touch t)
         (void)ui_show(drag.box[i], UI_FAST);
         return true;
     }
-    if (!drag.over) return t.gesture == UI_DRAG;
+    if (!drag.over) return t.gesture == UI_DRAG && !(sheet && ui_inside(SLIDER, t.x, t.y)); /* the light's slider takes its own slide */
     if (t.gesture == UI_DRAG) {
         drag.moved |= abs(t.to_x - t.x) >= 40 || abs(t.to_y - t.y) >= 40;
         size_t to = 0;

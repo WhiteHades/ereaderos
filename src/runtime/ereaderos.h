@@ -45,6 +45,7 @@ struct ereaderos_device {
 const struct ereaderos_device *ereaderos_device(void);
 int ereaderos_light_get(void);
 int ereaderos_light_set(int level);
+int ereaderos_light_show(int level);
 struct ereaderos_battery { int percent, millivolts; bool charging, draining; };
 bool ereaderos_battery(struct ereaderos_battery *battery);
 int ereaderos_panel_portrait(int fd);
