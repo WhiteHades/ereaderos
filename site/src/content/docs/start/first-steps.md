@@ -3,7 +3,7 @@ title: "First steps"
 description: "Find your way around in a minute."
 ---
 
-The bar at the bottom opens **Home**, **Library**, **Files**, **Apps** and **Settings**.
+The bottom bar opens **Home**, **Library**, **Files**, **Apps** and **Settings**.
 
 | You want to | Do this |
 | --- | --- |

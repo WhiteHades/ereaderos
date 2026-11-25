@@ -195,12 +195,14 @@ static void check_text(const struct shown *s)
     }
     if (s->gray % 0x11) fail("gray", "\"%s\" in 0x%02x", s->text, s->gray);
     if (a.x < 16 || a.x + a.w > UI_W - 16 || a.y < 0 || a.y + a.h > UI_H) fail("margin", "\"%s\" at %d to %d", s->text, a.x, a.x + a.w);
+    /* The bottom bar keeps the page's 48 px margins, at both ends. */
+    if (a.y >= NAV && !typing() && (a.x < M - 8 || a.x + a.w > UI_W - M + 8)) fail("margin", "\"%s\" in the bottom bar at %d to %d", s->text, a.x, a.x + a.w);
     if (s->cut && !icon(s) && !from_books(s->text)) fail("cut", "\"%s\" does not fit its %dx%d", s->text, s->in.w, s->in.h);
     if (icon(s)) return;
     /* Words: plain, quiet, sentence case. */
     if (strchr(s->text, '!')) fail("wording", "\"%s\" shouts", s->text);
     if (strstr(s->text, "—") || strstr(s->text, "  ") || strstr(s->text, "→")) fail("wording", "\"%s\" has a dash, an arrow or two spaces", s->text);
-    static const char *const heavy[] = { "please", "Please", "simply", "Oops", "Sorry", "successfully", "in order to", "Are you sure" };
+    static const char *const heavy[] = { "please", "Please", "simply", "Oops", "Sorry", "successfully", "in order to", "Are you sure", "Bottom line", "Status bar", "on the line" };
     for (size_t i = 0; i < sizeof heavy / sizeof *heavy; ++i) if (strstr(s->text, heavy[i])) fail("wording", "\"%s\" says \"%s\"", s->text, heavy[i]);
     if (from_books(s->text) || strlen(s->text) < 3) return;
     static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Files", "Apps", "Settings", "UTC", "EPUB",
@@ -224,7 +226,7 @@ static void check_page(void)
         for (size_t j = 0; j < i && icon(&on[i]); ++j) /* one mark, one meaning: not twice in a row */
             if (icon(&on[j]) && !strcmp(on[i].text, on[j].text) && abs(on[i].at.y - on[j].at.y) < 24 && on[i].at.y > BAR && on[i].at.y < NAV)
                 fail("twin", "the same mark twice in the row at %d (%s)", on[i].at.y, label(on[i].at.x - 40, on[i].at.y + 16, on[i].in));
-        /* One way to search, wherever it is drawn: the line's own, never a second on the page. */
+        /* One way to search, wherever it is drawn: the bottom bar's own, never a second on the page. */
         if (icon(&on[i]) && !strcmp(on[i].text, UI_SEARCH))
             for (size_t j = 0; j < i; ++j)
                 if (icon(&on[j]) && !strcmp(on[j].text, UI_SEARCH)) fail("twice", "two ways to search, at %d and %d", on[j].at.y, on[i].at.y);
@@ -308,7 +310,7 @@ static void every_page(void)
         struct ui_box reach[128];
         size_t n = 0;
         for (size_t i = 0; i < target_n && !keys && n < 120; ++i) reach[n++] = target[i].box;
-        for (int i = 0; i < TABS && !keys && !over && !page_back && line < STRIP; ++i) reach[n++] = tab_box(i);
+        for (int i = 0; i < TABS && !keys && !over && !page_back && line < STRIP; ++i) reach[n++] = slot_box(FIRST_PLACE + i, NAVBAR);
         /* The book being read is one swipe away from every page. */
         if (!keys && !over) {
             follow(&p);
@@ -376,7 +378,7 @@ static void key(const char *keys)
         else tap_at(on[i].at.x + on[i].at.w / 2, on[i].at.y + on[i].at.h / 2);
     }
 }
-static void go(enum tab t) { tap_at(tab_box(tab_place(t)).x + TAB / 2, NAV + 60); }
+static void go(enum tab t) { tap_at(slot_box(FIRST_PLACE + tab_place(t), NAVBAR).x + TAB / 2, NAV + 60); }
 static void opened_book(const char *title)
 {
     int b = launching ? live_book() : -1;
@@ -415,6 +417,10 @@ int main(int argc, char **argv)
             start_over(), shot();
             go(LIBRARY_TAB), shot();
             tap_at(60, 1400), key("mobu"), shot();
+            start_over(), go(SETTINGS), tap("Personalize"), shot();
+            tap("Bottom bar"), shot();
+            tap("Personalize"), tap("Book in the bottom bar"), tap("Settings"), tap_at(536, 1400), shot();
+            go(SETTINGS), shot();
         }
         host_exit(0);
     }
