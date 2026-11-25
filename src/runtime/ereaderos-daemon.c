@@ -465,16 +465,19 @@ static void power_open(void)
 
 /* Whether a magnetic cover is closed, where one is wanted. A sensor counts once
  * it was seen open: one that is stuck, or read the wrong way, changes nothing. */
+static bool cover_wanted(void)
+{
+    char wanted[8];
+    return ereaderos_config_get("cover", wanted, sizeof wanted) || *wanted != '0';
+}
 static bool cover_closed(void)
 {
     static bool opened;
     unsigned long on = 0;
-    char wanted[8];
     if (d.cover < 0 || ioctl(d.cover, EVIOCGSW(sizeof on), &on) < 0) return false;
     bool closed = on & 1UL << SW_LID;
     opened |= !closed;
-    if (!ereaderos_config_get("cover", wanted, sizeof wanted) && *wanted == '0') return false;
-    return opened && closed;
+    return cover_wanted() && opened && closed;
 }
 
 /* The interface holds still while the sleep screen is up, so nothing draws over it. */
@@ -501,6 +504,8 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     long before = rtc_seconds(), started;
     bool check, shut;
     int result = -1;
+    /* A cover that is not wanted never wakes the Kindle: the kernel is told, not asked after. */
+    (void)ereaderos_write_file("/sys/devices/platform/cover/power/wakeup", cover_wanted() ? "enabled" : "disabled");
     do {
         check = !wake_after_s && battery_left() <= BATTERY_LOW;
         if (wake_after_s || check) {
