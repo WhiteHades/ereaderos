@@ -35,7 +35,7 @@ static int get(struct ereaderos_http *h, const char *url, long long from, const 
     char host[256], request[1600], head[8192];
     const char *path = strncmp(url, "https://", 8) ? nullptr : url + 8;
     size_t n = path ? strcspn(path, "/") : 0;
-    *h = (struct ereaderos_http){ .fd = -1, .length = -1 };
+    *h = (struct ereaderos_http){ .fd = -1, .length = -1, .total = -1 };
     if (!n || n >= sizeof host || redirects > 5) return fail(h, "address");
     snprintf(host, sizeof host, "%.*s", (int)n, path);
     path += n;
@@ -66,19 +66,23 @@ static int get(struct ereaderos_http *h, const char *url, long long from, const 
     h->status = atoi(head + 9);
     const char *length = strcasestr(head, "\r\ncontent-length: "), *tag = strcasestr(head, "\r\netag: "), *modified = strcasestr(head, "\r\nlast-modified: ");
     if (length) h->length = atoll(length + 18);
-    if (tag) snprintf(h->tag, sizeof h->tag, "%.*s", (int)strcspn(tag + 8, "\r\n"), tag + 8);
+    if (tag && strncmp(tag + 8, "W/", 2)) snprintf(h->tag, sizeof h->tag, "%.*s", (int)strcspn(tag + 8, "\r\n"), tag + 8); /* strong only */
     else if (modified) snprintf(h->tag, sizeof h->tag, "%.*s", (int)strcspn(modified + 17, "\r\n"), modified + 17);
     const char *span = strcasestr(head, "\r\ncontent-range: bytes ");
     if (h->status == 206 && (!span || atoll(span + 23) != from)) return fail(h, "the server sent another part"); /* only the bytes asked for */
+    const char *whole = span ? strchr(span + 23, '/') : nullptr;
+    h->total = whole && whole[1] != '*' ? atoll(whole + 1) : h->status == 200 ? h->length : -1;
     char *next = strcasestr(head, "\r\nlocation: ");
     if (h->status / 100 == 3 && next) {
         char to[1200];
         next += 12;
         next[strcspn(next, "\r\n")] = '\0';
         if (*next == '/') snprintf(to, sizeof to, "https://%s%s", host, next); /* a path on the same host */
+        else if (*next == '?') snprintf(to, sizeof to, "https://%s%.*s%s", host, (int)strcspn(path, "?"), *path ? path : "/", next); /* the same path, new query */
         else if (strncmp(next, "https://", 8)) { /* a path beside this one */
-            const char *slash = strrchr(path, '/');
-            snprintf(to, sizeof to, "https://%s%.*s%s", host, slash ? (int)(slash - path + 1) : 1, slash ? path : "/", next);
+            int dir = (int)strcspn(path, "?");
+            while (dir > 0 && path[dir - 1] != '/') --dir;
+            snprintf(to, sizeof to, "https://%s%.*s%s", host, dir ? dir : 1, dir ? path : "/", next);
         }
         else snprintf(to, sizeof to, "%s", next);
         ereaderos_http_close(h);

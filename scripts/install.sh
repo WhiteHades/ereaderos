@@ -31,7 +31,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
         [ "$now" = "$seen" ] || { echo "the Kindle started again: $slot did not hold" >&2; exit 1; }
         [ "$trial" = "ereaderos.trial=$slot" ] || { echo "the Kindle started, but not $slot: it returned to the slot before" >&2; exit 1; }
         case $verdict in
-            *confirmed) timeout 15 "$root/scripts/kindle.py" "ereaderosctl status" || true; exit 0 ;;
+            *confirmed) left=$((deadline - SECONDS)); [ "$left" -gt 0 ] && timeout "$((left < 15 ? left : 15))" "$root/scripts/kindle.py" "ereaderosctl status" || true; exit 0 ;;
             *unhealthy) echo "$slot was unhealthy; the Kindle returns to the slot before" >&2; exit 1 ;;
         esac
     else

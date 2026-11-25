@@ -211,12 +211,19 @@ end
 
 -- The hidden book is ready: out of the daemon's sleep and wake, reading time paused, stopped until resumed.
 -- Without the wake pipe nobody could resume it, so it ends and the first tap starts a reader afresh.
+-- Stopped until Home asks: Home writes what to open before it continues a reader, so a continue from anyone
+-- else (the daemon's sleep, which may catch a reader stopping itself) only stops it again.
+local function stop_until_asked(c, pid)
+    local function asked() local f = io.open("/run/ereaderos/open") if f then f:close() end return f ~= nil end
+    repeat c.kill(pid, 19) until asked()
+end
+
 function M.park()
     local c = C()
     if not M.wake_writer then return require("ui/uimanager"):quit(0) end
     c.setpgid(0, 0)
     require("ui/uimanager"):broadcastEvent(require("ui/event"):new("ReadingPaused"))
-    c.kill(c.getpid(), 19)
+    stop_until_asked(c, c.getpid())
 end
 
 -- The book's settings and the global ones, flushed once; nil when storage refused them.
@@ -261,7 +268,7 @@ function M.leave(menu)
             if not save(ui) and tries > 0 then return UIManager:scheduleIn(2, function() settle(tries - 1) end) end
             local done = io.open("/run/ereaderos/saved.new", "w") -- Home reads the progress again
             if done then done:close() os.rename("/run/ereaderos/saved.new", "/run/ereaderos/saved") end
-            c.kill(mine, 19) -- SIGSTOP: it goes on from here when the shell resumes it
+            stop_until_asked(c, mine) -- it goes on from here when the shell resumes it
         end
         settle(5)
     end)
