@@ -889,20 +889,19 @@ static void draw_line(int y) { if (y < NAV - 32) ui_fill((struct ui_box){ M, y, 
 static void draw_status(void)
 {
     struct ereaderos_battery b = {};
-    bool known = ereaderos_battery(&b);
+    bool known = ereaderos_battery(&b), power = known && !b.draining; /* the bolt says the cable feeds it */
     char clock[8] = "", battery[8] = "";
     time_t now = time(nullptr);
     struct tm tm;
     if (localtime_r(&now, &tm) && tm.tm_year >= 124) strftime(clock, sizeof clock, setting("clock_12", 0) ? "%-I:%M" : "%H:%M", &tm);
     if (known) snprintf(battery, sizeof battery, "%d%%", b.percent);
-    static const char *const cells[] = { UI_BATTERY_0, UI_BATTERY_1, UI_BATTERY_2, UI_BATTERY_3 };
-    int level = known ? (b.percent + 16) / 33 : 0;
-    snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, b.charging, *wifi_ssid != '\0');
+    char cell[] = UI_BATTERY_0;
+    cell[2] = (char)(cell[2] + (known ? (b.percent + 5) / 10 : 0) + 11 * power);
+    snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, power, *wifi_ssid != '\0');
     ui_fill(STATUS, 255);
     ui_text((struct ui_box){ M, 0, 240, BAR }, clock, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, sheet ? UI_UP : UI_DOWN, sz.caption, UI_ICON, UI_CENTER, 0x88, 1);
-    int x = ui_text((struct ui_box){ UI_W - M - 64, 0, 64, BAR }, cells[level > 3 ? 3 : level], 56, UI_ICON, UI_RIGHT, 0, 1).x;
-    if (b.charging) x = ui_text((struct ui_box){ x - 44, 0, 40, BAR }, UI_BOLT, sz.body, UI_ICON, UI_RIGHT, 0, 1).x;
+    int x = ui_text((struct ui_box){ UI_W - M - 64, 0, 64, BAR }, cell, 56, UI_ICON, UI_RIGHT, 0, 1).x;
     x = ui_text((struct ui_box){ x - 160, 0, 148, BAR }, battery, sz.body, UI_REGULAR, UI_RIGHT, 0, 1).x;
     if (*wifi_ssid) ui_text((struct ui_box){ x - 72, 0, 56, BAR }, UI_WIFI, sz.body, UI_ICON, UI_RIGHT, 0, 1);
 }
@@ -1633,7 +1632,7 @@ static void draw_settings(void)
  * night mode, the sleep timer, sleep now and settings, then the light. */
 static void draw_sheet(void)
 {
-    static const char *const icons[] = { UI_WIFI, UI_MOON, UI_TIMER, UI_POWER, UI_GEAR };
+    static const char *const icons[] = { UI_WIFI, UI_MOON, UI_TIMER, UI_ASLEEP, UI_GEAR };
     int level = ereaderos_light_get(), mid = SLIDER.y + SLIDER.h / 2;
     int knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / EREADEROS_LIGHT_MAX;
     char names[5][24] = { "Wi-Fi", "Night mode", "", "Sleep now", "Settings" };
@@ -2533,7 +2532,7 @@ int ereaderos_home_main(int, char **)
 static void draw_note(int y, const char *icon, const char *title, const char *note)
 {
     bool mark = !strcmp(icon, UI_MASCOT) || !strcmp(icon, UI_MASCOT_ASLEEP);
-    int size = mark ? 208 : 64, gap = mark ? 0 : 32;
+    int size = mark ? 208 : 112, gap = mark ? 0 : 8;
     ui_text((struct ui_box){ 0, y, UI_W, size + 24 }, icon, size, UI_ICON, UI_CENTER, mark ? 0x11 : 0x33, 1);
     ui_text((struct ui_box){ 0, y + size + gap, UI_W, 72 }, title, sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
     ui_text((struct ui_box){ 0, UI_H - 200, UI_W, 72 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 1);
@@ -2646,7 +2645,7 @@ int ereaderos_sleep_screen(bool show)
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
             draw_cover(c, at(list.items[lead].path), at(list.items[lead].title));
         }
-        draw_note(y, cover ? UI_MOON : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
+        draw_note(y, cover ? UI_ASLEEP : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
     shown:;
     } else {
         memcpy(pixels, saved, bytes);

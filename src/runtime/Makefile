@@ -34,7 +34,6 @@ install: all
 	for lua in books covers device font terminal; do \
 		install -D -m 0644 ereaderos-$$lua.lua $(DESTDIR)/usr/share/ereaderos/ereaderos-$$lua.lua; done
 	install -D -m 0644 ereaderos-icons.ttf $(DESTDIR)/usr/share/ereaderos/ereaderos-icons.ttf
-	install -D -m 0644 ereaderos-icons.LICENSE $(DESTDIR)/usr/share/ereaderos/ereaderos-icons.LICENSE
 	install -D -m 0644 ereaderos-terminal.profile $(DESTDIR)/etc/ereaderos-terminal.profile
 	install -D -m 0755 ereaderos-boot $(DESTDIR)/usr/bin/ereaderos-boot
 	install -D -m 0755 ereaderos-time.dhcp $(DESTDIR)/usr/share/udhcpc/default.script.d/ereaderos-time

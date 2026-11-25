@@ -27,7 +27,6 @@ ereaderOS is an independent, free and open source project. It is not affiliated 
 | OpenSSL | Apache-2.0 |
 | Wi-Fi radio firmware from linux-firmware | Redistributable, its own terms |
 | Noto and JetBrains Mono fonts; Allo on this site | SIL OFL 1.1: [Allo](/licenses/allo-OFL.txt), [JetBrains Mono](/licenses/jetbrains-mono-OFL.txt) |
-| Lucide icons | ISC |
 
 The source for every release is published with it.
 

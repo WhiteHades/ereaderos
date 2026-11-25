@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+# The ereaderOS icons, drawn for it, and the font they become:
+#   uv run --with skia-pathops --with fonttools tools/icons/icons.py
+# One 24 unit grid, one round ended stroke of 1.5 like the mark's, generous
+# corners, and nothing inside a shape that it does not need. A battery is one
+# whole level, in tenths. The mark and the mascots keep their own outlines.
+def c(x, y, r): return f'M{x-r} {y}a{r} {r} 0 1 0 {2*r} 0a{r} {r} 0 1 0 {-2*r} 0z'
+def rect(x, y, w, h, r): return f'M{x+r} {y}h{w-2*r}a{r} {r} 0 0 1 {r} {r}v{h-2*r}a{r} {r} 0 0 1 {-r} {r}h{-(w-2*r)}a{r} {r} 0 0 1 {-r} {-r}v{-(h-2*r)}a{r} {r} 0 0 1 {r} {-r}z'
+import math
+def ray(i, a, b):
+    t = i*math.pi/4; s, k = math.sin(t), math.cos(t)
+    return f'M{12+a*k:.2f} {12+a*s:.2f}L{12+b*k:.2f} {12+b*s:.2f}'
+body = rect(2.25, 7.25, 17, 9.5, 2.9)
+SET = {
+ 'HOME': (0xe0f5, ['M4.25 11.1 10.7 5.3a2 2 0 0 1 2.6 0l6.45 5.8V17.5a2.5 2.5 0 0 1-2.5 2.5H6.75a2.5 2.5 0 0 1-2.5-2.5z', 'M9 15.75h6'], []),
+ 'BOOKS': (0xe54e, [rect(4, 3.75, 5.6, 16.5, 1.9), 'M6.8 7.25v2.5', 'M13.2 6.5l2.3-.62a1.9 1.9 0 0 1 2.32 1.35l2.45 9.15a1.9 1.9 0 0 1-1.34 2.32l-2.3.62a1.9 1.9 0 0 1-2.33-1.34L11.85 8.83a1.9 1.9 0 0 1 1.35-2.33z', 'M14.95 9.2l.6 2.25'], []),
+ 'BOOK': (0xe05f, ['M11.9 8.6C9.6 6.8 6.9 6.1 4.1 6.2a.9.9 0 0 0-.85.9v9.8a.9.9 0 0 0 .9.9c2.85-.1 5.5.55 7.75 2.3 2.25-1.75 5-2.4 7.95-2.3a.9.9 0 0 0 .9-.9V8.1', 'M11.9 20.1V8.6c.9-2.75 2.5-4.5 4.85-5.5a.6.6 0 0 1 .85.55v10.1'], []),
+ 'FOLDER': (0xe0d7, ['M3.5 7.5A2.5 2.5 0 0 1 6 5h2.9a2.5 2.5 0 0 1 1.85.8l.75.85a2.5 2.5 0 0 0 1.85.85H18a2.5 2.5 0 0 1 2.5 2.5v6.5A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z'], []),
+ 'FILE': (0xe0c0, ['M5.75 6a2.5 2.5 0 0 1 2.5-2.5h4.7a2.5 2.5 0 0 1 1.75.75l2.8 2.8a2.5 2.5 0 0 1 .75 1.75V18a2.5 2.5 0 0 1-2.5 2.5h-7.5a2.5 2.5 0 0 1-2.5-2.5z', 'M9.25 12.5h5.5M9.25 16h3.25'], []),
+ 'APPS': (0xe0ff, [rect(4, 4, 6.5, 6.5, 2), rect(13.5, 4, 6.5, 6.5, 2), rect(4, 13.5, 6.5, 6.5, 2), c(16.75, 16.75, 3.25)], []),
+ 'APP': (0xe426, [rect(4, 4, 16, 16, 4.5), 'M9 12h6'], []),
+ 'GEAR': (0xe154, ['M3.75 8h8.85M18.4 8h1.85M3.75 16h1.85M11.4 16h8.85', c(15.5, 8, 2.9), c(8.5, 16, 2.9)], []),
+ 'SEARCH': (0xe151, [c(10.75, 10.75, 6.25), 'M15.4 15.4 20 20'], []),
+ 'LIST': (0xe1d9, ['M9 6.25h11M9 12h11M9 17.75h11'], [c(4.75, 6.25, 1.05), c(4.75, 12, 1.05), c(4.75, 17.75, 1.05)]),
+ 'NEXT': (0xe06f, ['M9.25 5.25 16 12l-6.75 6.75'], []),
+ 'BACK': (0xe06e, ['M14.75 5.25 8 12l6.75 6.75'], []),
+ 'DOWN': (0xe06d, ['M5.25 9.25 12 16l6.75-6.75'], []),
+ 'UP': (0xe070, ['M5.25 14.75 12 8l6.75 6.75'], []),
+ 'MOON': (0xe11e, ['M19.9 14.3A8.1 8.1 0 1 1 9.7 4.1a6.6 6.6 0 0 0 10.2 10.2z'], []),
+ 'SUN': (0xe178, [c(12, 12, 4)] + [ray(i, 7.4, 9.4) for i in range(8)], []),
+ 'SUN_DIM': (0xe299, [c(12, 12, 4)], [c(round(12+8*math.cos(i*math.pi/4), 2), round(12+8*math.sin(i*math.pi/4), 2), .95) for i in range(8)]),
+ 'TIMER': (0xe1e0, [c(12, 13.25, 7.25), 'M12 9.5v3.75l2.5 1.5', 'M9.75 2.9h4.5'], []),
+ 'TRASH': (0xe18e, ['M4.5 7h15', 'M9 7V5.75a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2V7', 'M6.25 7l.75 10.9a2.5 2.5 0 0 0 2.5 2.35h5a2.5 2.5 0 0 0 2.5-2.35L17.75 7'], []),
+ 'TERMINAL': (0xe20a, ['M4.75 7 9.75 12l-5 5', 'M12.5 17.25h6.75'], []),
+ 'ERASE': (0xe0ae, ['M9.3 5.5h8.7a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5H9.3a2.5 2.5 0 0 1-1.95-.95L3.7 13a1.6 1.6 0 0 1 0-2l3.65-4.55a2.5 2.5 0 0 1 1.95-.95z', 'M11.5 9.5l5 5M16.5 9.5l-5 5'], []),
+ 'CHECK': (0xe226, ['M4.75 12.75 9.5 17.5 19.25 7'], []),
+ 'WIFI': (0xe1ae, ['M3.25 9.6a12.6 12.6 0 0 1 17.5 0', 'M6.9 13.3a7.4 7.4 0 0 1 10.2 0'], [c(12, 17.5, 1.5)]),
+ 'LOCK': (0xe10b, [rect(5, 10.5, 14, 9.75, 2.75), 'M8.25 10.5V7.75a3.75 3.75 0 0 1 7.5 0v2.75'], []),
+ 'ASLEEP': (0xf003, ['M4.9 13.4H21.6M18.5 13.4c0-3.75-2.95-6.7-6.8-6.7s-6.8 2.95-6.8 6.7 2.95 6.85 6.95 6.85c2.4 0 4.3-.9 5.65-2.55', ('M7.75 10.05c.6.9 2.1.9 2.7 0M12.95 10.05c.6.9 2.1.9 2.7 0', 1.15), ('M18.1 2.3h3.5l-3.5 4.1h3.5', 1.25)], []),
+ 'SHIFT': (0xe1e4, ['M11.1 4.4 4.3 11.2a1 1 0 0 0 .7 1.7h2.75v4.6a1.75 1.75 0 0 0 1.75 1.75h5a1.75 1.75 0 0 0 1.75-1.75v-4.6H19a1 1 0 0 0 .7-1.7l-6.8-6.8a1.25 1.25 0 0 0-1.8 0z'], []),
+}
+
+def tenths(n):
+    x, y, r = 2.6, 7.6, 2.55 # under the outline, so no seam shows
+    w, h, full = round(1.63 * n, 2), 8.8, 16.3
+    if n == 0: return []
+    if w >= full: return [rect(x, y, full, h, r)]
+    if w <= r: # the round end alone
+        dy = r - math.sqrt(max(0, r * r - (r - w) ** 2))
+        dy = round(dy, 3)
+        return [f'M{x + w} {y + dy}A{r} {r} 0 0 0 {x} {y + r}v{h - 2 * r}A{r} {r} 0 0 0 {x + w} {y + h - dy}z']
+    if w > full - r: # into the far round end
+        over = w - (full - r); dy = round(r - math.sqrt(max(0, r * r - over * over)), 3)
+        return [f'M{x + r} {y}H{x + full - r}A{r} {r} 0 0 1 {x + w} {y + dy}V{y + h - dy}A{r} {r} 0 0 1 {x + full - r} {y + h}H{x + r}A{r} {r} 0 0 1 {x} {y + h - r}v{-(h - 2 * r)}A{r} {r} 0 0 1 {x + r} {y}z']
+    return [f'M{x + r} {y}H{x + w}V{y + h}H{x + r}A{r} {r} 0 0 1 {x} {y + h - r}v{-(h - 2 * r)}A{r} {r} 0 0 1 {x + r} {y}z']
+# Charging, the bolt sits inside and stays one whole shape: dark with a clear
+# edge where the level is behind it, cut out of the level once that surrounds it.
+bolt = 'M11.5 8.45 7.8 12.2a.35.35 0 0 0 .24.6h2.16l-.55 2.75c-.08.38.38.62.65.35L13.8 11.8a.35.35 0 0 0-.25-.6h-2l.55-2.4c.1-.38-.32-.63-.6-.35z'
+for n in range(11):
+    SET[f'BATTERY_{n}'] = (0xf010 + n, [body, 'M21.9 10.75v2.5'], tenths(n))
+    SET[f'CHARGING_{n}'] = (0xf01b + n, [body, 'M21.9 10.75v2.5'], tenths(n), bolt, n < 7)
+
+def main():
+    import os
+    import pathops
+    from fontTools.pens.cu2quPen import Cu2QuPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.svgLib.path import parse_path
+    from fontTools.ttLib import TTFont
+    from fontTools.pens.transformPen import TransformPen
+    k = 1000 / 24 * 1.12 # the grid to the font, as large as the letters beside it ask
+    grid = (k, 0, 0, -k, 500 - 12 * k, 330 + 12 * k)
+    name = os.path.join(os.path.dirname(__file__), '../../src/runtime/ereaderos-icons.ttf')
+    font = TTFont(name)
+    glyf, hmtx = font['glyf'], font['hmtx']
+    keep = {0xf000, 0xf001, 0xf002}
+    cmap = {cp: g for cp, g in font.getBestCmap().items() if cp in keep}
+    order = ['.notdef'] + [cmap[cp] for cp in sorted(keep)]
+    glyphs, widths = {g: glyf[g] for g in order}, {g: hmtx[g] for g in order}
+    for cp, strokes, fills, *cut in SET.values():
+        shape = pathops.Path()
+        for d in fills: parse_path(d, shape.getPen())
+        shape.simplify(fix_winding=True) # filled whichever way it was drawn
+        if cut:
+            edge, inside = pathops.Path(), pathops.Path()
+            parse_path(cut[0], edge.getPen())
+            parse_path(cut[0], inside.getPen())
+            if cut[1]:
+                edge.stroke(1.5, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+                edge.convertConicsToQuads(0.005)
+                edge = pathops.op(edge, inside, pathops.PathOp.UNION)
+            shape = pathops.op(shape, edge, pathops.PathOp.DIFFERENCE)
+            if cut[1]: shape = pathops.op(shape, inside, pathops.PathOp.UNION)
+        for d in strokes: # a finer one, for a face, brings its width
+            d, width = d if isinstance(d, tuple) else (d, 1.5)
+            one = pathops.Path()
+            parse_path(d, one.getPen())
+            one.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+            one.convertConicsToQuads(0.005)
+            pathops.union([one], shape.getPen())
+        shape.simplify(fix_winding=True, keep_starting_points=False)
+        shape.convertConicsToQuads(0.005)
+        pen = TTGlyphPen(None)
+        shape.draw(TransformPen(Cu2QuPen(pen, 0.6, reverse_direction=False), grid))
+        g = f'i{cp:04X}'
+        glyphs[g], widths[g], cmap[cp] = pen.glyph(), (1000, 0), g
+        order.append(g)
+    font.setGlyphOrder(order)
+    glyf.glyphs, glyf.glyphOrder = glyphs, order
+    for g in order: glyphs[g].recalcBounds(glyf) if hasattr(glyphs[g], 'numberOfContours') and glyphs[g].numberOfContours else None
+    hmtx.metrics = {g: (widths[g][0], getattr(glyphs[g], 'xMin', 0) or 0) for g in order}
+    for table in font['cmap'].tables: table.cmap = dict(cmap)
+    for t in ('GSUB', 'GPOS', 'GDEF', 'post'): 
+        if t in font and t != 'post': del font[t]
+    font['post'].formatType = 3.0
+    font['maxp'].numGlyphs = len(order)
+    font.save(name)
+    print(len(cmap), 'glyphs', os.path.getsize(name), 'bytes')
+
+if __name__ == '__main__': main()
