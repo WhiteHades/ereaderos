@@ -44,7 +44,7 @@ struct shown { char text[96]; struct ui_box in, at; int px, lines; uint8_t gray;
 static struct shown on[256];
 static struct { struct ui_box box; } target[128];
 static size_t on_n, target_n;
-static int rules_lines, flashes, refreshes_seen;
+static int flashes, refreshes_seen;
 static bool probing;
 static char where[256];
 

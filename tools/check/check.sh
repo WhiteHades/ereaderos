@@ -7,7 +7,7 @@ root=../..; bad=0
 stb=$(ls -d "$root"/build/kindle-paperwhite-4/buildroot/build/fbink-*/stb)
 mkdir -p "$root/.tmp"
 "$root/build/wasi-sdk/bin/clang" --target=wasm32-wasip1 -std=c23 -DCHECK -D_GNU_SOURCE -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_SIGNAL \
-    -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -isystem "$root/site/live/include" -isystem "$stb" -I"$root/site/live" \
+    -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -isystem "$root/site/live/include" -isystem "$stb" -I"$root/site/live" \
     check.c "$root"/site/live/{panel,disk}.c "$root"/src/runtime/ereaderos-{books,config,device}.c -o "$root/.tmp/check.wasm" \
     --no-wasm-opt -lwasi-emulated-mman -lwasi-emulated-signal -Wl,-z,stack-size=1048576,--initial-memory=33554432
 # `check.sh shots DIR`: home, library and search at full size, light and night, as PNG in DIR.

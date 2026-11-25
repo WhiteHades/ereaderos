@@ -202,7 +202,6 @@ static void home(void)
 
 void EXPORT(live_start)(int width, int height, int zone)
 {
-    time_t now = time(nullptr);
     char config[96];
     snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=20\nutc_minutes=%d\n", zone);
     struct { const char *path, *text; } seed[] = {
