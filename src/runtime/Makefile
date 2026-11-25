@@ -32,7 +32,7 @@ install: all
 	ln -sf ereaderos-update $(DESTDIR)/usr/bin/ereaderos-discover
 	install -D -m 0755 ereaderos-reader $(DESTDIR)/usr/bin/ereaderos-reader
 	install -D -m 0755 ereaderos-terminal $(DESTDIR)/usr/bin/ereaderos-terminal
-	for app in koreader terminal; do install -D -m 0644 $$app.desktop $(DESTDIR)/usr/share/applications/$$app.desktop; done
+	for app in koreader terminal discover; do install -D -m 0644 $$app.desktop $(DESTDIR)/usr/share/applications/$$app.desktop; done
 	for lua in books covers device font terminal; do \
 		install -D -m 0644 ereaderos-$$lua.lua $(DESTDIR)/usr/share/ereaderos/ereaderos-$$lua.lua; done
 	install -D -m 0644 ereaderos-icons.ttf $(DESTDIR)/usr/share/ereaderos/ereaderos-icons.ttf

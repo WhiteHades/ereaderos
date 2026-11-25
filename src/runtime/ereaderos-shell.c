@@ -97,7 +97,7 @@ enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
 enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE };
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
-enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE };
+enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER };
 struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal, warm; };
 
@@ -123,7 +123,7 @@ static bool stats_open;
 static char folder[4096] = LIBRARY, status_text[64], query[48];
 static bool launching;
 static size_t coverless;
-static int cover_job = -1, library_watch = -1, picture_watch = -1;
+static int cover_job = -1, library_watch = -1, picture_watch = -1, run_watch = -1;
 static bool pictures_came; /* while the job ran */
 /* The book list stays until a change can make it wrong: a new or removed book,
  * a cover, a return from an app, or the Files tab reusing the list. */
@@ -1056,11 +1056,10 @@ static struct ui_box toggle_face(int i) { struct ui_box b = toggle_box(i); retur
 
 /* A book's cover, saved once as raw 240x320 gray beside its own metadata, is
  * mapped while it is drawn; without one, the title stands in. */
-static void draw_cover(struct ui_box b, const char *path, const char *title)
+/* A 240 x 320 gray cover from a file, full bleed with rounded corners; without one, its title or a book. */
+static void draw_gray(struct ui_box b, const char *file, const char *title)
 {
-    char file[4128];
     struct stat st;
-    snprintf(file, sizeof file, "%.*s.sdr/ereaderos-cover-fill.gray", (int)(extension(path) - path - 1), path);
     int fd = open(file, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     const uint8_t *cover = fd >= 0 && !fstat(fd, &st) && st.st_size == 240 * 320
         ? mmap(nullptr, 240 * 320, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
@@ -1076,6 +1075,12 @@ static void draw_cover(struct ui_box b, const char *path, const char *title)
     else
         ui_text((struct ui_box){ b.x + b.w / 10, b.y + b.h / 8, b.w * 8 / 10, b.h * 3 / 4 }, title, b.w / 9,
                 UI_BOLD, UI_CENTER, 0x33, 5);
+}
+static void draw_cover(struct ui_box b, const char *path, const char *title)
+{
+    char file[4128];
+    snprintf(file, sizeof file, "%.*s.sdr/ereaderos-cover-fill.gray", (int)(extension(path) - path - 1), path);
+    draw_gray(b, file, title);
 }
 
 /* Only a started book has a bar; a new one stays clean. */
@@ -1123,7 +1128,8 @@ static void draw_status(void)
 }
 
 /* The keyboard is up: the search field or a password. */
-static bool typing(void) { return searching || panel == NAME_COLLECTION || (tab == SETTINGS && settings_page == JOIN_PAGE && details < 0); }
+static struct { char query[48], state[700]; struct { char id[200], title[200], author[200]; } found[24]; size_t n, page, getting; int job, shown; bool typing; } discover = { .job = -1, .getting = SIZE_MAX, .shown = -1 };
+static bool typing(void) { return searching || panel == NAME_COLLECTION || (panel == DISCOVER && discover.typing) || (tab == SETTINGS && settings_page == JOIN_PAGE && details < 0); }
 
 /* The bottom bar, under the thumb, is the page's title and the way on:
  * the five places as words, the one shown in black, or inside a page the way
@@ -1642,7 +1648,7 @@ static void draw_home(void)
 static const char *app_icon(const struct app *a)
 {
     for (size_t f = 0; f < FORMATS; ++f) if (handles(a, formats[f].mime)) return UI_BOOK;
-    return a->terminal ? UI_TERMINAL : UI_APP;
+    return a->terminal ? UI_TERMINAL : !strcmp(a->exec, "ereaderos:discover") ? UI_DISCOVER : UI_APP;
 }
 
 /* Apps fill pages like the library; one page keeps the hint where the pager would be. */
@@ -2165,8 +2171,10 @@ static void draw_line_card(struct ui_box c, enum line style)
 static size_t panel_pages(size_t n) { return (n + panel_rows(n) - 1) / panel_rows(n); }
 static struct ui_box panel_row(size_t i) { return (struct ui_box){ 0, BAR + HEAD + (int)i * sz.row, UI_W, sz.row }; }
 
+static void draw_discover(void);
 static void draw_panel(void)
 {
+    if (panel == DISCOVER) { draw_discover(); return; }
     if (panel == NAME_COLLECTION) {
         /* Back leaves it unsaved; Create makes it. One control each. */
         draw_title("New collection", details >= 0 ? "Collections" : "Show", nullptr);
@@ -2549,8 +2557,147 @@ static void on_details(struct ui_touch t)
 static int key_hit(struct ui_touch t, char *text, size_t size);
 static bool turn(struct ui_touch t, size_t *now, size_t all);
 
+/* ---- Discover: free books from Standard Ebooks, found and fetched by ereaderos-discover, its own process so
+ * Home never waits on the network. Its state comes back through one file that the run watch sees. ---- */
+#define FOUND EREADEROS_RUN "/discover/"
+enum { FOUND_ROW = 200 };
+static size_t found_rows(void) { int n = (NAV - FOOT - BAR - HEAD) / FOUND_ROW; return n > 0 ? (size_t)n : 1; }
+static size_t found_pages(void) { return discover.n ? (discover.n + found_rows() - 1) / found_rows() : 1; }
+
+static bool discover_run(char *const argv[])
+{
+    if (discover.job >= 0) return false;
+    (void)mkdir(FOUND, 0755);
+    (void)inotify_add_watch(run_watch, FOUND, IN_CLOSE_WRITE | IN_MOVED_TO);
+    pid_t pid = fork();
+    if (pid == 0) {
+        sigset_t none;
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, nullptr);
+        execv("/usr/bin/ereaderos-discover", argv);
+        _exit(127);
+    }
+    if (pid > 0 && (discover.job = (int)syscall(434 /* pidfd_open */, pid, 0)) < 0) (void)waitpid(pid, nullptr, 0);
+    return pid > 0;
+}
+
+/* The worker's state line, and its results once a search has found them. */
+static void discover_read(void)
+{
+    if (ereaderos_read_file(FOUND "state", discover.state, sizeof discover.state) < 0) *discover.state = '\0';
+    discover.state[strcspn(discover.state, "\n")] = '\0';
+    if (!strstr(discover.state, " found")) return;
+    static char list[24 * 620];
+    discover.n = 0, discover.page = 0;
+    if (ereaderos_read_file(FOUND "list", list, sizeof list) < 0) return;
+    for (char *line = list, *next; *line && discover.n < 24; line = next) {
+        next = line + strcspn(line, "\n");
+        if (*next) *next++ = '\0';
+        char *title = strchr(line, '\t'), *author = title ? strchr(title + 1, '\t') : nullptr;
+        if (!author) continue;
+        *title++ = '\0', *author++ = '\0';
+        typeof(discover.found[0]) *f = &discover.found[discover.n++];
+        snprintf(f->id, sizeof f->id, "%s", line), snprintf(f->title, sizeof f->title, "%s", title), snprintf(f->author, sizeof f->author, "%s", author);
+    }
+}
+
+static void draw_discover(void)
+{
+    if (discover.typing) {
+        draw_title("Discover", "Apps", nullptr);
+        struct ui_box field = { M, BAR + TYPED, UI_W - 2 * M, TYPED - 32 };
+        ui_round(field, RADIUS, 0xee);
+        ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *discover.query ? discover.query : "Title or author",
+                sz.body, UI_REGULAR, UI_LEFT, *discover.query ? 0 : 0x77, 1);
+        ui_text((struct ui_box){ M, field.y + field.h + 24, UI_W - 2 * M, 56 }, "Free books from Standard Ebooks", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+        draw_keys("Search");
+        return;
+    }
+    draw_title("Discover", "Apps", "Search");
+    int top = BAR + HEAD;
+    bool offline = !wifi_on() || !*wifi_ssid; /* the fix, not only the fault: no network says where to get one */
+    const char *note = !strcmp(discover.state, "searching") ? "Searching…" : !strncmp(discover.state, "failed", 6) && discover.getting == SIZE_MAX
+        ? (offline ? "Connect to Wi-Fi in Settings to find free books." : discover.state + 7) : !strcmp(discover.state, "0 found") ? "No books found. Try other words." : nullptr;
+    if (note) { ui_text((struct ui_box){ M, top + 80, UI_W - 2 * M, 160 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 3); return; }
+    size_t first = discover.page * found_rows();
+    for (size_t i = first; i < discover.n && i < first + found_rows(); ++i) {
+        int y = top + (int)(i - first) * FOUND_ROW;
+        char cover[64], status[48] = "";
+        snprintf(cover, sizeof cover, FOUND "%zu.gray", i);
+        draw_gray((struct ui_box){ M, y + 20, 120, 160 }, cover, discover.found[i].title);
+        struct ui_box title = ui_text((struct ui_box){ M + 152, y + 36, UI_W - 2 * M - 152 - 140, sz.body * 3 }, discover.found[i].title, sz.body, UI_BOLD, UI_LEFT, 0, 2);
+        ui_text((struct ui_box){ M + 152, title.y + title.h + 12, UI_W - 2 * M - 152 - 140, sz.caption * 3 / 2 }, discover.found[i].author, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1); /* under its title */
+        if (discover.getting == i) {
+            long long got = 0, total = 0;
+            if (sscanf(discover.state, "%lld %lld", &got, &total) == 2 && total > 0) snprintf(status, sizeof status, "%lld%%", got * 100 / total);
+            else snprintf(status, sizeof status, "%s", !strncmp(discover.state, "failed", 6) ? "Try again" : "Getting…");
+            ui_text((struct ui_box){ UI_W - M - 140, y, 140, FOUND_ROW }, status, sz.caption, UI_BOLD, UI_RIGHT, 0, 1);
+        } else ui_text((struct ui_box){ UI_W - M - 72, y, 72, FOUND_ROW }, UI_RECEIVE, sz.small, UI_ICON, UI_RIGHT, 0x55, 1);
+    }
+    if (found_pages() > 1) draw_pages(discover.page, found_pages());
+    else ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, "Free books from Standard Ebooks", sz.caption, UI_REGULAR, UI_CENTER, 0x77, 1);
+}
+
+static void discover_open(void) { panel = DISCOVER, discover.typing = discover.n == 0, key_layer = 0; draw(BELOW); }
+
+static void on_discover(struct ui_touch t)
+{
+    if (discover.typing) {
+        if (press_back(t)) { if (discover.n) discover.typing = false; else panel = NO_PANEL; draw(BELOW); return; }
+        int k = key_hit(t, discover.query, sizeof discover.query);
+        if (k == 2 && *discover.query) {
+            char *argv[] = { "ereaderos-discover", "search", discover.query, nullptr };
+            snprintf(discover.state, sizeof discover.state, "searching");
+            discover.typing = false, discover.n = 0, discover.getting = SIZE_MAX;
+            if (!discover_run(argv)) discover_read(); /* no worker (the site's demo): what is there already */
+            draw(BELOW);
+        } else if (k) draw(BELOW);
+        return;
+    }
+    if (press_back(t)) { panel = NO_PANEL; draw(BELOW); return; }
+    if (press_icon(t, DONE)) { discover.typing = true, key_layer = 0; draw(BELOW); return; }
+    if (turn(t, &discover.page, found_pages())) return;
+    size_t first = discover.page * found_rows();
+    for (size_t i = first; i < discover.n && i < first + found_rows(); ++i)
+        if (press(t, (struct ui_box){ 0, BAR + HEAD + (int)(i - first) * FOUND_ROW, UI_W, FOUND_ROW }) && discover.job < 0) {
+            char *argv[] = { "ereaderos-discover", "get", discover.found[i].id, discover.found[i].title, discover.found[i].author, nullptr };
+            discover.getting = i, discover.shown = -1;
+            snprintf(discover.state, sizeof discover.state, "0 0");
+            if (!discover_run(argv)) snprintf(discover.state, sizeof discover.state, "failed a Kindle with Wi-Fi gets the book");
+            draw(BELOW);
+            return;
+        }
+}
+
+/* The worker ended: a search shows its books; a book that arrived opens at once. */
+static void discover_ended(void)
+{
+    (void)waitid((idtype_t)3 /* P_PIDFD */, (id_t)discover.job, &(siginfo_t){}, WEXITED);
+    close(discover.job), discover.job = -1;
+    discover_read();
+    if (!strncmp(discover.state, "done ", 5)) {
+        char path[640];
+        snprintf(path, sizeof path, "%s", discover.state + 5);
+        discover.getting = SIZE_MAX, panel = NO_PANEL, books_stale = true;
+        load();
+        open_path(path, format_of(path), nullptr);
+        return;
+    }
+    if (panel == DISCOVER && !sheet && !dialog) draw(BELOW);
+}
+
+/* Progress, drawn when it moves on by a tenth, so the page does not flash on every block. */
+static void discover_progress(void)
+{
+    discover_read();
+    long long got = 0, total = 0;
+    int now = sscanf(discover.state, "%lld %lld", &got, &total) == 2 && total > 0 ? (int)(got * 10 / total) : -1;
+    if (now != discover.shown && panel == DISCOVER && !discover.typing && !sheet && !dialog) discover.shown = now, draw(BELOW);
+}
+
 static void on_panel(struct ui_touch t)
 {
+    if (panel == DISCOVER) { on_discover(t); return; }
     if (panel == NAME_COLLECTION) {
         if (press_back(t)) { panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF; draw(BELOW); return; }
         int k = key_hit(t, new_name, sizeof new_name);
@@ -2702,7 +2849,10 @@ static void on_apps(struct ui_touch t)
 {
     if (turn(t, &app_page, app_pages())) return;
     for (size_t k = 0, i = app_page * app_rows(); k < app_rows() && i < app_count; ++k, ++i)
-        if (press(t, row((int)k))) { busy("Opening…"); start(&apps[i], nullptr); return; }
+        if (press(t, row((int)k))) {
+            if (!strcmp(apps[i].exec, "ereaderos:discover")) { discover_open(); return; } /* a page of Home, no program */
+            busy("Opening…"); start(&apps[i], nullptr); return;
+        }
 }
 
 static void open_terminal(void)
@@ -3388,7 +3538,7 @@ int ereaderos_home_main(int, char **)
     /* Books that arrive (LocalSend, a copy in Terminal) show up at once. */
     library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(library_watch, LIBRARY, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
-    int run_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    run_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(run_watch, EREADEROS_RUN, IN_MOVED_TO | IN_DELETE);
     grid = setting("library_grid", 1);
     uint8_t *home_shown = nullptr; /* the screen as it was when an app opened, put back at once when it returns there */
@@ -3424,7 +3574,7 @@ int ereaderos_home_main(int, char **)
             /* poll() skips a negative descriptor: no cover job, no entry. */
             wifi_listen();
             struct pollfd p[] = { { input, POLLIN, 0 }, { signals, POLLIN, 0 }, { cover_job, POLLIN, 0 }, { library_watch, POLLIN, 0 },
-                                  { wpa_events, POLLIN, 0 }, { run_watch, POLLIN, 0 }, { update.fd, POLLIN, 0 } };
+                                  { wpa_events, POLLIN, 0 }, { run_watch, POLLIN, 0 }, { update.fd, POLLIN, 0 }, { discover.job, POLLIN, 0 } };
             /* Until wpa_supplicant answers after Wi-Fi turns on, look again each second. */
             int wait = wifi_on() && wpa_events < 0 && next_minute() > 1000 ? 1000 : next_minute();
             if (keep && wait > 120) wait = 120;
@@ -3434,7 +3584,7 @@ int ereaderos_home_main(int, char **)
             int still = ui_input_lift((int64_t)at_now.tv_sec * 1000000 + at_now.tv_nsec / 1000, &lift);
             if (!still) { on_touch(lift); continue; }
             if (still > 0 && still < wait) wait = still;
-            int ready = poll(p, 7, wait);
+            int ready = poll(p, 8, wait);
             if (ready < 0) continue;
             if (p[1].revents) {
                 struct signalfd_siginfo got;
@@ -3454,6 +3604,7 @@ int ereaderos_home_main(int, char **)
                 else if (picture_page()) draw(BELOW);
                 continue;
             }
+            if (discover.job >= 0 && p[7].revents) { discover_ended(); continue; }
             if (p[6].revents) {
                 if (update_read() && tab == SETTINGS && settings_page == UPDATE_PAGE && !sheet && !dialog) draw(BELOW);
                 continue;
@@ -3467,6 +3618,7 @@ int ereaderos_home_main(int, char **)
                         const struct inotify_event *ev = (const struct inotify_event *)e;
                         if (ev->len && !strcmp(ev->name, "localsend-ask")) asking = !(ev->mask & IN_DELETE);
                         if (ev->len && !strcmp(ev->name, "saved") && !(ev->mask & IN_DELETE)) saved = true;
+                        if (ev->len && !strcmp(ev->name, "state") && discover.getting != SIZE_MAX) discover_progress();
                     }
                 if (saved) { /* the reader just left has saved: Home shows its progress as saved */
                     (void)unlink(EREADEROS_RUN "/saved");

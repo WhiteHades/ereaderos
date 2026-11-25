@@ -154,6 +154,7 @@ static void start_over(void)
     *shelf_name = '\0';
     launching = asleep = stats_open = searching = dock = sheet = false;
     details = -1, panel = NO_PANEL, panel_page = 0, dialog = NO_DIALOG, key_layer = 0; /* nothing of the last page carries over */
+    discover.n = 0, discover.page = 0, discover.typing = false, discover.getting = SIZE_MAX, *discover.query = '\0';
     tab = HOME, shelf = ALL, order = BY_RECENT, page = home_top = home_depth = app_page = 0, grid = true, settings_page = TOP;
     memset(shelves.page, 0, sizeof shelves.page);
     snprintf(folder, sizeof folder, LIBRARY);
@@ -220,7 +221,7 @@ static void check_text(const struct shown *s)
     for (size_t i = 0; i < sizeof heavy / sizeof *heavy; ++i) if (strstr(s->text, heavy[i])) fail("wording", "\"%s\" says \"%s\"", s->text, heavy[i]);
     if (from_books(s->text) || strlen(s->text) < 3) return;
     static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Files", "Apps", "Settings", "UTC", "EPUB",
-                                         "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM" };
+                                         "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM", "Standard Ebooks", "Ebooks" };
     int capitals = 0;
     for (const char *c = strchr(s->text, ' '); c && c[1]; c = strchr(c + 1, ' ')) {
         bool named = c[1] < 'A' || c[1] > 'Z' || (c > s->text && strchr(".:,?", c[-1]));
@@ -405,6 +406,7 @@ static void key(const char *keys)
     }
 }
 /* Home is reached by a hold while its place shows the book being read. */
+static void key_enter(void) { struct shown *s = find("Search"); if (s && s->at.y >= KEYS_Y) tap_at(s->at.x + s->at.w / 2, s->at.y + s->at.h / 2); else fail("story", "%s: no Search key", story); }
 static void go(enum tab t) { struct ui_box b = slot_box(FIRST_PLACE + tab_place(t), NAVBAR); if (t == HOME && book_home()) hold_at(b.x + TAB / 2, NAV + 60); else tap_at(b.x + TAB / 2, NAV + 60); }
 static void opened_book(const char *title)
 {
@@ -450,6 +452,8 @@ static void shots(void)
         tap("Personalize"), tap("Book"), tap("Settings"), tap_at(536, 1400), shot("book-home");
         go(SETTINGS), shot("book-home-settings");
         start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
+        start_over(), go(APPS), tap("Discover"), key("moby"), shot("discover-search");
+        key_enter(), shot("discover-results");
         start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection");
     }
     night = 0; /* the site's pictures */

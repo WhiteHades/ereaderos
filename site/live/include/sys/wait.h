@@ -18,6 +18,7 @@ static inline int sigprocmask(int how, const sigset_t *s, sigset_t *old) { (void
 static inline int signalfd(int fd, const sigset_t *s, int flags) { (void)fd, (void)s, (void)flags; return -1; }
 static inline pid_t fork(void) { return -1; }
 static inline int execl(const char *path, const char *arg, ...) { (void)path, (void)arg; return -1; }
+static inline int execv(const char *path, char *const argv[]) { (void)path, (void)argv; return -1; }
 static inline pid_t waitpid(pid_t pid, int *status, int options) { (void)pid, (void)options; if (status) *status = 1; return -1; }
 static inline int waitid(idtype_t type, int id, siginfo_t *info, int options) { (void)type, (void)id, (void)info, (void)options; return -1; }
 static inline int kill(pid_t pid, int signal) { (void)pid, (void)signal; return -1; }
