@@ -1316,12 +1316,14 @@ static void draw_pages(size_t now, size_t all)
 
 static void draw_pager(void) { if (!searching) draw_pages(page, pages()); }
 
-/* One keyboard for every text field: digits, letters with a one-shot shift,
- * a symbols layer, space, delete and the field's own action. */
-static const char *const key_layers[3][4] = {
+/* One keyboard for every text field: digits, letters with a one-shot shift, two symbols
+ * layers that hold every printable ASCII character between them (a Wi-Fi password may use
+ * any), space, delete and the field's own action. */
+static const char *const key_layers[4][4] = {
     { "1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm" },
     { "1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM" },
     { "1234567890", "-/:;()$&@\"", "._,?!'+=#", "%*<>[]~" },
+    { "1234567890", "[]{}#%^*+=", "_\\|~<>`$&", ".,?!'@\"" },
 };
 static uint8_t key_layer;
 
@@ -1353,8 +1355,9 @@ static void draw_keys(const char *enter)
         for (int i = 0; key_layers[key_layer][r][i]; ++i)
             draw_key(key_box(r, i), (char[2]){ key_layers[key_layer][r][i], 0 }, UI_REGULAR, false);
     if (key_layer < 2) draw_key(SHIFT, UI_SHIFT, UI_ICON, key_layer == 1);
+    else draw_key(SHIFT, key_layer == 2 ? "#+=" : "123", UI_REGULAR, false);
     draw_key(ERASE, UI_ERASE, UI_ICON, false);
-    draw_key(MODE, key_layer == 2 ? "abc" : "#+=", UI_REGULAR, false);
+    draw_key(MODE, key_layer >= 2 ? "abc" : "123", UI_REGULAR, false);
     draw_key(SPACE, "space", UI_REGULAR, false);
     draw_key(ENTER, enter, UI_BOLD, true);
 }
@@ -2836,12 +2839,13 @@ static void show_details(uint32_t index)
 }
 
 /* The key nearest a finger on the keyboard, so a touch between keys or at a row's end still types:
- * its box, and what it does ('\n' the action, '\b' delete, '\x0e' shift, '\x0f' the symbols, else the character). */
+ * its box, and what it does ('\n' the action, '\b' delete, '\x0e' shift or the other symbols, '\x0f' letters or symbols,
+ * else the character). */
 static char key_at(int x, int y, struct ui_box *box)
 {
     int r = (y - KEYS_Y) / KEYCAP;
     if (r >= 4) return *box = x < MODE.x + MODE.w ? MODE : x >= ENTER.x ? ENTER : SPACE, x < MODE.x + MODE.w ? '\x0f' : x >= ENTER.x ? '\n' : ' ';
-    if (r == 3 && key_layer < 2 && x < SHIFT.x + SHIFT.w) return *box = SHIFT, '\x0e';
+    if (r == 3 && x < SHIFT.x + SHIFT.w) return *box = SHIFT, '\x0e';
     if (r == 3 && x >= ERASE.x) return *box = ERASE, '\b';
     const char *keys = key_layers[key_layer][r < 0 ? 0 : r];
     int n = (int)strlen(keys), w = UI_W / 10, i = (x - (UI_W - n * w) / 2) / w;
@@ -2859,8 +2863,8 @@ static int key_hit(struct ui_touch t, char *text, size_t size)
     draw_keys(keys_enter), (void)ui_show(key_down, UI_FAST); /* the press shows before anything else is drawn */
     if (c == '\n') return 2;
     if (c == '\b') { if (n) text[n - 1] = '\0'; return 1; }
-    if (c == '\x0e') { key_layer ^= 1; return 1; }
-    if (c == '\x0f') { key_layer = key_layer == 2 ? 0 : 2; return 1; }
+    if (c == '\x0e') { key_layer ^= 1; return 1; } /* shift, or one symbols layer to the other */
+    if (c == '\x0f') { key_layer = key_layer >= 2 ? 0 : 2; return 1; }
     if (n + 1 < size) text[n] = c, text[n + 1] = '\0';
     if (key_layer == 1) key_layer = 0;
     return 1;

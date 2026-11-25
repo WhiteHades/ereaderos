@@ -489,7 +489,7 @@ static void shots(void)
         start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
         start_over(), go(APPS), tap("Discover"), key("moby"), shot("discover-search");
         key_enter(), shot("discover-results");
-        start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection");
+        start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection"), tap("123"), tap("#+="), shot("symbols");
     }
     night = 0; /* the site's pictures */
     start_over(), shot("site-home");

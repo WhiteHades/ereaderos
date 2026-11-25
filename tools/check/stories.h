@@ -53,6 +53,10 @@ static size_t stories(void)
     STORY("night mode from quick controls") { ++n; tap_at(536, 48); tap("Night mode"); if (!night_shown) fail("story", "%s", story); tap("Night mode"); if (night_shown) fail("story", "%s", story); }
     STORY("night mode on a schedule") { ++n; go(SETTINGS); tap("Display"); tap("Night mode"); tap("Night mode"); see("Scheduled"); see("Starts"); see("Ends"); }
     STORY("join a network with a password") { ++n; go(SETTINGS); tap("Wi-Fi"); see("Cafe"); tap("Cafe"); }
+    STORY("the second symbols layer types what the first lacks") { /* with the first, every printable character: a Wi-Fi password may use any */
+        ++n; go(LIBRARY_TAB); tap("All books"); tap("New collection"); tap("123"); tap("#+="); key("\\|{}^`");
+        if (strcmp(new_name, "\\|{}^`")) fail("story", "%s: typed %s", story, new_name);
+    }
     STORY("Wi-Fi off") { ++n; tap_at(536, 48); tap("Wi-Fi"); if (wifi_on()) fail("story", "%s", story); }
     STORY("sleep and wake") { ++n; tap_at(536, 48); tap("Sleep now"); if (!asleep) fail("story", "%s", story); on_n = 0; live_power(); draw(SCREEN); see("Continue reading"); }
     STORY("the sleep screen's style") { ++n; go(SETTINGS); tap("Sleep"); tap("Cover style"); see("Whole cover"); tap("Cover style"); see("Framed"); tap("Cover style"); see("Full screen"); }
