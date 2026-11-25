@@ -203,11 +203,12 @@ static int get(const char *id, const char *title, const char *author)
                 continue;
             }
         } else {
-            if (h.status == 206 && *h.tag && strcmp(h.tag, tag)) { /* another version's bytes (any ETag, weak too) after ours */
+            if (h.status == 206 && strcmp(h.tag, tag)) { /* a resumed answer carries the very ETag kept, or it is not ours */
                 ereaderos_http_close(&h), (void)unlink(part), (void)unlink(tag_file), *tag = '\0';
                 continue;
             }
-            if (h.status == 200) have = 0, best = 0, turns = 0; /* the whole book: another version starts its count again */
+            if (h.status == 200 && strcmp(h.tag, tag)) best = 0; /* another version counts its progress again; the turns stay */
+            if (h.status == 200) have = 0;
             int fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | (have ? O_APPEND : O_TRUNC), 0644);
             /* A new version's tag goes down only once the old bytes are gone from the storage; if that cannot be
              * promised, or the version is not strong, the part keeps no tag and never resumes. */
