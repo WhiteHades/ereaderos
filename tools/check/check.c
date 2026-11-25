@@ -428,6 +428,8 @@ static void shots(void)
         tap("Bottom bar"), shot("bottom-bar");
         tap("Personalize"), tap("Book in the bottom bar"), tap("Settings"), tap_at(536, 1400), shot("book-home");
         go(SETTINGS), shot("book-home-settings");
+        start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
+        start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection");
     }
     night = 0; /* the site's pictures */
     start_over(), shot("site-home");
