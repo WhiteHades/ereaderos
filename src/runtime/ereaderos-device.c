@@ -16,7 +16,7 @@
 static const struct ereaderos_device devices[] = {
     {
         .compatible = "amzn,imx6sll-rex", .name = "Kindle Paperwhite (10th generation)",
-        .panel = "mxc_epdc_fb", .touch = "Goodix", .touch_irq = "gt967", .power_key = "bd71827-power",
+        .panel = "mxc_epdc_fb", .touch = "Goodix", .touch_irq = "gt967", .power_key = "bd71827-power", .cover = "cover",
         .light = "/sys/class/backlight/bl/brightness", .battery = "/sys/class/power_supply/bd71827_bat/",
         .rtc = "bd71827", .udc = "ci_hdrc.0", .wifi_driver = "/sys/bus/platform/drivers/sdhci-esdhc-imx/",
         .wifi_host = "2190000.mmc", .wifi_module = "brcmfmac",

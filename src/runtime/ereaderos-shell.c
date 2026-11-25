@@ -1334,7 +1334,7 @@ static bool cover_ready(const char *book)
 enum act : uint8_t {
     SECTION, INFO, TEXT_SIZE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN,
     WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
-    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, /* the last four are switches */
+    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, /* the last five are switches */
 };
 struct entry { const char *name; enum act act; uint8_t arg; char value[48]; };
 static bool is_switch(enum act a) { return a >= WIFI_SWITCH; }
@@ -1489,6 +1489,7 @@ static size_t settings_entries(struct entry e[14])
         ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", ((const char *[]){ "Plain", "Book cover", "Own pictures" })[setting("sleep_cover", 1) % 3]);
         if (setting("sleep_cover", 1) == 1) ROW_OF("Cover style", SLEEP_STYLE, "%s", ((const char *[]){ "Full screen", "Whole cover", "Framed" })[cover_style()]);
         if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
+        ROW_OF("Magnetic cover", COVER_SWITCH, "%s", setting("cover", 1) ? "On" : "Off");
         ROW_OF("Sleep now", SLEEP_NOW_ACT);
         break;
     case TIME: {
@@ -2191,6 +2192,7 @@ static void on_settings(struct ui_touch t)
         case NIGHT_TO: set_setting("dark_to", (setting("dark_to", 7) + 1) % 24); apply_settings(); draw(SCREEN); return;
         case CONTRAST: flip("contrast", 0); apply_settings(); draw(SCREEN); return;
         case CLOCK_24: flip("clock_12", 0); draw(SCREEN); return;
+        case COVER_SWITCH: flip("cover", 1); break;
         case DISPLAY_OPEN: settings_page = DISPLAY_PAGE; break;
         case LOCALSEND_OPEN: settings_page = LOCALSEND_PAGE; break;
         case WIFI_OPEN: settings_page = WIFI_PAGE; *wifi_note = '\0'; wifi_refresh(); (void)ereaderos_wpa("SCAN", reply, sizeof reply); break;
