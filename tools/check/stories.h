@@ -60,6 +60,7 @@ static size_t stories(void)
     STORY("restart asks first") { ++n; go(SETTINGS); tap("Advanced"); tap("Restart"); see("Restart ereaderOS?"); tap("Cancel"); see("Advanced"); }
     STORY("back by the edge") { ++n; go(SETTINGS); tap("Display"); swipe(10, 700, 400, 700); see("Connections"); }
     STORY("every place is one tap away") { ++n; go(SETTINGS); see("Connections"); go(APPS); see("Terminal"); go(FILES); see("Documents"); go(LIBRARY_TAB); see("All books"); go(HOME); see("Continue reading"); }
+    STORY("settings group by space: rows of a group close, groups apart") { ++n; go(SETTINGS); grouped("Wi-Fi", "LocalSend", "LocalSend", "Device"); tap("Personalize"); grouped("Style", "Book", "Book", "Home and Library"); }
     STORY("slides along the bar go round, in the owner's order") { ++n; go(SETTINGS); swipe(800, 1400, 300, 1400); see("All books"); swipe(300, 1400, 800, 1400); see("Connections");
         (void)ereaderos_config_set(layouts[TAB_ORDER].key, "salfh"); apply_settings(); go(LIBRARY_TAB); swipe(300, 1400, 800, 1400); see("Terminal"); go(HOME); swipe(800, 1400, 300, 1400); see("Connections");
         (void)ereaderos_config_set(layouts[TAB_ORDER].key, layouts[TAB_ORDER].own); apply_settings(); }
