@@ -452,17 +452,19 @@ static void shots(void)
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "shots")) shots(), host_exit(0);
+    /* `part K N`: the units (each bar and text size, then the stories) whose number is K modulo N. Every
+     * page starts over, so the units are independent and check.sh runs them side by side. */
+    int part = argc > 3 && !strcmp(argv[1], "part") ? atoi(argv[2]) : 0, parts = argc > 3 ? atoi(argv[3]) : 1, unit = 0;
     live_start(536, 724, zone);
     for (int i = 0; i < BOOKS; ++i) live_shelve(i);
     live_home();
-    size_t pages = 0;
+    size_t pages = 0, stories_n = 0;
     for (line_style = WORDS; line_style < LINES; ++line_style)
-        for (text_size = 0; text_size < 3; ++text_size) {
-            every_page();
-            pages += todo_n;
-        }
+        for (text_size = 0; text_size < 3; ++text_size)
+            if (unit++ % parts == part) every_page(), pages += todo_n;
     text_size = line_style = 0;
-    size_t stories_n = stories();
-    say("%zu pages at three text sizes and three bars, %zu stories, %zu wrong\n", pages, stories_n, wrong);
+    if (unit % parts == part) stories_n = stories();
+    if (parts > 1) say("part %zu %zu %zu\n", pages, stories_n, wrong);
+    else say("%zu pages at three text sizes and three bars, %zu stories, %zu wrong\n", pages, stories_n, wrong);
     host_exit(wrong > 0);
 }

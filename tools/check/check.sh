@@ -1,18 +1,26 @@
 #!/usr/bin/env bash
 # Runs the checker: the interface, compiled as site/live does it, on every page and through every story,
 # then the sources and sizes. Needs wasi-sdk 34 in build/wasi-sdk and mise (for wasmtime).
+# The pages of each bar and text size and the stories run as ten processes side by side. A run whose
+# inputs and tools match the last pass is that pass: it is not run again.
 set -euo pipefail
 cd "$(dirname "$0")"
 root=../..; bad=0
+run() { mise x wasmtime@51.0.0 -- wasmtime run "$root/.tmp/check.wasm" "$@"; }
 stb=$(ls -d "$root"/build/kindle-paperwhite-4/buildroot/build/fbink-*/stb)
 mkdir -p "$root/.tmp"
+key=$( { find . "$root/site/live" "$root/src/runtime" "$stb" -type f -print0 | sort -z | xargs -0 sha256sum
+         "$root/build/wasi-sdk/bin/clang" --version; mise x wasmtime@51.0.0 -- wasmtime --version; } | sha256sum)
+pass="$root/.tmp/check.pass"
+if [ "${1:-}" != shots ] && [ -f "$pass" ] && [ "$(head -1 "$pass")" = "$key" ]; then tail -1 "$pass"; exit 0; fi
 "$root/build/wasi-sdk/bin/clang" --target=wasm32-wasip1 -std=c23 -DCHECK -D_GNU_SOURCE -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_SIGNAL \
     -O2 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -isystem "$root/site/live/include" -isystem "$stb" -I"$root/site/live" \
-    check.c "$root"/site/live/{panel,disk}.c "$root"/src/runtime/ereaderos-{books,config,device}.c -o "$root/.tmp/check.wasm" \
+    check.c "$root"/site/live/{panel,disk}.c "$root"/src/runtime/ereaderos-{books,config,device}.c -o "$root/.tmp/check.wasm.new" \
     --no-wasm-opt -lwasi-emulated-mman -lwasi-emulated-signal -Wl,-z,stack-size=1048576,--initial-memory=33554432
+mv -f "$root/.tmp/check.wasm.new" "$root/.tmp/check.wasm"
 # `check.sh shots DIR`: the touched pages in light and night, and the site's pictures, as PNG in DIR, each named in its header.
 if [ "${1:-}" = shots ]; then
-    mkdir -p "$2"; mise x wasmtime@latest -- wasmtime run "$root/.tmp/check.wasm" shots > "$2/shots.pgm"
+    mkdir -p "$2"; run shots > "$2/shots.pgm"
     magick "$2/shots.pgm" "$2/shot-%02d.png"
     i=0; magick "$2/shots.pgm" -format '%c\n' info: | grep . | while read -r name; do
         f=$(printf '%s/shot-%02d.png' "$2" $i); i=$((i + 1))
@@ -21,5 +29,17 @@ if [ "${1:-}" = shots ]; then
     done
     rm "$2/shots.pgm"; exit
 fi
-mise x wasmtime@latest -- wasmtime run "$root/.tmp/check.wasm" || bad=1
-exit $bad
+out=$(mktemp -d)
+for k in $(seq 0 9); do run part "$k" 10 > "$out/$k" 2>&1 & done
+for k in $(seq 0 9); do wait -n || bad=1; done
+pages=0 stories=0 wrong=0
+for k in $(seq 0 9); do
+    grep -v '^part ' "$out/$k" || true
+    read -r _ p s w < <(grep '^part ' "$out/$k" || echo "part 0 0 1")
+    pages=$((pages + p)) stories=$((stories + s)) wrong=$((wrong + w))
+done
+rm -rf "$out"
+line="$pages pages at three text sizes and three bars, $stories stories, $wrong wrong"
+echo "$line"
+[ "$bad$wrong" = 00 ] && printf '%s\n%s\n' "$key" "$line" > "$pass"
+exit $(( bad || wrong > 0 ))
