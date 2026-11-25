@@ -2615,8 +2615,9 @@ static void draw_discover(void)
     }
     draw_title("Discover", "Apps", "Search");
     int top = BAR + HEAD;
+    bool offline = !wifi_on() || !*wifi_ssid; /* the fix, not only the fault: no network says where to get one */
     const char *note = !strcmp(discover.state, "searching") ? "Searching…" : !strncmp(discover.state, "failed", 6) && discover.getting == SIZE_MAX
-        ? discover.state + 7 : !strcmp(discover.state, "0 found") ? "No books found. Try other words." : nullptr;
+        ? (offline ? "Connect to Wi-Fi in Settings to find free books." : discover.state + 7) : !strcmp(discover.state, "0 found") ? "No books found. Try other words." : nullptr;
     if (note) { ui_text((struct ui_box){ M, top + 80, UI_W - 2 * M, 160 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 3); return; }
     size_t first = discover.page * found_rows();
     for (size_t i = first; i < discover.n && i < first + found_rows(); ++i) {
