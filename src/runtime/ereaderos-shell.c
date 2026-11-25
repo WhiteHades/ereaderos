@@ -1504,7 +1504,7 @@ static void draw_shelf(int y, size_t k)
 {
     size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, first = shelves.page[k] * SHELF;
     char of[24];
-    draw_heading(y, shelf_titles[k], true);
+    draw_heading(y, shelf_titles[k], pages < 2 || y + LABEL_H + 56 >= NAV); /* one arrow a row: with its pager, the heading has none, and still opens the shelf */
     if (y + LABEL_H + 56 >= NAV) return;
     for (size_t i = 0; i < SHELF && first + i < shelves.n[k]; ++i) draw_book(shelf_box(y, i), &list.items[shelves.books[k][first + i]]);
     if (first + SHELF < shelves.n[k]) {

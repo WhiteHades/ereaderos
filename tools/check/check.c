@@ -46,6 +46,7 @@ static struct { struct ui_box box; } target[128];
 static size_t on_n, target_n;
 static int flashes, refreshes_seen;
 static bool probing;
+static int probe_block = -1, probe_seen; /* Home finds the block under a finger first: the probe lands on block k */
 static char where[256];
 
 static bool icon(const struct shown *s) { return s->font == UI_ICON; }
@@ -92,6 +93,7 @@ static void ck_fill(struct ui_box b, uint8_t gray)
 static void ck_round(struct ui_box b, int radius, uint8_t gray)
 {
     if (gray % 0x11) fail("gray", "0x%02x is not one of the panel's sixteen", gray);
+    if (gray == 255) cover(b); /* a white card, rounded too, hides what it is drawn over */
     if (radius > b.h / 2 + 1 && radius > b.w / 2 + 1) fail("corner", "radius %d in %dx%d", radius, b.w, b.h);
     ui_round(b, radius, gray);
 }
@@ -130,6 +132,7 @@ static int ck_show(struct ui_box b, enum ui_wave wave)
 static bool ck_inside(const char *from, struct ui_box b, int x, int y)
 {
     if (!probing) return ui_inside(b, x, y);
+    if (!strcmp(from, "on_home") && probe_block >= 0) return probe_seen++ == probe_block;
     if (!strcmp(from, "press_shape") && target_n < sizeof target / sizeof *target) target[target_n++].box = b;
     return false;
 }
@@ -180,6 +183,13 @@ static void drag_to(int x, int y, int to_x, int to_y)
 static bool from_books(const char *s)
 {
     for (int i = 0; i < BOOKS; ++i) if (strstr(books[i].title, s) || strstr(s, books[i].title) || strstr(s, books[i].name) || strstr(s, books[i].author)) return true;
+    /* A highlight's place: its chapter, from the book, then ", Page N". */
+    const char *page = strstr(s, ", Page ");
+    char chapter[200];
+    if (page && page > s && (size_t)(page - s) < sizeof chapter) {
+        snprintf(chapter, sizeof chapter, "%.*s", (int)(page - s), s);
+        if (strstr(notes_text, chapter)) return true;
+    }
     return strstr(notes_text, s) || strstr(s, ".epub");
 }
 
@@ -309,7 +319,11 @@ static void every_page(void)
         bool keys = typing(), over = dialog || sheet;
         probing = true, target_n = 0;
         on_touch((struct ui_touch){ UI_TAP, -99, -99, -99, -99 });
+        /* Home's blocks, one probe each; whatever a block's handler changed is undone by following the path again. */
+        for (int k = 0; tab == HOME && details < 0 && !over && !keys && !panel && !stats_open && k < (int)block_count; ++k)
+            probe_block = k, probe_seen = 0, on_touch((struct ui_touch){ UI_TAP, -99, -99, -99, -99 });
         probing = false;
+        if (probe_block >= 0) probe_block = -1, follow(&p);
         check_targets();
         /* A page with the keyboard up still has a way back, at its top left. */
         bool back = !keys;
@@ -317,9 +331,12 @@ static void every_page(void)
         if (!back) fail("back", "no way back from the keyboard on %s", where);
         struct ui_box reach[128];
         size_t n = 0;
-        for (size_t i = 0; i < target_n && !keys && n < 120; ++i) reach[n++] = target[i].box;
+        for (size_t i = 0; i < target_n && !keys && !dock && n < 120; ++i) reach[n++] = target[i].box; /* with the bar up, a tap elsewhere only lowers it */
         for (int i = 0; i < TABS && !keys && !over && !page_back && line < STRIP; ++i) reach[n++] = slot_box(FIRST_PLACE + i, NAVBAR);
         if (!keys && !over && !page_back && line < STRIP) reach[n++] = slot_box(SEEK, NAVBAR); /* search, from the bar */
+        /* The strip: a tap opens its bar, and the bar's places lead on. */
+        if (!keys && !over && line >= STRIP && !dock && !page_back) reach[n++] = (struct ui_box){ 496, 1420, 80, 20 };
+        for (int i = -1; i <= TABS && dock && n < 128; ++i) reach[n++] = slot_box(i < 0 ? SEEK : i == TABS ? THE_BOOK : FIRST_PLACE + i, DOCK);
         /* The book being read is one swipe away from every page. */
         if (!keys && !over) {
             follow(&p);
@@ -340,7 +357,7 @@ static void every_page(void)
             uint64_t there = look();
             if (there == here && !launching && !asleep && !refreshes_seen) fail("dead", "a tap at %d,%d (%s) does nothing", q.x[q.n - 1], q.y[q.n - 1], label(q.x[q.n - 1], q.y[q.n - 1], reach[i]));
             if (launching || asleep || wish) { wish = 0; continue; }
-            if (reach[i].y < NAV && there != here && !over) {
+            if (reach[i].y + reach[i].h <= NAV && there != here && !over) { /* what the bar cuts off turns Home to it, all alike */
                 size_t m = 0;
                 while (m < led_n && led[m].to != there) ++m;
                 if (m < led_n && !within(led[m].by, reach[i]) && !within(reach[i], led[m].by)) {
