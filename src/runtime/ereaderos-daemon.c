@@ -486,13 +486,13 @@ static bool cover_closed(void)
  * held by a pidfd, so only the very process stopped is continued, and only those it stopped. */
 static void hold_ui(bool still)
 {
-    static int held[64];
+    static int held[128];
     static size_t held_n;
     pid_t home = d.child[UI].pid;
-    if (!still) {
-        if (home) kill(-home, SIGCONT);
+    if (!still) { /* the held ones first: by the time Home looks, a reader that is stopped stopped itself */
         for (size_t i = 0; i < held_n; ++i) (void)syscall(424 /* pidfd_send_signal */, held[i], SIGCONT, nullptr, 0), close(held[i]);
         held_n = 0;
+        if (home) kill(-home, SIGCONT);
         return;
     }
     if (!home) return;
@@ -505,8 +505,8 @@ static void hold_ui(bool still)
         if (pid <= 1 || pid == home || ereaderos_read_file(path, stat, sizeof stat) <= 0 || !(at = strrchr(stat, ')'))) continue;
         int group = 0, session = 0;
         char state = at[2];
-        /* Home's group has its stop already; the slots are for the ones outside it, a resuming reader first among them. */
-        if (sscanf(at + 4, "%*d %d %d", &group, &session) != 2 || session != home || group == home || state == 'T' || state == 't' || state == 'Z') continue;
+        /* Any of the session still running, in Home's group or not: a reader may join the group after its stop was sent. */
+        if (sscanf(at + 4, "%*d %d %d", &group, &session) != 2 || session != home || state == 'T' || state == 't' || state == 'Z') continue;
         int fd = (int)syscall(434 /* pidfd_open */, pid, 0); /* the process itself, from here on */
         if (fd >= 0 && !syscall(424, fd, SIGSTOP, nullptr, 0)) held[held_n++] = fd;
         else if (fd >= 0) close(fd);
