@@ -1,5 +1,6 @@
 ---
 import { Image } from 'astro:assets';
+import Icon from './Icon.astro';
 import Mascot from './Mascot.astro';
 import home from '../assets/screens/home.png';
 import library from '../assets/screens/library.png';
@@ -33,18 +34,22 @@ const screens = [
   { src: sleep, name: 'Sleep', text: 'The cover of the book you are reading, until you press power.' },
 ];
 const formats = ['EPUB', 'PDF', 'MOBI', 'AZW', 'AZW3', 'FB2', 'CBZ', 'DjVu', 'TXT', 'HTML', 'RTF', 'DOCX'];
+// What readers ask for, in the order they ask: from surveys, reviews and forums, not from us.
 const features = [
-  ['Books in', 'LocalSend over Wi‑Fi or the USB cable, or the device as a drive of files on any computer.'],
-  ['Wi‑Fi', 'WPA2 and WPA3, a private address for each network, and the clock set from the network.'],
-  ['Updates', 'Signed updates over Wi‑Fi, from a file or over the cable. An update that does not start returns to the previous system by itself.'],
-  ['Your library', 'Collections, read marks, series, and every note and highlight, saved as Markdown when you want them.'],
-  ['Comfort', 'Night mode, the front light, three text sizes, and a sleep timer you set once.'],
-  ['Touch', 'Swipe from the left edge to go back. Hold anything for more.'],
-  ['Reading time', 'Counted by the system, so it works with KOReader or any reader app you add.'],
-  ['Owner access', 'SSH with your own key, a terminal on the device, and your own apps and update keys.'],
+  ['quiet', 'No ads. Anywhere.', 'Home shows your books. The sleep screen shows your cover. Nothing is for sale, and nobody is recommending.'],
+  ['book', 'EPUB just opens', 'So do PDF, MOBI, AZW3, CBZ and seven more. No converting, and no emailing files to yourself.'],
+  ['books', 'Your own books come first', 'Every book you add keeps its cover, its place and its collections, wherever you got it.'],
+  ['type', 'The page, your way', 'Any font you own, and real control of size, weight, spacing, margins and columns.'],
+  ['speed', 'Quick, even on an old device', 'The whole system is 52 MB and uses about 40 MB of memory, so the rest is there for your book.'],
+  ['asleep', 'Your cover on the sleep screen', 'Edge to edge, whole or framed. Or your own pictures, or a plain page.'],
+  ['moon', 'Easy on the eyes at night', 'Dark pages by the clock or with one tap, and the front light a swipe away.'],
+  ['pen', 'Notes you can take with you', 'Highlights and notes from every book, saved as plain Markdown files you can open anywhere.'],
+  ['inbox', 'Books in without a fuss', 'From your phone or computer over Wi‑Fi, over the cable, or as a drive of files. No account in between.'],
+  ['clock', 'Always know where you are', 'Progress, time left in the chapter, today’s reading, your week and your days in a row.'],
+  ['shield', 'It keeps working', 'No account can be closed and no store can be switched off. Updates come when you ask, and one that fails undoes itself.'],
 ];
 const facts = [
-  ['Yours', 'No account, no store, no ads and no telemetry.'],
+  ['Yours', 'SSH with your own key, a terminal, and your own apps and update keys. No account and no telemetry.'],
   ['Small', 'The system image is 52 MB. About 40 MB of memory is in use at Home.'],
   ['Linux inside', 'The newest stable Linux kernel, so what Linux is good at comes built in: security, speed, real files, SSH, and the tools you already know.'],
   ['Open', 'Linux, KOReader and ereaderOS are free software, and every release comes with their source.'],
@@ -98,8 +103,8 @@ const facts = [
   </section>
 
   <section class="flow">
-    <h2>What it does.</h2>
-    <ul class="facts">{features.map(([name, text]) => <li><strong>{name}</strong><span>{text}</span></li>)}</ul>
+    <h2>What readers ask for, built in.</h2>
+    <ul class="wants">{features.map(([icon, name, text]) => <li><Icon name={icon} /><div><strong>{name}</strong><span>{text}</span></div></li>)}</ul>
   </section>
 
   <section class="flow">
