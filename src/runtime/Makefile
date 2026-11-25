@@ -17,8 +17,8 @@ ereaderos: $(SOURCES) $(wildcard *.h)
 	$(CC) $(C23) -I$(FBINK)/include/fbink $(LDFLAGS) -o $@ $(SOURCES) $(FBINK)/lib/libfbink.a -lm
 
 # On its own, so only an update loads OpenSSL.
-ereaderos-update: ereaderos-update.c ereaderos-system.c $(LIBRARY_SOURCES) $(wildcard *.h)
-	$(CC) $(C23) -idirafter $(FBINK)/include $(LDFLAGS) -o $@ ereaderos-update.c ereaderos-system.c $(LIBRARY_SOURCES) -L$(FBINK)/lib -lssl -lcrypto
+ereaderos-update: ereaderos-update.c ereaderos-net.c ereaderos-system.c $(LIBRARY_SOURCES) $(wildcard *.h)
+	$(CC) $(C23) -idirafter $(FBINK)/include $(LDFLAGS) -o $@ ereaderos-update.c ereaderos-net.c ereaderos-system.c $(LIBRARY_SOURCES) -L$(FBINK)/lib -lssl -lcrypto
 
 libereaderos.so: $(LIBRARY_SOURCES) $(wildcard *.h)
 	$(CC) $(C23) -fPIC -shared -Wl,-soname,$@ $(LDFLAGS) -o $@ $(LIBRARY_SOURCES)

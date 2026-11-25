@@ -10,18 +10,16 @@
  * 3 nothing newer. Owners may trust more keys, one hex line each, in
  * /mnt/us/ereaderos/update-keys; the cable already gives them root. */
 #include "ereaderos.h"
+#include "ereaderos-net.h"
 
 #include <errno.h>
 #include <fcntl.h>
-#include <netdb.h>
 #include <openssl/evp.h>
-#include <openssl/ssl.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -43,69 +41,34 @@ static int fail(const char *what)
 
 /* ---- source: a file, stdin or HTTPS -------------------------------------- */
 
-static struct { int fd; SSL *ssl; } source = { .fd = -1 };
+static struct { int fd; struct ereaderos_http web; bool https; } source = { .fd = -1 };
 
 static ssize_t source_read(void *out, size_t size)
 {
+    if (source.https) return ereaderos_http_read(&source.web, out, size);
     size_t got = 0;
     while (got < size) {
-        int n = source.ssl ? SSL_read(source.ssl, (char *)out + got, (int)(size - got)) : (int)read(source.fd, (char *)out + got, size - got);
-        if (n < 0 && !source.ssl && errno == EINTR) continue;
+        ssize_t n = read(source.fd, (char *)out + got, size - got);
+        if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
         got += (size_t)n;
     }
     return (ssize_t)got;
 }
 
-static int https_open(const char *url, int redirects)
+static int https_open(const char *url)
 {
-    char host[256], request[1400], head[8192];
-    const char *path = strncmp(url, "https://", 8) ? nullptr : url + 8;
-    size_t n = path ? strcspn(path, "/") : 0;
-    if (!n || n >= sizeof host || redirects > 5) return fail("address");
-    snprintf(host, sizeof host, "%.*s", (int)n, path);
-    path += n;
-    struct addrinfo hints = { .ai_socktype = SOCK_STREAM }, *found = nullptr;
-    if (getaddrinfo(host, "443", &hints, &found)) return fail("no network, or the address was not found");
-    int fd = socket(found->ai_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    struct timeval limit = { 20, 0 };
-    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
-    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
-    int connected = connect(fd, found->ai_addr, found->ai_addrlen);
-    freeaddrinfo(found);
-    if (connected) { close(fd); return fail("connection"); }
-    static SSL_CTX *context;
-    if (!context && (!(context = SSL_CTX_new(TLS_client_method())) ||
-        SSL_CTX_load_verify_locations(context, "/opt/koreader/data/ca-bundle.crt", nullptr) != 1)) return fail("certificates");
-    SSL_CTX_set_verify(context, SSL_VERIFY_PEER, nullptr);
-    SSL *ssl = SSL_new(context);
-    if (!ssl || SSL_set1_host(ssl, host) != 1 || SSL_set_tlsext_host_name(ssl, host) != 1 || SSL_set_fd(ssl, fd) != 1 ||
-        SSL_connect(ssl) != 1) { errno = 0; return fail("secure connection"); }
-    n = (size_t)snprintf(request, sizeof request, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: ereaderos-update\r\n\r\n", *path ? path : "/", host);
-    if (n >= sizeof request || SSL_write(ssl, request, (int)n) != (int)n) return fail("request");
-    source.fd = fd;
-    source.ssl = ssl;
-    for (n = 0; n < sizeof head - 1 && (n < 4 || memcmp(head + n - 4, "\r\n\r\n", 4)); ++n)
-        if (source_read(head + n, 1) != 1) return fail("answer");
-    head[n] = '\0';
-    int status = atoi(head + 9);
-    char *next = strcasestr(head, "\r\nlocation: ");
-    if (status / 100 == 3 && next) {
-        next += 12;
-        next[strcspn(next, "\r\n")] = '\0';
-        SSL_free(ssl);
-        close(fd);
-        source.ssl = nullptr;
-        return https_open(next, redirects + 1);
-    }
-    errno = 0;
-    return status == 200 ? 0 : fail("the server has no update");
+    source.https = true;
+    if (!ereaderos_https_get(&source.web, url, 0, "ereaderos-update")) return 0;
+    bool refused = !source.web.error || !strcmp(source.web.error, "the server answered no");
+    if (refused) errno = 0; /* otherwise errno says why the network failed */
+    return fail(refused ? "the server has no update" : source.web.error);
 }
 
 static int source_open(const char *from)
 {
     if (!strcmp(from, "-")) { source.fd = STDIN_FILENO; return 0; }
-    if (*from != '/') return https_open(from, 0);
+    if (*from != '/') return https_open(from);
     return (source.fd = open(from, O_RDONLY | O_CLOEXEC)) < 0 ? fail(from) : 0;
 }
 
