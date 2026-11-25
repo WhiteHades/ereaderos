@@ -129,8 +129,7 @@ static bool cover(const char *url, const char *path)
     return ok;
 }
 
-/* ereaderos-gray PICTURE OUT SIZE: an app's own logo, PNG or JPEG, fitted in a gray square for Home, its
- * time the picture's so Home sees when the app changes it. */
+/* ereaderos-gray PICTURE OUT SIZE: an app's own logo, PNG or JPEG, fitted in a gray square for Home. */
 int ereaderos_gray(int argc, char **argv)
 {
     int side = argc == 4 ? atoi(argv[3]) : 0, fd = side > 0 && side <= 512 ? open(argv[1], O_RDONLY | O_CLOEXEC) : -1;
@@ -139,8 +138,7 @@ int ereaderos_gray(int argc, char **argv)
     bool ok = data && read(fd, data, (size_t)st.st_size) == st.st_size && gray(data, (size_t)st.st_size, side, side, false, argv[2]);
     if (fd >= 0) close(fd);
     free(data);
-    if (ok) (void)utimensat(AT_FDCWD, argv[2], (struct timespec[]){ st.st_mtim, st.st_mtim }, 0);
-    else fputs("usage: ereaderos-gray PICTURE OUT SIZE (a PNG or JPEG)\n", stderr);
+    if (!ok) fputs("usage: ereaderos-gray PICTURE OUT SIZE (a PNG or JPEG)\n", stderr);
     return !ok;
 }
 

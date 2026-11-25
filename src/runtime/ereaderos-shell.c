@@ -509,8 +509,8 @@ static char *trim(char *s)
     return s;
 }
 
-/* An app's own logo, a PNG or JPEG its entry names, made gray once by ereaderos-gray and kept until the
- * app changes it (vfat keeps times to two seconds, so a time that close is the same). */
+/* An app's own logo, a PNG or JPEG its entry names, made gray once by ereaderos-gray and made again only
+ * when the app's picture is newer than it. */
 #define LOGOS "/mnt/us/ereaderos/logos"
 enum { LOGO = 96 };
 static void logo_for(struct app *a, const char *source)
@@ -518,7 +518,7 @@ static void logo_for(struct app *a, const char *source)
     struct stat from, made;
     char out[sizeof a->logo];
     if (snprintf(out, sizeof out, LOGOS "/%s.gray", a->id) >= (int)sizeof out || stat(source, &from) || !S_ISREG(from.st_mode)) return;
-    if (stat(out, &made) || made.st_size != LOGO * LOGO || llabs((long long)made.st_mtime - (long long)from.st_mtime) > 2) {
+    if (stat(out, &made) || made.st_size != LOGO * LOGO || made.st_mtime < from.st_mtime) {
         (void)mkdir(LOGOS, 0755);
         pid_t pid = fork();
         if (!pid) { execl("/usr/bin/ereaderos-gray", "ereaderos-gray", source, out, "96", (char *)nullptr); _exit(127); }
@@ -1639,7 +1639,8 @@ static void draw_block(char id, struct ui_box b)
         draw_heading(b.y, "Apps", true);
         for (size_t i = 0; i < app_count && i < 5; ++i) {
             struct ui_box a = app_box(b.y, i);
-            if (!draw_logo((struct ui_box){ a.x + (a.w - sz.large) / 2, a.y + (96 - sz.large) / 2, sz.large, sz.large }, &apps[i]))
+            int side = sz.large * 3 / 4; /* as tall as an icon's drawing, not its whole em */
+            if (!draw_logo((struct ui_box){ a.x + (a.w - side) / 2, a.y + (96 - side) / 2, side, side }, &apps[i]))
                 ui_text((struct ui_box){ a.x, a.y, a.w, 96 }, app_icon(&apps[i]), sz.large, UI_ICON, UI_CENTER, 0, 1);
             ui_text((struct ui_box){ a.x, a.y + 96, a.w, 48 }, apps[i].name, sz.caption, UI_REGULAR, UI_CENTER, 0x22, 1);
         }
@@ -1703,7 +1704,8 @@ static void draw_apps(void)
     for (size_t k = 0, i = app_page * app_rows(); k < app_rows() && i < app_count; ++k, ++i) {
         struct ui_box r = row((int)k);
         draw_row(r, *apps[i].logo ? " " : app_icon(&apps[i]), nullptr, apps[i].name, apps[i].comment, nullptr, true); /* a logo takes the mark's place */
-        if (*apps[i].logo && !draw_logo((struct ui_box){ M - 10 + (64 - sz.icon) / 2, r.y + (r.h - sz.icon) / 2, sz.icon, sz.icon }, &apps[i]))
+        int side = sz.icon * 3 / 4; /* as tall as an icon's drawing, not its whole em */
+        if (*apps[i].logo && !draw_logo((struct ui_box){ M - 10 + (64 - side) / 2, r.y + (r.h - side) / 2, side, side }, &apps[i]))
             ui_text((struct ui_box){ M - 10, r.y, 64, r.h }, app_icon(&apps[i]), sz.icon, UI_ICON, UI_CENTER, 0x22, 1);
     }
     if (app_pages() > 1) draw_pages(app_page, app_pages());
