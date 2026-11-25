@@ -87,7 +87,7 @@ for n in range(11):
 def site():
     """The set as SVG for the site: site/src/icons.json."""
     import json, os
-    out = {n.lower(): [list(d) if isinstance(d, tuple) else d for d in s] + [{'fill': d} for d in f] for n, (_, s, f, *_) in SET.items() if not n.startswith(('BATTERY', 'CHARGING'))}
+    out = {n.lower(): [list(d) if isinstance(d, tuple) else d for d in s] + [{'fill': d} for d in f] for n, (_, s, f, *_) in SET.items() if not n.startswith(('BATTERY', 'CHARGING', 'RIBBON'))}
     out |= {n.lower(): s for n, s in MORE.items()}
     json.dump(out, open(os.path.join(os.path.dirname(__file__), '../../site/src/icons.json'), 'w'), separators=(',', ':'))
 

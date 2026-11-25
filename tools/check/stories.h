@@ -6,16 +6,20 @@ static size_t stories(void)
     STORY("continue the book being read") { ++n; tap("Continue reading"); opened_book("Frankenstein"); }
     STORY("open a recent book") { ++n; struct shown *s = need("Dracula"); if (s) tap_at(s->at.x + 40, s->at.y - 150); opened_book("Dracula"); }
     STORY("a book that was read leads Home") { ++n; struct shown *s = need("Dracula"); if (s) tap_at(s->at.x + 40, s->at.y - 150); opened_book("Dracula"); back_from_book(9); struct shown *d = need("Dracula"); if (d && d->font != UI_BOLD) fail("story", "%s", story); }
-    STORY("turn the new books") { ++n; swipe(500, 1100, 500, 500); see("Treasure Island"); swipe(800, 960, 300, 960); gone("Treasure Island"); swipe(300, 960, 800, 960); see("Treasure Island"); }
+    STORY("turn the new books") { ++n; swipe(500, 1100, 500, 500); see("Treasure Island"); struct shown *t = need("New books"); int y = t ? t->at.y + 200 : 900; swipe(800, y, 300, y); gone("Treasure Island"); swipe(300, y, 800, y); see("Treasure Island"); }
+    STORY("the edge of the next cover turns the shelf") { ++n; swipe(500, 1100, 500, 500); struct shown *t = need("New books"); if (t) tap_at(UI_W - 20, t->at.y + 200); gone("Treasure Island"); }
+    STORY("the ribbon opens the book from a page inside Settings") { ++n; go(SETTINGS); tap("Display"); tap_at(UI_W - 50, 1400); opened_book("Frankenstein"); }
+    STORY("search from any place") { ++n; go(APPS); tap_at(60, 1400); key("moby"); see("Moby Dick"); }
     STORY("all recent books") { ++n; tap("Recent books"); see("Search books"); see("Recent"); see("Frankenstein"); }
     STORY("scroll Home and come back") { ++n; swipe(500, 1100, 500, 500); gone("Continue reading"); see("This week"); swipe(500, 500, 500, 1100); see("Continue reading"); }
     STORY("a tap on what is cut off turns to it") { ++n; tap("This week"); gone("Continue reading"); see("This week"); }
     STORY("the highlight of the day opens its notes") { ++n; swipe(500, 1100, 500, 500); tap("From your highlights"); see("Notes"); see("Save"); }
-    STORY("reading time from Home and back") { ++n; tap("This week"); if (!find("Reading")) tap("This week"); see("Reading"); see("This month"); tap("Home"); see("Continue reading"); }
+    STORY("reading time from Home and back") { ++n; tap("This week"); if (!find("Reading")) tap("This week"); see("Reading"); see("This month"); tap("Home"); see("This week"); }
     STORY("hide a block") { ++n; hold_on("Recent books"); see("Arrange Home"); tap("Recent books"); tap("Home"); gone("Recent books"); }
     STORY("move a block by dragging it") { ++n; above("Continue reading", "Recent books"); drag_text("Recent books", "Frankenstein", -60); above("Recent books", "Continue reading"); }
     STORY("reset Home") { ++n; hold_on("Recent books"); tap("Recent books"); tap("Reset"); tap("Home"); see("Recent books"); }
-    STORY("move a tab") { ++n; drag_to(tab_box(4).x + 100, NAV + 60, 20, NAV + 60); if (tab_at(0) != SETTINGS) fail("story", "%s", story); go(SETTINGS); see("Software update"); }
+    STORY("Home stands in the middle") { ++n; if (tab_at(2) != HOME) fail("story", "%s", story); }
+    STORY("move a place") { ++n; drag_to(tab_box(4).x + 80, NAV + 60, SIDE + 20, NAV + 60); if (tab_at(0) != SETTINGS) fail("story", "%s", story); go(SETTINGS); see("Software update"); }
     STORY("move a quick control") { ++n; tap_at(536, 48); drag_to(toggle_box(4).x + 90, BAR + 70, 60, BAR + 70); if (control_at(0) != 4) fail("story", "%s", story); }
     STORY("find a book by its name") { ++n; go(LIBRARY_TAB); tap("Search books"); key("moby"); see("Moby Dick"); gone("Dracula"); }
     STORY("books by one shelf") { ++n; go(LIBRARY_TAB); tap("All books"); tap("New"); gone("Frankenstein"); see("Moby Dick"); }
@@ -36,7 +40,7 @@ static size_t stories(void)
     STORY("restart asks first") { ++n; go(SETTINGS); tap("Advanced"); tap("Restart"); see("Restart ereaderOS?"); tap("Cancel"); see("Advanced"); }
     STORY("back by the edge") { ++n; go(SETTINGS); tap("Display"); swipe(10, 700, 400, 700); see("Connections"); }
     STORY("every place is one tap away") { ++n; go(SETTINGS); see("Connections"); go(APPS); see("Terminal"); go(FILES); see("Documents"); go(LIBRARY_TAB); see("Search books"); go(HOME); see("Continue reading"); }
-    STORY("slide along the line to the next place, from inside a page too") { ++n; swipe(800, 1400, 300, 1400); see("Search books"); swipe(300, 1400, 800, 1400); see("Continue reading"); go(SETTINGS); tap("Display"); swipe(300, 1400, 800, 1400); see("Terminal"); }
+    STORY("slide along the line to the next place, from inside a page too") { ++n; swipe(800, 1400, 300, 1400); see("Terminal"); swipe(300, 1400, 800, 1400); see("Continue reading"); go(SETTINGS); tap("Display"); swipe(300, 1400, 800, 1400); see("Terminal"); }
     STORY("back from a page inside a page") { ++n; go(SETTINGS); tap("Advanced"); tap("Device status"); tap("Advanced"); see("Restart"); tap("Settings"); see("Connections"); }
     STORY("the terminal from Apps") { ++n; go(APPS); tap("Terminal"); if (!launching) fail("story", "%s", story); launching = false; }
     return n;

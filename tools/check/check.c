@@ -121,6 +121,7 @@ static int ck_show(struct ui_box b, enum ui_wave wave)
 {
     ++refreshes_seen;
     flashes += wave == UI_FLASH;
+    if (wave == UI_FLASH && b.y > 0 && b.y + b.h > NAV && !typing()) fail("refresh", "the line of places flashes");
     return ui_show(b, wave);
 }
 
@@ -143,7 +144,8 @@ static void start_over(void)
     snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\n", zone, text_size);
     disk_put(EREADEROS_CONFIG, config, strlen(config), 0);
     disk_put(KO_HOME "/settings/collection.lua", "return {\n}\n", 11, 0);
-    keep_history(1), keep_history(0);
+    static const char opened_books[] = "return {\n    [1] = {\n        [\"file\"] = \"" DOCS "Frankenstein - Mary Shelley.epub\",\n    },\n    [2] = {\n        [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n    },\n}\n";
+    disk_put(KO_HOME "/history.lua", opened_books, sizeof opened_books - 1, 0);
     *shelf_name = '\0';
     launching = asleep = stats_open = searching = false;
     tab = HOME, shelf = ALL, order = BY_RECENT, page = home_top = home_depth = app_page = 0, grid = true, settings_page = TOP;
@@ -177,6 +179,7 @@ static bool from_books(const char *s)
     return strstr(notes_text, s) || strstr(s, ".epub");
 }
 
+static const char *label(int x, int y, struct ui_box b);
 static void check_text(const struct shown *s)
 {
     const int words[] = { sz.caption, sz.body, sz.title, sz.headline, sz.display }, marks[] = { sz.small, sz.small + 6, sz.icon, sz.large };
@@ -218,6 +221,9 @@ static void check_page(void)
     int sizes[16] = {}, kinds = 0, titles = 0;
     for (size_t i = 0; i < on_n; ++i) {
         check_text(&on[i]);
+        for (size_t j = 0; j < i && icon(&on[i]); ++j) /* one mark, one meaning: not twice in a row */
+            if (icon(&on[j]) && !strcmp(on[i].text, on[j].text) && abs(on[i].at.y - on[j].at.y) < 24 && on[i].at.y > BAR && on[i].at.y < NAV)
+                fail("twin", "the same mark twice in the row at %d (%s)", on[i].at.y, label(on[i].at.x - 40, on[i].at.y + 16, on[i].in));
         if (icon(&on[i])) continue;
         titles += on[i].px == sz.display && on[i].at.y < BAR + HEAD;
         int k = 0;
@@ -290,7 +296,7 @@ static void every_page(void)
         if (launching || asleep) continue;
         check_page();
         uint64_t here = look();
-        bool keys = typing();
+        bool keys = typing(), over = dialog || sheet;
         probing = true, target_n = 0;
         on_touch((struct ui_touch){ UI_TAP, -99, -99, -99, -99 });
         probing = false;
@@ -298,7 +304,17 @@ static void every_page(void)
         struct ui_box reach[128];
         size_t n = 0;
         for (size_t i = 0; i < target_n && !keys && n < 120; ++i) reach[n++] = target[i].box;
-        for (int i = 0; i < TABS && !keys && !dialog && !sheet && !page_back; ++i) reach[n++] = tab_box(i);
+        for (int i = 0; i < TABS && !keys && !over && !page_back; ++i) reach[n++] = tab_box(i);
+        /* The book being read is one swipe away from every page. */
+        if (!keys && !over) {
+            follow(&p);
+            swipe(536, 1430, 536, 900);
+            if (!launching) fail("ribbon", "no way to the book from %s", where);
+            launching = false;
+        }
+        /* Two things on one page that lead to the same place are one too many. */
+        struct { uint64_t to; struct ui_box by; } led[128];
+        size_t led_n = 0;
         if (p.n >= 5) continue;
         for (size_t i = 0; i < n; ++i) {
             struct path q = p;
@@ -308,6 +324,16 @@ static void every_page(void)
             uint64_t there = look();
             if (there == here && !launching && !asleep && !refreshes_seen) fail("dead", "a tap at %d,%d (%s) does nothing", q.x[q.n - 1], q.y[q.n - 1], label(q.x[q.n - 1], q.y[q.n - 1], reach[i]));
             if (launching || asleep || wish) { wish = 0; continue; }
+            if (reach[i].y < NAV && there != here && !over) {
+                size_t m = 0;
+                while (m < led_n && led[m].to != there) ++m;
+                if (m < led_n && !within(led[m].by, reach[i]) && !within(reach[i], led[m].by)) {
+                    char a[80];
+                    follow(&p);
+                    snprintf(a, sizeof a, "%s", label(led[m].by.x + led[m].by.w / 2, led[m].by.y + led[m].by.h / 2, led[m].by));
+                    fail("twice", "\"%s\" and \"%s\" do the same", a, label(reach[i].x + reach[i].w / 2, reach[i].y + reach[i].h / 2, reach[i]));
+                } else if (led_n < 128) led[led_n].to = there, led[led_n++].by = reach[i];
+            }
             size_t k = 0;
             while (k < todo_n && known[k] != there) ++k;
             if (k == todo_n && todo_n < sizeof todo / sizeof *todo) known[todo_n] = there, todo[todo_n++] = q;
