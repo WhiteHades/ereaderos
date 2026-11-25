@@ -39,7 +39,7 @@ bool ereaderos_dark(void);
 enum { EREADEROS_LIGHT_MAX = 24 };
 struct ereaderos_device {
     const char *compatible, *name, *panel, *touch, *touch_irq, *power_key, *cover, *light, *battery, *rtc, *udc;
-    const char *wifi_driver, *wifi_host, *wifi_module;
+    const char *wifi_driver, *wifi_host, *wifi_module, *wifi_options;
     short levels[EREADEROS_LIGHT_MAX + 1];
 };
 const struct ereaderos_device *ereaderos_device(void);
