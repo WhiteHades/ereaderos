@@ -483,7 +483,15 @@ static bool cover_closed(void)
 /* The interface holds still while the sleep screen is up, so nothing draws over it. */
 static void hold_ui(bool still)
 {
+    static pid_t held; /* a reader just resumed, before it rejoins Home's group: held by name, only if running */
+    char text[48];
+    unsigned long long since = 0, now = 0;
+    pid_t pid = 0;
     if (d.child[UI].pid) kill(-d.child[UI].pid, still ? SIGSTOP : SIGCONT);
+    if (!still) { if (held) kill(held, SIGCONT), held = 0; return; }
+    if (ereaderos_read_file(EREADEROS_RUN "/foreground", text, sizeof text) <= 0 || sscanf(text, "%d %llu", &pid, &since) != 2) return;
+    char state = ereaderos_process(pid, &now); /* alive, the same process, and not stopped already (a parked reader stays parked) */
+    if (state && state != 'T' && state != 't' && state != 'Z' && now == since) held = pid, kill(pid, SIGSTOP);
 }
 
 /* Blocks until the device wakes. The e-ink panel keeps the last frame, the

@@ -257,7 +257,7 @@ int ereaderos_touch_open(int flags)
 static struct { pid_t pid; unsigned long long since; bool stopped; char exec[256], file[4096]; } warm;
 
 /* A process's state letter and start time (field 22 of its stat); 0 when it is gone. */
-static char process(pid_t pid, unsigned long long *since)
+char ereaderos_process(pid_t pid, unsigned long long *since)
 {
     char path[32], stat[512], *at;
     snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
@@ -272,7 +272,7 @@ static void warm_keep(pid_t pid, const char *exec, const char *file)
 {
     char text[48];
     warm = (typeof(warm)){ .pid = pid };
-    (void)process(pid, &warm.since);
+    (void)ereaderos_process(pid, &warm.since);
     snprintf(warm.exec, sizeof warm.exec, "%s", exec);
     snprintf(warm.file, sizeof warm.file, "%s", file);
     snprintf(text, sizeof text, "%d %llu", (int)pid, warm.since);
@@ -332,17 +332,18 @@ void ereaderos_warm_end(void)
     pid_t pid = mine ? warm.pid : 0;
     if (mine) since = warm.since;
     else if (ereaderos_read_file(EREADEROS_WARM, text, sizeof text) <= 0 || sscanf(text, "%d %llu", &pid, &since) != 2) pid = 0;
-    for (int waited = 0; !mine && pid && process(pid, &now) && process(pid, &now) != 'T' && waited < 20; ++waited) nanosleep(&pause, NULL);
-    if (pid && process(pid, &now) == 'T' && now == since) {
+    /* One another shell left may still be saving: five tries, 2 s apart, so 12 s before it is taken as stuck. */
+    for (int waited = 0; !mine && pid && ereaderos_process(pid, &now) && now == since && ereaderos_process(pid, &now) != 'T' && waited < 240; ++waited) nanosleep(&pause, NULL);
+    if (pid && ereaderos_process(pid, &now) == 'T' && now == since) {
         (void)ereaderos_write_file(EREADEROS_OPEN, ":close");
         bool told = wake();
         kill(pid, SIGCONT);
         for (int waited = 0; told && waited < 60; ++waited) {
-            if (mine ? waitpid(pid, NULL, WNOHANG) == pid : kill(pid, 0) < 0) { pid = 0; break; }
+            if (mine ? waitpid(pid, NULL, WNOHANG) == pid : !ereaderos_process(pid, &now) || now != since) { pid = 0; break; } /* its start time, not a reused pid */
             nanosleep(&pause, NULL);
         }
         if (pid && mine) reap_killed(pid);
-        else if (pid) kill(pid, SIGKILL);
+        else if (pid && ereaderos_process(pid, &now) && now == since) kill(pid, SIGKILL);
     }
     warm.pid = 0;
     (void)unlink(EREADEROS_WARM);
@@ -447,6 +448,9 @@ int ereaderos_app_open(char *const argv[], const char *file)
         warm.pid = 0;
         (void)unlink(EREADEROS_WARM);
         (void)ereaderos_write_file(EREADEROS_OPEN, file);
+        char foreground[48]; /* until it rejoins Home's group, the daemon's sleep holds it by name */
+        snprintf(foreground, sizeof foreground, "%d %llu", (int)pid, warm.since);
+        (void)ereaderos_write_file(EREADEROS_RUN "/foreground", foreground);
         if (wake()) kill(pid, SIGCONT);
         else reap_killed(pid), pid = 0; /* it cannot hear: a fresh start instead */
     }
