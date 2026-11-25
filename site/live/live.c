@@ -258,7 +258,7 @@ void EXPORT(live_home)(void)
 void EXPORT(live_reset)(void)
 {
     sleep_page(false);
-    tab = HOME, settings_page = TOP, stats_open = false, page = home_top = home_depth = 0, shelf = ALL;
+    tab = HOME, settings_page = TOP, stats_open = dock = false, page = home_top = home_depth = 0, shelf = ALL; /* a raised bar is lowered too */
     home();
 }
 
