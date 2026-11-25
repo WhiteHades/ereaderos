@@ -47,10 +47,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   const paint = (img: HTMLImageElement) => {
     pictured = true;
     ctx.imageSmoothingQuality = 'high';
-    const w = canvas.width, h = canvas.height, m = 0.02; // a page runs to the edge: clear of the rounded corners
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, w * m, h * m, w * (1 - 2 * m), h * (1 - 2 * m));
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     if (os!.live_dark()) { // as the panel does it
       ctx.globalCompositeOperation = 'difference';
       ctx.fillStyle = '#fff';
