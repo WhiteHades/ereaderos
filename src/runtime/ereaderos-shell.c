@@ -3659,6 +3659,7 @@ int ereaderos_home_main(int, char **)
     (void)inotify_add_watch(library_watch, LIBRARY, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
     run_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(run_watch, EREADEROS_RUN, IN_MOVED_TO | IN_DELETE);
+    if (!access(EREADEROS_RUN "/record", F_OK)) ui_record(EREADEROS_RUN "/record"); /* a recording outlives a restart of Home */
     grid = setting("library_grid", 1);
     uint8_t *home_shown = nullptr; /* the screen as it was when an app opened, put back at once when it returns there */
     enum tab shown_tab = HOME;
@@ -3737,6 +3738,7 @@ int ereaderos_home_main(int, char **)
                     for (char *e = events; e < events + got; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len) {
                         const struct inotify_event *ev = (const struct inotify_event *)e;
                         if (ev->len && !strcmp(ev->name, "localsend-ask")) asking = !(ev->mask & IN_DELETE);
+                        if (ev->len && !strcmp(ev->name, "record")) ui_record(ev->mask & IN_DELETE ? nullptr : EREADEROS_RUN "/record");
                         if (ev->len && !strcmp(ev->name, "saved") && !(ev->mask & IN_DELETE)) saved = true;
                         if (ev->len && !strcmp(ev->name, "state")) discover.getting != SIZE_MAX ? discover_progress() : discover_found();
                     }

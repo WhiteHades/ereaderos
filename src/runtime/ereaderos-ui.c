@@ -13,6 +13,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <linux/fb.h>
 #include <unistd.h>
 
@@ -224,8 +226,35 @@ struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font 
                             lines == 1 ? b.y + (b.h - h) / 2 : b.y, w, h };
 }
 
+/* The panel recorder: while it is on, every refresh is kept with its pixels and the moment it was asked
+ * for, so a computer can rebuild what the e-ink showed, frame by frame (scripts/record.sh). In memory under
+ * /run, and it stops at 64 MB. */
+static int recording = -1;
+void ui_record(const char *path)
+{
+    if (recording >= 0) close(recording), recording = -1;
+    if (path) recording = open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+}
+static void record(struct ui_box b, enum ui_wave wave)
+{
+    struct stat st;
+    struct timespec now;
+    if (b.w <= 0 || b.h <= 0 || fstat(recording, &st) || st.st_size > 64 << 20) return;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    struct { char magic[4]; uint32_t ms; int16_t x, y, w, h; uint8_t wave, pad[3]; } head = {
+        { 'E', 'R', 'E', 'C' }, (uint32_t)(now.tv_sec * 1000 + now.tv_nsec / 1000000), (int16_t)b.x, (int16_t)b.y, (int16_t)b.w, (int16_t)b.h, wave, {} };
+    size_t size = sizeof head + (size_t)b.w * (size_t)b.h;
+    uint8_t *one = malloc(size); /* one write: the record lands whole */
+    if (!one) return;
+    memcpy(one, &head, sizeof head);
+    for (int y = 0; y < b.h; ++y) memcpy(one + sizeof head + (size_t)y * (size_t)b.w, px + (size_t)(b.y + y) * stride + (size_t)b.x, (size_t)b.w);
+    (void)!write(recording, one, size);
+    free(one);
+}
+
 int ui_show(struct ui_box b, enum ui_wave wave)
 {
+    if (recording >= 0) record(b, wave);
     FBInkConfig c = base;
     c.wfm_mode = wave == UI_FAST ? WFM_DU : WFM_GC16;
     c.is_flashing = wave == UI_FLASH;
