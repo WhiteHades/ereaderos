@@ -1088,14 +1088,16 @@ static struct { char path[4096]; uint8_t format; } current;
 /* Seven things on it: search, the five places, the book being read. */
 enum { SEEK, FIRST_PLACE, THE_BOOK = FIRST_PLACE + TABS, SLOTS };
 static constexpr struct ui_box DOCK = { 24, UI_H - 144, UI_W - 48, 128 };
-/* The book being read may stand in the middle of the bottom bar; the place there moves to its end. */
-enum { MIDDLE = FIRST_PLACE + TABS / 2 };
-static bool book_middle(void) { return setting("book_middle", 0) && *current.path && !page_back; }
-static int swapped(int slot) { return !book_middle() ? slot : slot == MIDDLE ? THE_BOOK : slot == THE_BOOK ? MIDDLE : slot; }
-static int slot_at(int x) { return swapped(x < SIDE ? SEEK : x >= UI_W - SIDE ? THE_BOOK : FIRST_PLACE + ((x - SIDE) / TAB < TABS ? (x - SIDE) / TAB : TABS - 1)); }
+/* The book being read may be Home itself: Home drawn as its cover. A tap there goes Home, which
+ * opens on the book, and a tap while Home is shown opens the book. Nothing stands at the end. */
+static bool book_home(void) { return setting("book_middle", 0) && *current.path && !page_back; }
+static int slot_at(int x)
+{
+    int slot = x < SIDE ? SEEK : x >= UI_W - SIDE ? THE_BOOK : FIRST_PLACE + ((x - SIDE) / TAB < TABS ? (x - SIDE) / TAB : TABS - 1);
+    return slot == THE_BOOK && book_home() ? -1 : slot;
+}
 static struct ui_box slot_box(int slot, struct ui_box in)
 {
-    slot = swapped(slot);
     if (slot == SEEK) return (struct ui_box){ in.x, in.y, SIDE - in.x, in.h };
     if (slot == THE_BOOK) return (struct ui_box){ UI_W - SIDE, in.y, SIDE - in.x, in.h };
     return (struct ui_box){ SIDE + (slot - FIRST_PLACE) * TAB, in.y, TAB, in.h };
@@ -1103,9 +1105,12 @@ static struct ui_box slot_box(int slot, struct ui_box in)
 
 static void draw_current(struct ui_box in)
 {
-    int h = in.h > 80 ? 72 : 52, w = h * 3 / 4;
-    struct ui_box at = slot_box(THE_BOOK, in);
-    if (*current.path) draw_cover((struct ui_box){ book_middle() ? at.x + (at.w - w) / 2 : UI_W - M - w, in.y + (in.h - h) / 2, w, h }, current.path, "");
+    int h = in.h > 80 ? 72 : 52, w = h * 3 / 4, y = in.y + (in.h - h) / 2;
+    if (!*current.path) return;
+    if (!book_home()) { draw_cover((struct ui_box){ UI_W - M - w, y, w, h }, current.path, ""); return; }
+    struct ui_box at = slot_box(FIRST_PLACE + tab_place(HOME), in);
+    draw_cover((struct ui_box){ at.x + (at.w - w) / 2, y - 6, w, h }, current.path, "");
+    if (tab == HOME) ui_round((struct ui_box){ at.x + (at.w - w) / 2, y + h + 4, w, 4 }, 2, 0); /* Home is shown */
 }
 
 static void draw_slots(struct ui_box in, bool words)
@@ -1114,10 +1119,10 @@ static void draw_slots(struct ui_box in, bool words)
     draw_current(in);
     ui_text((struct ui_box){ M - 4, in.y, 72, in.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
     for (int i = 0; i < TABS; ++i) {
-        bool here = tab_at(i) == tab, end = book_middle() && FIRST_PLACE + i == MIDDLE; /* at the end, it keeps the margin as the book does */
-        struct ui_box at = end ? (struct ui_box){ UI_W - M - 200, in.y, 200, in.h } : slot_box(FIRST_PLACE + i, in);
-        if (words) ui_text(at, tab_names[tab_at(i)], px, here ? UI_BOLD : UI_REGULAR, end ? UI_RIGHT : UI_CENTER, here ? 0 : 0x66, 1);
-        else ui_text(at, tab_icons[tab_at(i)], sz.icon, UI_ICON, end ? UI_RIGHT : UI_CENTER, here ? 0 : 0x77, 1);
+        bool here = tab_at(i) == tab;
+        if (tab_at(i) == HOME && book_home()) continue; /* Home is the book's cover */
+        if (words) ui_text(slot_box(FIRST_PLACE + i, in), tab_names[tab_at(i)], px, here ? UI_BOLD : UI_REGULAR, UI_CENTER, here ? 0 : 0x66, 1);
+        else ui_text(slot_box(FIRST_PLACE + i, in), tab_icons[tab_at(i)], sz.icon, UI_ICON, UI_CENTER, here ? 0 : 0x77, 1);
     }
 }
 
@@ -2034,8 +2039,9 @@ static void draw_line_card(struct ui_box c, enum line style)
     for (int i = -1; i <= TABS && style < STRIP; ++i) { /* search, five places and the book, where the reader put it: the bar as it is */
         int sw = (w - 2 * side) / (TABS + 2), sx = x + side + (i + 1) * sw;
         if (i < 0) { ui_frame((struct ui_box){ sx + sw / 2 - 11, foot + 3, 22, 22 }, 3, 11, 0x77); continue; } /* a ring for the search mark */
+        if (i == TABS && middle) continue; /* the book is Home */
         if (i == (middle ? 2 : TABS)) { ui_round((struct ui_box){ sx + sw / 2 - 10, foot, 20, 28 }, 3, 0x88); continue; }
-        bool home = i == (middle ? TABS : 2);
+        bool home = i == 2;
         if (style == WORDS) ui_round((struct ui_box){ sx + 6, foot + 12, sw - 12, 8 }, 4, home ? 0 : 0xaa);
         else ui_frame((struct ui_box){ sx + sw / 2 - 12, foot + 4, 24, 24 }, 3, 7, home ? 0 : 0xaa);
     }
@@ -2828,8 +2834,8 @@ static void drag_sources(struct ui_touch t)
         drag_over(&layouts[CONTROLS], 5, true);
         for (size_t i = 0; i < 5; ++i) drag.box[i] = toggle_box((int)i), drag.place[i] = (uint8_t)i;
     } else if (!page_back && line < STRIP && ui_inside(NAVBAR, t.x, t.y)) {
-        drag_over(&layouts[TAB_ORDER], TABS, true); /* in the order the reader sees: with the book in the middle, the third place stands last */
-        for (size_t i = 0; i < TABS; ++i) drag.box[i] = shrink(slot_box(FIRST_PLACE + (int)(book_middle() ? "01342"[i] - '0' : i), NAVBAR), 24, 12), drag.place[i] = (uint8_t)i;
+        drag_over(&layouts[TAB_ORDER], TABS, true);
+        for (size_t i = 0; i < TABS; ++i) drag.box[i] = shrink(slot_box(FIRST_PLACE + (int)i, NAVBAR), 24, 12), drag.place[i] = (uint8_t)i;
     } else if (panel == ARRANGE) {
         drag_over(&layouts[BLOCKS], strlen(layouts[BLOCKS].now), false);
         for (size_t i = 0; i < drag.n; ++i) drag.box[i] = shrink(arrange_row(i), M / 2, 4), drag.place[i] = (uint8_t)i;
@@ -2875,12 +2881,8 @@ static bool on_drag(struct ui_touch t)
     struct layout *o = drag.over;
     drag.over = nullptr;
     if (!drag.moved) return t.gesture == UI_NONE;
-    bool seen = o == &layouts[TAB_ORDER] && book_middle();
-    char *p = o->now, c;
-    if (seen) c = p[2], memmove(p + 2, p + 3, 2), p[4] = c; /* the places as seen */
     if (t.gesture != UI_NONE && drag.to != drag.from && drag.to != drag.from + 1)
         layout_move(o, drag.place[drag.from], drag.to < drag.n ? drag.place[drag.to] : (size_t)drag.place[drag.n - 1] + 1);
-    if (seen) c = p[4], memmove(p + 3, p + 2, 2), p[2] = c, (void)ereaderos_config_set(o->key, o->now); /* and as kept */
     draw(sheet ? OPEN_SHEET : SCREEN);
     return true;
 }
@@ -2891,6 +2893,8 @@ static bool on_drag(struct ui_touch t)
 static void go_to(int slot, bool held)
 {
     char reply[16];
+    if (slot < 0) return;
+    if (slot == FIRST_PLACE + tab_place(HOME) && book_home() && tab == HOME && details < 0 && !panel && !stats_open && !held) slot = THE_BOOK;
     if (slot == THE_BOOK) { if (*current.path) open_path(current.path, current.format, nullptr); return; }
     enum tab next = slot == SEEK ? LIBRARY_TAB : tab_at(slot - FIRST_PLACE);
     if (next == LIBRARY_TAB && tab == LIBRARY_TAB) shelf = ALL;

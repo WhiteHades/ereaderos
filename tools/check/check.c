@@ -419,7 +419,8 @@ int main(int argc, char **argv)
             tap_at(60, 1400), key("mobu"), shot();
             start_over(), go(SETTINGS), tap("Personalize"), shot();
             tap("Bottom bar"), shot();
-            tap("Personalize"), tap("Book in the bottom bar"), tap("Settings"), tap_at(UI_W - 50, 1400), shot();
+            tap("Personalize"), tap("Book in the bottom bar"), tap("Settings"), tap_at(536, 1400), shot();
+            go(SETTINGS), shot();
         }
         host_exit(0);
     }
