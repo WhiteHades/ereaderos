@@ -265,7 +265,7 @@ int EXPORT(live_touch)(int kind, int x, int y, double ms)
     if (*wifi_note && tab == SETTINGS && settings_page == WIFI_PAGE) { /* the network answers at once */
         *wifi_note = '\0';
         wifi_refresh();
-        draw(BODY_AREA);
+        draw(BELOW);
     }
     return launching;
 }
