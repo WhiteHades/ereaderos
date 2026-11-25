@@ -99,7 +99,7 @@ enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_F
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER };
 struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
-struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal, warm; };
+struct app { char id[64], name[48], comment[80], exec[192], mime[512], logo[128]; bool terminal, warm; }; /* logo: its own, made gray */
 
 /* One list at a time (books or one folder); strings live in one growing arena,
  * and `view` holds the indices the current shelf, order and search show. */
@@ -509,6 +509,37 @@ static char *trim(char *s)
     return s;
 }
 
+/* An app's own logo, a PNG or JPEG its entry names, made gray once by ereaderos-gray and made again only
+ * when the app's picture is newer than it. */
+#define LOGOS "/mnt/us/ereaderos/logos"
+enum { LOGO = 96 };
+static void logo_for(struct app *a, const char *source)
+{
+    struct stat from, made;
+    char out[sizeof a->logo];
+    if (snprintf(out, sizeof out, LOGOS "/%s.gray", a->id) >= (int)sizeof out || stat(source, &from) || !S_ISREG(from.st_mode)) return;
+    if (stat(out, &made) || made.st_size != LOGO * LOGO || made.st_mtime < from.st_mtime) {
+        (void)mkdir(LOGOS, 0755);
+        pid_t pid = fork();
+        if (!pid) { execl("/usr/bin/ereaderos-gray", "ereaderos-gray", source, out, "96", (char *)nullptr); _exit(127); }
+        if (pid > 0) (void)waitpid(pid, nullptr, 0);
+        if (stat(out, &made) || made.st_size != LOGO * LOGO) return;
+    }
+    memcpy(a->logo, out, sizeof out);
+}
+
+/* The logo in its square; false when the app has none, so its mark stands in. */
+static bool draw_logo(struct ui_box b, const struct app *a)
+{
+    struct stat st;
+    int fd = *a->logo ? open(a->logo, O_RDONLY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    const uint8_t *logo = fd >= 0 && !fstat(fd, &st) && st.st_size == LOGO * LOGO ? mmap(nullptr, LOGO * LOGO, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+    if (fd >= 0) close(fd);
+    if (logo == MAP_FAILED) return false;
+    ui_image(b, logo, LOGO, LOGO), munmap((void *)logo, LOGO * LOGO);
+    return true;
+}
+
 /* One freedesktop desktop entry; the first file with an id wins, so a user's
  * copy overrides the system one. */
 static void read_app(const char *path, const char *id)
@@ -518,7 +549,7 @@ static void read_app(const char *path, const char *id)
     FILE *f = fopen(path, "re");
     if (!f) return;
     struct app a = {};
-    char line[640];
+    char line[640], icon[512] = "";
     bool entry = false, application = false, hidden = false;
     snprintf(a.id, sizeof a.id, "%s", id);
     while (fgets(line, sizeof line, f)) {
@@ -530,6 +561,10 @@ static void read_app(const char *path, const char *id)
         if (!strcmp(key, "Name")) snprintf(a.name, sizeof a.name, "%s", value);
         else if (!strcmp(key, "Exec")) snprintf(a.exec, sizeof a.exec, "%s", value);
         else if (!strcmp(key, "Comment")) snprintf(a.comment, sizeof a.comment, "%s", value);
+        else if (!strcmp(key, "Icon")) { /* a whole path, or a file beside the entry in the app's own folder */
+            const char *slash = *value == '/' ? nullptr : strrchr(path, '/');
+            snprintf(icon, sizeof icon, "%.*s%s", slash ? (int)(slash - path + 1) : 0, path, value);
+        }
         else if (!strcmp(key, "Categories")) a.terminal = strstr(value, "TerminalEmulator") != nullptr;
         else if (!strcmp(key, "X-ereaderOS-Warm")) a.warm = !strcmp(value, "true"); /* it keeps the warm-app protocol */
         else if (!strcmp(key, "MimeType")) snprintf(a.mime, sizeof a.mime, ";%s", value);
@@ -537,7 +572,9 @@ static void read_app(const char *path, const char *id)
         else if (!strcmp(key, "NoDisplay") || !strcmp(key, "Hidden")) hidden |= !strcmp(value, "true");
     }
     fclose(f);
-    if (application && !hidden && *a.name && *a.exec && app_count < sizeof apps / sizeof *apps) apps[app_count++] = a;
+    if (!application || hidden || !*a.name || !*a.exec || app_count >= sizeof apps / sizeof *apps) return;
+    if (*icon) logo_for(&a, icon);
+    apps[app_count++] = a;
 }
 
 static void read_apps_in(const char *dir, bool nested)
@@ -1602,7 +1639,9 @@ static void draw_block(char id, struct ui_box b)
         draw_heading(b.y, "Apps", true);
         for (size_t i = 0; i < app_count && i < 5; ++i) {
             struct ui_box a = app_box(b.y, i);
-            ui_text((struct ui_box){ a.x, a.y, a.w, 96 }, app_icon(&apps[i]), sz.large, UI_ICON, UI_CENTER, 0, 1);
+            int side = sz.large * 3 / 4; /* as tall as an icon's drawing, not its whole em */
+            if (!draw_logo((struct ui_box){ a.x + (a.w - side) / 2, a.y + (96 - side) / 2, side, side }, &apps[i]))
+                ui_text((struct ui_box){ a.x, a.y, a.w, 96 }, app_icon(&apps[i]), sz.large, UI_ICON, UI_CENTER, 0, 1);
             ui_text((struct ui_box){ a.x, a.y + 96, a.w, 48 }, apps[i].name, sz.caption, UI_REGULAR, UI_CENTER, 0x22, 1);
         }
         break;
@@ -1662,8 +1701,13 @@ static void draw_apps(void)
 {
     draw_title("Apps", nullptr, nullptr);
     if (app_page >= app_pages()) app_page = 0;
-    for (size_t k = 0, i = app_page * app_rows(); k < app_rows() && i < app_count; ++k, ++i)
-        draw_row(row((int)k), app_icon(&apps[i]), nullptr, apps[i].name, apps[i].comment, nullptr, true);
+    for (size_t k = 0, i = app_page * app_rows(); k < app_rows() && i < app_count; ++k, ++i) {
+        struct ui_box r = row((int)k);
+        draw_row(r, *apps[i].logo ? " " : app_icon(&apps[i]), nullptr, apps[i].name, apps[i].comment, nullptr, true); /* a logo takes the mark's place */
+        int side = sz.icon * 3 / 4; /* as tall as an icon's drawing, not its whole em */
+        if (*apps[i].logo && !draw_logo((struct ui_box){ M - 10 + (64 - side) / 2, r.y + (r.h - side) / 2, side, side }, &apps[i]))
+            ui_text((struct ui_box){ M - 10, r.y, 64, r.h }, app_icon(&apps[i]), sz.icon, UI_ICON, UI_CENTER, 0x22, 1);
+    }
     if (app_pages() > 1) draw_pages(app_page, app_pages());
     else ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, "Add an app: copy its folder with a .desktop file into apps",
                  sz.caption, UI_REGULAR, UI_CENTER, 0x77, 2);

@@ -17,7 +17,7 @@ all: ereaderos libereaderos.so ereaderos-update
 ereaderos: $(SOURCES) $(wildcard *.h)
 	$(CC) $(C23) -I$(FBINK)/include/fbink $(LDFLAGS) -o $@ $(SOURCES) $(FBINK)/lib/libfbink.a -lm
 
-# On its own, so only updates and Discover load OpenSSL: one program, two names.
+# On its own, so only updates and Discover load OpenSSL, and only it decodes pictures: one program, three names.
 ereaderos-update: ereaderos-update.c ereaderos-discover.c ereaderos-net.c ereaderos-system.c $(LIBRARY_SOURCES) $(wildcard *.h)
 	$(CC) $(C23) -idirafter $(FBINK)/include -idirafter $(STB) $(LDFLAGS) -o $@ ereaderos-update.c ereaderos-discover.c ereaderos-net.c ereaderos-system.c $(LIBRARY_SOURCES) -L$(FBINK)/lib -lssl -lcrypto -lm
 
@@ -29,7 +29,7 @@ install: all
 	for applet in $(APPLETS); do ln -sf ereaderos $(DESTDIR)/usr/bin/$$applet; done
 	install -D -m 0755 libereaderos.so $(DESTDIR)/usr/lib/ereaderos/libereaderos.so
 	install -D -m 0755 ereaderos-update $(DESTDIR)/usr/bin/ereaderos-update
-	ln -sf ereaderos-update $(DESTDIR)/usr/bin/ereaderos-discover
+	for name in discover gray; do ln -sf ereaderos-update $(DESTDIR)/usr/bin/ereaderos-$$name; done
 	install -D -m 0755 ereaderos-reader $(DESTDIR)/usr/bin/ereaderos-reader
 	install -D -m 0755 ereaderos-terminal $(DESTDIR)/usr/bin/ereaderos-terminal
 	for app in koreader terminal discover; do install -D -m 0644 $$app.desktop $(DESTDIR)/usr/share/applications/$$app.desktop; done
