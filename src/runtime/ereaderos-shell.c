@@ -2348,9 +2348,14 @@ static void delete_book(const struct item *it)
         snprintf(own, sizeof own, "%s/metadata.%s.lua%s", sidecar, ext, old ? ".old" : ""), (void)unlink(own);
         snprintf(own, sizeof own, "%s/%s.lua%s", sidecar, name, old ? ".old" : ""), (void)unlink(own);
     }
-    bool others = false; /* any book's settings left, under either name */
-    DIR *d = opendir(sidecar);
-    for (struct dirent *e; d && (e = readdir(d));) others |= strstr(e->d_name, ".lua") != nullptr;
+    /* The folder stays while another book of this name stands beside it: Book.pdf for Book.epub. */
+    char folder_path[4096];
+    size_t stem = (size_t)(ext - name - 1);
+    snprintf(folder_path, sizeof folder_path, "%.*s", (int)(name - path), path);
+    bool others = false;
+    DIR *d = opendir(*folder_path ? folder_path : ".");
+    for (struct dirent *e; d && (e = readdir(d));)
+        others |= !strncmp(e->d_name, name, stem) && e->d_name[stem] == '.' && strcmp(e->d_name, name) && format_of(e->d_name) != FORMATS;
     if (d) closedir(d);
     if (!others) (void)nftw(sidecar, forget, 8, FTW_DEPTH | FTW_PHYS);
 }
