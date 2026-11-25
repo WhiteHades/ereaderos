@@ -13,15 +13,18 @@ local function coverPath(file)
     return stem and stem .. ".sdr/ereaderos-cover-fill.gray"
 end
 
--- Fills the frame and crops the overflow evenly, as a printed cover is.
-function M.write(image, path, W, H)
+-- Fills the frame and crops the overflow evenly, as a printed cover is; or
+-- shows the whole picture, with paper beside it.
+function M.write(image, path, W, H, whole)
     local canvas, scaled = Blitbuffer.new(W, H, Blitbuffer.TYPE_BB8, nil, W)
     local ok, err = pcall(function()
-        local ratio = math.max(W / image:getWidth(), H / image:getHeight())
-        local w = math.max(W, math.ceil(image:getWidth() * ratio))
-        local h = math.max(H, math.ceil(image:getHeight() * ratio))
+        local ratio = (whole and math.min or math.max)(W / image:getWidth(), H / image:getHeight())
+        local w, h = math.floor(image:getWidth() * ratio + 0.5), math.floor(image:getHeight() * ratio + 0.5)
+        if not whole then w, h = math.max(W, w), math.max(H, h) end
+        local function half(n) return math.max(0, math.floor(n / 2)) end
         scaled = require("ui/renderimage"):scaleBlitBuffer(image, w, h, false)
-        canvas:blitFrom(scaled, 0, 0, math.floor((w - W) / 2), math.floor((h - H) / 2), W, H)
+        canvas:fill(Blitbuffer.COLOR_WHITE)
+        canvas:blitFrom(scaled, half(W - w), half(H - h), half(w - W), half(h - H), math.min(w, W), math.min(h, H))
         local temp = path .. ".tmp"
         local file = assert(io.open(temp, "wb"))
         file:write(ffi.string(canvas.data, W * H))
@@ -93,6 +96,22 @@ function M.all(library)
     end
     walk(library)
     M.pictures(1072, 1448)
+    M.sleep(os.getenv("EREADEROS_SLEEP_BOOK"), os.getenv("EREADEROS_SLEEP_STYLE"), 1072, 1448, Registry)
+end
+
+-- The cover of the book Home leads with, at the panel's size, for the sleep
+-- screen. The file that names it is written last, so it never names another's.
+function M.sleep(book, style, w, h, Registry)
+    if not book then return end
+    local image, mark = "/mnt/us/ereaderos/cover.gray", "/mnt/us/ereaderos/cover"
+    os.remove(mark)
+    os.remove(image)
+    local ok, doc = pcall(Registry.openDocument, Registry, book)
+    local cover = ok and doc and doc.getCoverPageImage and doc:getCoverPageImage()
+    if cover then M.write(cover, image, w, h, style == "1") end
+    if ok and doc then doc:close() end
+    local file = io.open(mark, "wb")
+    if file then file:write(style, " ", book); file:close() end
 end
 
 -- The owner's sleep pictures, each as a raw image of the whole panel with its
