@@ -3075,6 +3075,7 @@ static bool on_slide(struct ui_touch t)
     }
     if (t.gesture == UI_DRAG) {
         int up = t.y - t.to_y;
+        if (dock && !strip.opened && abs(t.to_x - t.x) < 40 && abs(t.to_y - t.y) < 40) return true; /* a press that drifts is still a press */
         if (!dock && up > 40) raise_dock(), strip.opened = true; /* rising raises it; a swipe along the strip turns */
         int slot = dock && t.to_y >= DOCK.y - 24 && t.to_y < DOCK.y + DOCK.h + 24 ? slot_at(t.to_x) : -1;
         if (slot == strip.under || !dock) return true;
@@ -3243,7 +3244,7 @@ static void prewarm(void)
 {
     static char tried[4096];
     const struct app *a = *current.path ? app_for(formats[current.format].mime) : nullptr;
-    if (!a || !a->warm || !strcmp(tried, current.path)) return;
+    if (!a || !a->warm || !current.opened || !strcmp(tried, current.path)) return; /* a suggestion is not opened unasked */
     snprintf(tried, sizeof tried, "%s", current.path);
     start(a, current.path);
     launching = false, *launch_file = '\0';
