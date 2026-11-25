@@ -463,13 +463,24 @@ static void power_open(void)
     watch(d.notice, TAG_NOTICE);
 }
 
-/* Whether a magnetic cover is closed, where one is wanted. */
+/* Whether a magnetic cover is closed, where one is wanted. A sensor counts once
+ * it was seen open: one that is stuck, or read the wrong way, changes nothing. */
 static bool cover_closed(void)
 {
+    static bool opened;
     unsigned long on = 0;
     char wanted[8];
+    if (d.cover < 0 || ioctl(d.cover, EVIOCGSW(sizeof on), &on) < 0) return false;
+    bool closed = on & 1UL << SW_LID;
+    opened |= !closed;
     if (!ereaderos_config_get("cover", wanted, sizeof wanted) && *wanted == '0') return false;
-    return d.cover >= 0 && ioctl(d.cover, EVIOCGSW(sizeof on), &on) >= 0 && on & 1UL << SW_LID;
+    return opened && closed;
+}
+
+/* The interface holds still while the sleep screen is up, so nothing draws over it. */
+static void hold_ui(bool still)
+{
+    if (d.child[UI].pid) kill(-d.child[UI].pid, still ? SIGSTOP : SIGCONT);
 }
 
 /* Blocks until the device wakes. The e-ink panel keeps the last frame, the
@@ -482,6 +493,7 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     const char *backlight = ereaderos_device()->light;
     (void)ereaderos_read_file(backlight, light, sizeof light);
     (void)ereaderos_write_file(backlight, "0");
+    hold_ui(true);
     if (ereaderos_sleep_screen(true) < 0) log_line("ereaderosd: sleep screen failed");
     if (d.wifi) wifi_power(false);
     sync();
@@ -513,6 +525,7 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     restore_display();
     if (d.wifi) wifi_power(true);
     if (ereaderos_sleep_screen(false) < 0) log_line("ereaderosd: screen restore failed");
+    hold_ui(false);
     long after = rtc_seconds();
     (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
     drain(d.key);
@@ -592,6 +605,7 @@ static void power_down(bool off)
     d.stopping = true;
     for (int i = 0; i < CHILDREN; ++i)
         if (d.child[i].pid) kill(-d.child[i].pid, SIGTERM);
+    hold_ui(false); /* a held one would not hear it */
     for (int waited = 0; waited < 30; ++waited) {
         bool alive = false;
         for (int i = 0; i < CHILDREN; ++i) alive |= d.child[i].pid != 0;
@@ -685,6 +699,7 @@ int ereaderos_daemon_main(int argc, char **argv)
     usb_start();
     d.cover = open_named_input(ereaderos_device()->cover);
     if (d.cover >= 0) watch(d.cover, TAG_COVER);
+    (void)cover_closed();
     d.key = open_named_input(ereaderos_device()->power_key);
     if (d.key >= 0) {
         (void)ioctl(d.key, EVIOCGRAB, 1);

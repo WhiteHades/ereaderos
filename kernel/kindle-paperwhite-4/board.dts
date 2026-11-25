@@ -1137,7 +1137,7 @@
 		cover-switch {
 			linux,input-type = <0x05>;
 			linux,code = <0x00>;
-			gpios = <0x30 0x0e 0x01>;
+			gpios = <0x30 0x0e 0x00>;
 			debounce-interval = <0x32>;
 			wakeup-source;
 		};
