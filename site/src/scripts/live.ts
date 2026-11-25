@@ -9,7 +9,8 @@ export const titles = ['Frankenstein', 'Dracula', 'Moby Dick', 'Mrs Dalloway', '
 const pagesOf = (name: string) => Object.keys(pictures).filter((p) => p.includes(`/${name}-`)).sort().map((p) => pictures[p]);
 const pages = names.map(pagesOf);
 const menu = pictures['../assets/live/pages/menu.avif'], terminal = pictures['../assets/live/pages/terminal.avif'];
-const W = 1072, H = 1448, CUE = 'This one is running. Try it.';
+const W = 1072, H = 1448, LINE = 1396, PLACES: Record<string, number> = { Library: 196, Files: 365, Home: 535, Apps: 704, Settings: 873 };
+const CUE = 'This one is running. Try it.';
 
 type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_reset' | 'live_books' | 'live_touch' | 'live_lift' | 'live_book' | 'live_open' | 'live_says' | 'live_page' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
 
@@ -111,9 +112,10 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     os!.live_back(r.book, r.page);
     flush();
   };
+  let said = '';
   const say = () => {
     const now = os && !off ? (reading ? (reading.book < 0 ? 'Terminal' : `Page ${reading.page + 1} of ${titles[reading.book]}`) : words(os.live_says())) : 'Off';
-    if (screen.dataset.says !== now) screen.dataset.says = now, screen.dispatchEvent(new CustomEvent('says', { detail: now }));
+    if (said !== now) said = now, screen.dispatchEvent(new CustomEvent('says', { detail: now }));
   };
   const words = (at: number) => { const m = new Uint8Array(os!.memory.buffer, at); return new TextDecoder().decode(m.subarray(0, m.indexOf(0))); };
   const after = () => {
@@ -212,9 +214,9 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     const n = Number(e.key);
     const keys: Record<string, () => void> = {
       ArrowRight: () => tap(300, 700, undefined, { x: 760, y: 700 }), ArrowLeft: () => tap(760, 700, undefined, { x: 300, y: 700 }),
-      ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => (os?.live_asleep() ? press() : reading ? leave() : tap(107, 1396)), p: press,
+      ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => (os?.live_asleep() ? press() : reading ? leave() : tap(PLACES.Home, LINE)), p: press,
     };
-    const act = n >= 1 && n <= 5 ? () => { if (!reading) tap((n - 0.5) * (W / 5), 1396); } : keys[e.key];
+    const act = n >= 1 && n <= 5 ? () => { if (!reading) tap(Object.values(PLACES)[n - 1], LINE); } : keys[e.key];
     if (!act) return;
     e.preventDefault();
     await start();
@@ -228,9 +230,9 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
 
   // Takes the running Kindle to one of its screens, the way a finger would.
   const ways: Record<string, number[][]> = {
-    Library: [[321, 1396]], List: [[321, 1396], [1000, 160]], Show: [[321, 1396], [113, 250]], Search: [[321, 1396], [205, 160]],
-    Book: [[321, 1396], [129, 420, 700]], Reading: [[215, 380]], 'Quick controls': [[536, 40]], 'Reading time': [[200, 1110], [200, 140]],
-    Files: [[536, 1396]], Apps: [[750, 1396]], Settings: [[965, 1396]], LocalSend: [[965, 1396], [322, 345]],
+    Library: [[PLACES.Library, LINE]], List: [[PLACES.Library, LINE], [1000, 160]], Show: [[PLACES.Library, LINE], [113, 250]], Search: [[PLACES.Library, LINE], [205, 160]],
+    Book: [[PLACES.Library, LINE], [129, 420, 700]], Reading: [[215, 380]], 'Quick controls': [[536, 40]], 'Reading time': [[200, 1110], [200, 140]],
+    Files: [[PLACES.Files, LINE]], Apps: [[PLACES.Apps, LINE]], Settings: [[PLACES.Settings, LINE]], LocalSend: [[PLACES.Settings, LINE], [322, 345]],
   };
   return {
     /** Opens a book by its number, for those who do not point. */

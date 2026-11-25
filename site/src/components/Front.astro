@@ -79,7 +79,7 @@ const facts = [
         <div class="glare"></div>
       </div></div>
       <p class="hint" role="status" data-hint></p>
-      <p class="unseen" role="status" data-says></p>
+      <p class="unseen" role="status" data-aloud></p>
       <ul class="unseen" aria-label="On the Kindle above" data-keys>
         {['Home', 'Library', 'Files', 'Apps', 'Settings'].map((name) => <li><button type="button" data-place={name}>Show {name}</button></li>)}
         {titles.map((title, i) => <li><button type="button" data-book={i}>Read {title}</button></li>)}
@@ -144,7 +144,7 @@ const facts = [
   const face = pick('[data-device]'), screen = pick('[data-screen]'), glare = pick('.glare'), hint = pick('[data-hint]');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const kindle = live(screen, pick<HTMLButtonElement>('[data-power]'), hint);
-  screen.addEventListener('says', (e) => { pick('[data-says]').textContent = (e as CustomEvent<string>).detail; });
+  screen.addEventListener('says', (e) => { pick('[data-aloud]').textContent = (e as CustomEvent<string>).detail; });
   pick('[data-keys]').addEventListener('click', (e) => {
     const { place, book } = (e.target as HTMLElement).dataset;
     if (place) void kindle.show(place);
