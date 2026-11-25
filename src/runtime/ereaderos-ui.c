@@ -261,17 +261,28 @@ int ui_input_open(void)
 
 /* Drops what the panel queued and starts again from its slots as they are now: after a sleep, a touch
  * that began before it is not continued. */
+static int touch_fd = -1;
+static bool dropped;
+static void resync(void);
+
 void ui_input_forget(int fd)
 {
     struct input_event old[64];
     while (read(fd, old, sizeof old) > 0) {}
+    touch_fd = fd, dropped = false;
+    resync();
+}
+
+/* The slots as the panel holds them now: which fingers are down, and where slot 0 stands. */
+static void resync(void)
+{
     struct input_absinfo slot;
     struct { uint32_t code; int32_t value[16]; } x = { .code = ABS_MT_POSITION_X }, y = { .code = ABS_MT_POSITION_Y },
         id = { .code = ABS_MT_TRACKING_ID };
     touch = (typeof(touch)){};
-    if (ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &slot) || ioctl(fd, EVIOCGMTSLOTS(sizeof x), &x) < 0 || ioctl(fd, EVIOCGMTSLOTS(sizeof y), &y) < 0) return;
+    if (ioctl(touch_fd, EVIOCGABS(ABS_MT_SLOT), &slot) || ioctl(touch_fd, EVIOCGMTSLOTS(sizeof x), &x) < 0 || ioctl(touch_fd, EVIOCGMTSLOTS(sizeof y), &y) < 0) return;
     touch.slot = slot.value, touch.x = x.value[0], touch.y = y.value[0];
-    if (ioctl(fd, EVIOCGMTSLOTS(sizeof id), &id) >= 0) /* only the slots the panel has */
+    if (ioctl(touch_fd, EVIOCGMTSLOTS(sizeof id), &id) >= 0) /* only the slots the panel has */
         for (int i = 1; i <= slot.maximum && i < 16; ++i) if (id.value[i] >= 0) touch.others |= (uint16_t)(1u << i);
 }
 
@@ -281,6 +292,11 @@ void ui_input_forget(int fd)
  * report after the contact begins. */
 bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
 {
+    /* After a lost queue, events up to the next report are partial; then the slots are read again. */
+    if (dropped) {
+        if (e->type == EV_SYN && e->code == SYN_REPORT) dropped = false, resync();
+        return false;
+    }
     if (e->type == EV_ABS) {
         if (e->code == ABS_MT_SLOT) touch.slot = e->value;
         else if (touch.slot) { /* other fingers, kept until each lifts */
@@ -297,7 +313,7 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
     if (e->type != EV_SYN) return false;
     if (e->code == SYN_DROPPED) {
         bool held = touch.down && touch.lifted;
-        touch.down = touch.up = touch.lifted = false;
+        touch.down = touch.up = touch.lifted = false, dropped = true;
         *out = (struct ui_touch){};
         return held;
     }

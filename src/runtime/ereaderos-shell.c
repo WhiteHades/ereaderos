@@ -2061,6 +2061,8 @@ static int slider_level(int x)
  * remembered when the finger lifts. A slide that goes up or down first is the sheet's own; it, a second
  * finger, a lost touch or the sheet closing meanwhile put the remembered level back. */
 static struct { bool on, decided, upright; int kept, shown; } glide;
+/* The strip: a press on the bottom bar, owned from its first report, and the place it is over. */
+static struct { bool owned; int under; } strip = { .under = -1 };
 /* A slide that will not end as it began (a prompt over quick controls, a sleep, the shell stopping) leaves the light as kept. */
 static void glide_stop(void)
 {
@@ -2451,7 +2453,8 @@ static void read_receive(void)
     if (n == 1) snprintf(receive_note, sizeof receive_note, "%s wants to send %s.", sender, first);
     else snprintf(receive_note, sizeof receive_note, "%s wants to send %d files, starting with %s.", sender, n, first);
     glide_stop();
-    sheet = false;
+    strip = (typeof(strip)){ false, -1 }; /* a release under the question picks nothing */
+    sheet = dock = false;
     dialog = ASK_RECEIVE;
 }
 
@@ -2999,7 +3002,7 @@ static void go_to(int slot, bool held)
     char reply[16];
     if (slot < 0) return;
     if (slot == FIRST_PLACE + tab_place(HOME) && book_home() && tab == HOME && details < 0 && !panel && !stats_open && !held) slot = THE_BOOK;
-    if (slot == THE_BOOK) { if (*current.path) open_path(current.path, current.format, nullptr); return; }
+    if (slot == THE_BOOK) { if (*current.path) dock = false, open_path(current.path, current.format, nullptr); return; }
     enum tab next = slot == SEEK ? LIBRARY_TAB : tab_at(slot - FIRST_PLACE);
     if (next == LIBRARY_TAB && tab == LIBRARY_TAB) shelf = ALL;
     tab = next;
@@ -3027,7 +3030,6 @@ static void raise_dock(void)
 
 /* The strip: press, slide to a place and let go. It owns a contact from the first report, so the place is
  * where the finger lifts inside the raised bar, whatever was reported on the way. */
-static struct { bool owned; int under; } strip = { .under = -1 };
 static bool on_slide(struct ui_touch t)
 {
     if (t.gesture == UI_LIFT) {
@@ -3090,9 +3092,14 @@ static bool on_glide(struct ui_touch t)
 /* Back from a sleep: a touch that began before it is forgotten, with what it had started. */
 static void woke(int input)
 {
+    bool lit = glide.on && sheet, marked = strip.under >= 0 && dock;
     glide_stop();
     strip = (typeof(strip)){ false, -1 };
     if (drag.over) drag.over = nullptr, draw(sheet ? OPEN_SHEET : SCREEN);
+    else {
+        if (lit) draw(SHEET); /* the slider back at the kept level */
+        if (marked) draw_dock(), (void)ui_show(DOCK, UI_FAST);
+    }
     ui_input_forget(input);
 }
 
