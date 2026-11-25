@@ -1087,38 +1087,31 @@ static void draw_files(void)
     draw_pager();
 }
 
-/* Up to four books for each shelf on Home: recent ones after the current
- * book, and the newest that were never opened. */
-static size_t home_shelves(size_t *opened_n, uint32_t fresh[5])
+/* Home: its title, the current book's large cover, then the recent books, four
+ * to a page. They are the ones opened before it, then the newest never opened.
+ * The current book is the last opened one that is not finished, else the newest. */
+static constexpr struct ui_box HERO = { M, BAR + HEAD + 16, UI_W - 2 * M, HERO_H };
+static constexpr int SHELF_Y = BAR + HEAD + 16 + HERO_H + 64, SHELF = 4, RECENT = 4 * SHELF;
+static constexpr struct ui_box RECENT_AREA = { 0, SHELF_Y + LABEL_H, UI_W, NAV - SHELF_Y - LABEL_H };
+static struct ui_box recent_box; /* the label, as drawn */
+static size_t recent_page;
+
+static size_t recent_books(uint32_t out[RECENT], uint32_t *lead)
 {
-    size_t fresh_n = 0;
-    *opened_n = 0;
-    for (size_t i = 0; i < list.shown && opened(&list.items[list.view[i]]); ++i) ++*opened_n;
+    size_t opened_n = 0, fresh_n = 0, n = 0, at_n = 0;
+    uint32_t fresh[RECENT + 1];
+    while (opened_n < list.shown && opened(&list.items[list.view[opened_n]])) ++opened_n;
     for (size_t i = 0; i < list.count; ++i) {
         const struct item *it = &list.items[i];
         if (opened(it)) continue;
-        size_t at_n = fresh_n < 5 ? fresh_n++ : 5;
-        while (at_n > 0 && list.items[fresh[at_n - 1]].added < it->added) { if (at_n < 5) fresh[at_n] = fresh[at_n - 1]; --at_n; }
-        if (at_n < 5) fresh[at_n] = (uint32_t)i;
+        size_t k = fresh_n < RECENT + 1 ? fresh_n++ : RECENT + 1;
+        while (k > 0 && list.items[fresh[k - 1]].added < it->added) { if (k <= RECENT) fresh[k] = fresh[k - 1]; --k; }
+        if (k <= RECENT) fresh[k] = (uint32_t)i;
     }
-    return fresh_n;
-}
-
-/* Home: its title, the current book's large cover, then one shelf of recent
- * books: the ones opened before it, then the newest never opened. The current
- * book is the last opened one that is not finished, else the newest one. */
-static constexpr struct ui_box HERO = { M, BAR + HEAD + 16, UI_W - 2 * M, HERO_H };
-static constexpr int SHELF_Y = BAR + HEAD + 16 + HERO_H + 64;
-
-static size_t recent_books(uint32_t out[4], uint32_t *lead)
-{
-    size_t opened_n, n = 0, at_n = 0;
-    uint32_t fresh[5];
-    size_t fresh_n = home_shelves(&opened_n, fresh);
     while (at_n < opened_n && list.items[list.view[at_n]].finished) ++at_n;
     *lead = at_n < opened_n ? list.view[at_n] : fresh_n ? fresh[0] : list.view[0];
-    for (size_t i = 0; i < opened_n && n < 4; ++i) if (list.view[i] != *lead) out[n++] = list.view[i];
-    for (size_t i = 0; i < fresh_n && n < 4; ++i) if (fresh[i] != *lead) out[n++] = fresh[i];
+    for (size_t i = 0; i < opened_n && n < RECENT; ++i) if (list.view[i] != *lead) out[n++] = list.view[i];
+    for (size_t i = 0; i < fresh_n && n < RECENT; ++i) if (fresh[i] != *lead) out[n++] = fresh[i];
     return n;
 }
 
@@ -1193,8 +1186,8 @@ static void draw_home(void)
                 sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
         return;
     }
-    uint32_t books[4], lead;
-    size_t n = recent_books(books, &lead);
+    uint32_t books[RECENT], lead;
+    size_t n = recent_books(books, &lead), pages = (n + SHELF - 1) / SHELF;
     const struct item *b = &list.items[lead];
     char done[16];
     int x = M + HERO_W + 40, w = UI_W - M - x, y = HERO.y, bottom = HERO.y + HERO_H;
@@ -1210,8 +1203,12 @@ static void draw_home(void)
     draw_progress((struct ui_box){ x, bottom - 112, w * 3 / 4, 8 }, b);
     ui_text((struct ui_box){ x, bottom - 124 - sz.caption * 3 / 2, w, sz.caption * 3 / 2 }, done, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1);
     if (!n) return;
-    ui_text((struct ui_box){ M, SHELF_Y, w, LABEL_H }, "Recent books", sz.title, UI_REGULAR, UI_LEFT, 0, 1);
-    for (size_t i = 0; i < n; ++i) draw_book(cover_box(SHELF_Y + LABEL_H + 8, i), &list.items[books[i]]);
+    int lw = ui_text((struct ui_box){ M, SHELF_Y, w, LABEL_H }, "Recent books", sz.title, UI_REGULAR, UI_LEFT, 0, 1).w;
+    ui_text((struct ui_box){ M + lw + 12, SHELF_Y, 40, LABEL_H }, UI_NEXT, sz.body, UI_ICON, UI_LEFT, 0x22, 1);
+    recent_box = (struct ui_box){ M - 16, SHELF_Y - 8, lw + 80, LABEL_H + 8 };
+    if (recent_page >= pages) recent_page = 0;
+    for (size_t i = recent_page * SHELF; i < n && i < (recent_page + 1) * SHELF; ++i) draw_book(cover_box(SHELF_Y + LABEL_H + 8, i % SHELF), &list.items[books[i]]);
+    draw_pages(recent_page, pages);
 }
 
 static const char *app_icon(const struct app *a)
@@ -1867,6 +1864,7 @@ static void open_book(const struct item *it, const struct app *a)
     if (!a) a = app_for(formats[it->format].mime);
     if (!a) return;
     busy("Opening…");
+    recent_page = 0; /* it leads Home now */
     snprintf(session_book.path, sizeof session_book.path, "%s", at(it->path));
     session_book.started = time(nullptr);
     clock_gettime(CLOCK_MONOTONIC, &session_book.t0);
@@ -2104,7 +2102,7 @@ static bool turn(struct ui_touch t, size_t *now, size_t all)
     if (more && (t.gesture == UI_LEFT_SWIPE || press_icon(t, NEXT))) ++*now;
     else if (*now && (t.gesture == UI_RIGHT_SWIPE || press_icon(t, PREVIOUS))) --*now;
     else return t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE;
-    draw(BODY_AREA);
+    draw(now == &recent_page ? RECENT_AREA : BODY_AREA);
     return true;
 }
 static bool on_pages(struct ui_touch t) { return turn(t, &page, pages()); }
@@ -2298,12 +2296,14 @@ static void on_home(struct ui_touch t)
 {
     if (today_box.w && press(t, today_box)) { stats_open = true; draw(BODY_AREA); return; }
     if (!list.shown) return;
-    uint32_t books[4], lead;
+    uint32_t books[RECENT], lead;
     size_t n = recent_books(books, &lead);
+    if (turn(t, &recent_page, (n + SHELF - 1) / SHELF)) return;
+    if (n && press(t, recent_box)) { tab = LIBRARY_TAB, shelf = ALL, order = BY_RECENT, page = 0; load(); draw(BELOW); return; }
     if (hold_cover(t, HERO, M, HERO.y, HERO_W, HERO_H)) { show_details(lead); return; }
     if (press_cover(t, HERO, M, HERO.y, HERO_W, HERO_H)) { open_book(&list.items[lead], nullptr); return; }
-    for (size_t i = 0; i < n; ++i) {
-        struct ui_box b = cover_box(SHELF_Y + LABEL_H + 8, i);
+    for (size_t i = recent_page * SHELF; i < n && i < (recent_page + 1) * SHELF; ++i) {
+        struct ui_box b = cover_box(SHELF_Y + LABEL_H + 8, i % SHELF);
         if (hold_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { show_details(books[i]); return; }
         if (press_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { open_book(&list.items[books[i]], nullptr); return; }
     }
@@ -2334,7 +2334,7 @@ static void on_touch(struct ui_touch t)
         tab = (enum tab)next;
         draw_nav();
         bool moved = next == last || (ui_show(tab_box(last), UI_SETTLE) >= 0 && ui_show(tab_box(next), UI_SETTLE) >= 0);
-        page = 0;
+        page = recent_page = 0;
         details = -1;
         stats_open = false;
         panel = NO_PANEL;
@@ -2373,7 +2373,7 @@ static void start_covers(void)
     char book[4096] = "", style[12];
     if (setting("sleep_cover", 1) == 1 && cover_style() != COVER_FRAMED && tab != FILES) {
         enum tab now = tab;
-        uint32_t shelf_books[4], lead;
+        uint32_t shelf_books[RECENT], lead;
         tab = HOME, refine_for_tab();
         if (list.shown) (void)recent_books(shelf_books, &lead), snprintf(book, sizeof book, "%s", at(list.items[lead].path));
         tab = now, refine_for_tab();
@@ -2635,7 +2635,7 @@ int ereaderos_sleep_screen(bool show)
         ui_fill(SCREEN, 255);
         int choice = setting("sleep_cover", 1);
         char picture[320] = "";
-        uint32_t shelf_books[4], lead;
+        uint32_t shelf_books[RECENT], lead;
         if (choice == 2) (void)pictures_wait(picture);
         if (choice == 2 && draw_whole(picture, UI_W, UI_H)) goto shown;
         bool cover = list.shown && choice;
