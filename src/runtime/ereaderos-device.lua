@@ -146,7 +146,7 @@ function M.home(Menu)
         if M.prewarming then -- opened hidden: the book is ready, so it waits stopped for the first tap
             M.prewarming = false
             require("ui/uimanager"):nextTick(M.park)
-        end
+        elseif ui.document then M.reading(ui.document.file) end
         -- The class's handler as it is now: KOReader swaps in a filtered one while touch input is off, and
         -- then the edge is not ours either. The edge is read each time, as the screen may have turned.
         ui.onGesture = function(widget, ev, ...)
@@ -172,6 +172,13 @@ local function C()
     pcall(ffi.cdef, "int getpgid(int pid); int setpriority(int which, unsigned int who, int prio);")
     return ffi.C
 end
+-- One line in the kernel log when a book can be read: what the simulator's stories wait for, and a
+-- trace on any Kindle. Never while hidden.
+function M.reading(file)
+    local f = io.open("/dev/kmsg", "w")
+    if f then f:write("ereaderos: reading ", (file or ""):match("[^/]*$") or "", "\n") f:close() end
+end
+
 -- Once: while away, nothing reaches the screen the shell has.
 function M.hold(UIManager)
     if M.held then return end
@@ -248,6 +255,7 @@ function M.resumed()
         else
             UIManager:broadcastEvent(Event:new("ReadingResumed"))
             if shown ~= reading then UIManager:setDirty("all", "full") end -- the shell showed this very page already
+            if reading then M.reading(reading) end
         end
     end)
 end
