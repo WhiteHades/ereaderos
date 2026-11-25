@@ -269,6 +269,12 @@ int EXPORT(live_touch)(int kind, int x, int y, double ms)
     }
     return launching;
 }
+/* A finger that stayed still lifts what is under it. */
+void EXPORT(live_lift)(double ms)
+{
+    struct ui_touch touched;
+    if (!asleep && !launching && !ui_input_lift((int64_t)(ms * 1000), &touched)) on_touch(touched);
+}
 /* The book that was opened, or -1 for the terminal. */
 int EXPORT(live_books)(void) { return BOOKS; }
 int EXPORT(live_book)(void) { return book_of(launch_argv[1]); }

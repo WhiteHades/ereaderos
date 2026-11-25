@@ -74,6 +74,7 @@ static struct edges inside(struct edges e)
     if (e.y0 < 0) e.y0 = 0;
     if (e.x1 > page_w) e.x1 = page_w;
     if (e.y1 > page_h) e.y1 = page_h;
+    if (e.y1 > at_page((float)clip)) e.y1 = at_page((float)clip);
     return e;
 }
 

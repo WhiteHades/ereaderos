@@ -10,7 +10,7 @@ const pages = names.map(pagesOf);
 const menu = pictures['../assets/live/pages/menu.avif'], terminal = pictures['../assets/live/pages/terminal.avif'];
 const W = 1072, H = 1448, CUE = 'This one is running. Try it.';
 
-type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_books' | 'live_touch' | 'live_book' | 'live_page' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
+type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_books' | 'live_touch' | 'live_lift' | 'live_book' | 'live_page' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
 
 export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLElement) {
   const canvas = screen.querySelector('canvas')!;
@@ -128,7 +128,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   document.addEventListener('visibilitychange', () => { if (!document.hidden && os) tick(); });
 
   // ---- touch ----
-  let down: { x: number; y: number; t: number } | null = null;
+  let down: { x: number; y: number; t: number } | null = null, held = false, lift = 0;
   const at = (e: PointerEvent) => {
     const r = screen.getBoundingClientRect();
     return { x: Math.round(Math.max(0, Math.min(W - 1, ((e.clientX - r.left) / r.width) * W))), y: Math.round(Math.max(0, Math.min(H - 1, ((e.clientY - r.top) / r.height) * H))), t: e.timeStamp };
@@ -148,7 +148,8 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     if (!os || off) return;
     if (os.live_asleep()) { press(); return; }
     if (reading) { read(from, { x, y }); return; }
-    os.live_touch(0, from.x, from.y, since);
+    if (!held) os.live_touch(0, from.x, from.y, since);
+    held = false;
     const started = os.live_touch(2, x, y, t);
     after();
     if (!started) return;
@@ -159,18 +160,35 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   screen.addEventListener('pointerdown', (e) => {
     if (!e.isPrimary || e.button) return;
     void start();
-    down = at(e);
+    const from = down = at(e);
     screen.setPointerCapture(e.pointerId);
+    clearTimeout(lift);
+    lift = window.setTimeout(() => { // still for half a second: lifted, to be dragged
+      if (!os || off || reading || down !== from || os.live_asleep()) return;
+      held = true;
+      os.live_touch(0, from.x, from.y, from.t);
+      os.live_lift(from.t + 510);
+      flush();
+    }, 500);
   });
+  screen.addEventListener('pointermove', (e) => {
+    if (!down || !e.isPrimary) return;
+    const to = at(e);
+    if (held) { os!.live_touch(1, to.x, to.y, to.t); flush(); }
+    else if (Math.hypot(to.x - down.x, to.y - down.y) > 40) clearTimeout(lift);
+  });
+  screen.addEventListener('touchmove', (e) => { if (held) e.preventDefault(); }, { passive: false });
+  screen.addEventListener('contextmenu', (e) => e.preventDefault());
   screen.addEventListener('pointerup', async (e) => {
     const from = down;
+    clearTimeout(lift);
     down = null;
     if (!from || !e.isPrimary) return;
     const to = at(e);
     if (!os) await start(); // the first touch may come before the program
     try { tap(to.x, to.y, to.t, from, from.t); } catch { again(); } // a program that failed starts over
   });
-  screen.addEventListener('pointercancel', () => { down = null; });
+  screen.addEventListener('pointercancel', () => { clearTimeout(lift); if (held) { os?.live_touch(3, 0, 0, performance.now()); flush(); } down = null; held = false; });
   screen.addEventListener('keydown', async (e) => {
     const n = Number(e.key);
     const keys: Record<string, () => void> = {
