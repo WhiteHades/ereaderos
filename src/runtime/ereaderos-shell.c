@@ -2841,8 +2841,9 @@ static void on_shelf(struct ui_touch t, int y, size_t k)
     size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, *now = &shelves.page[k];
     struct ui_box label = { M - 16, y - 4, UI_W / 2, LABEL_H + 8 };
     bool more = *now + 1 < pages;
-    if (more && (t.gesture == UI_LEFT_SWIPE || (pages > 1 && press_icon(t, shelf_turn(y, true))))) ++*now;
-    else if (*now && (t.gesture == UI_RIGHT_SWIPE || (pages > 1 && press_icon(t, shelf_turn(y, false))))) --*now;
+    bool arrows = pages > 1 && y + LABEL_H + 56 < NAV; /* only where draw_shelf drew them */
+    if (more && (t.gesture == UI_LEFT_SWIPE || (arrows && press_icon(t, shelf_turn(y, true))))) ++*now;
+    else if (*now && (t.gesture == UI_RIGHT_SWIPE || (arrows && press_icon(t, shelf_turn(y, false))))) --*now;
     else {
         for (size_t i = *now * SHELF; i < shelves.n[k] && i < (*now + 1) * SHELF; ++i) {
             struct ui_box b = shelf_box(y, i % SHELF);
@@ -2867,7 +2868,7 @@ static void on_home(struct ui_touch t)
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
     /* A tap on what is cut off turns to it, but its heading, arrows and all, is whole and
      * works at once; a hold on a heading arranges them. */
-    if (b.y + b.h > NAV && touch && t.y >= b.y + LABEL_H + 4) { home_scroll(true); return; }
+    if (b.y + b.h > NAV && touch && (id == 'c' || t.y >= b.y + LABEL_H + 4)) { home_scroll(true); return; } /* the cover has no heading */
     if (id != 'c' && id != '+' && t.gesture == UI_HOLD && t.y < b.y + LABEL_H) { arrange(); return; }
     switch (id) {
     case 'c':
@@ -3050,7 +3051,8 @@ static void on_touch(struct ui_touch t)
     bool on_line = !typing() && t.y >= NAV, slide = on_line && (t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE);
     if (dock && touch) {
         dock = false;
-        if (ui_inside(DOCK, t.x, t.y) && slot_at(t.x) >= 0) { go_to(slot_at(t.x), false); return; } /* an empty end only lowers the bar */
+        int slot = slot_at(t.x); /* an empty end, as with no book, only lowers the bar */
+        if (ui_inside(DOCK, t.x, t.y) && slot >= 0 && (slot != THE_BOOK || *current.path)) { go_to(slot, false); return; }
         draw(BELOW);
         return;
     }
