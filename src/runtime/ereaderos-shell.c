@@ -3052,7 +3052,7 @@ static void raise_dock(void)
 {
     dock = true;
     draw_dock();
-    (void)ui_show(DOCK, UI_CLEAN);
+    (void)ui_show(DOCK, UI_SETTLE); /* not awaited: the finger goes on sliding */
 }
 
 /* The strip: press, slide to a place and let go. It owns a contact from the first report, so the place is
@@ -3392,10 +3392,10 @@ int ereaderos_home_main(int, char **)
             int top = UI_H, bottom = -1;
             for (int y = 0; y < UI_H; ++y)
                 if (memcmp(px + (size_t)y * (bytes / UI_H), home_shown + (size_t)y * (bytes / UI_H), UI_W)) top = y < top ? y : top, bottom = y;
-            if (bottom >= top) (void)ui_show((struct ui_box){ 0, top, UI_W, bottom - top + 1 }, UI_CLEAN);
+            if (bottom >= top) (void)ui_show((struct ui_box){ 0, top, UI_W, bottom - top + 1 }, UI_SETTLE); /* not awaited: touch comes first */
             free(home_shown), home_shown = nullptr;
         }
-        if (*left) page_keep(left, inverted);
+        bool keep = *left; /* the page the app left, stored once Home is idle: touch comes first */
         start_covers();
         prewarm();
         while (!launching) {
@@ -3405,6 +3405,7 @@ int ereaderos_home_main(int, char **)
                                   { wpa_events, POLLIN, 0 }, { run_watch, POLLIN, 0 }, { update.fd, POLLIN, 0 } };
             /* Until wpa_supplicant answers after Wi-Fi turns on, look again each second. */
             int wait = wifi_on() && wpa_events < 0 && next_minute() > 1000 ? 1000 : next_minute();
+            if (keep && wait > 120) wait = 120;
             struct ui_touch lift;
             struct timespec at_now;
             clock_gettime(CLOCK_REALTIME, &at_now);
@@ -3480,6 +3481,7 @@ int ereaderos_home_main(int, char **)
                 if (books && lists_books()) { load(); draw(BELOW); start_covers(); }
                 continue;
             }
+            if (!ready && keep) { keep = false, page_keep(left, inverted); continue; }
             if (!ready) {
                 if (*recovered) continue; /* the recovery screen has no status bar to keep current */
                 char before[sizeof status_text];
@@ -3498,6 +3500,7 @@ int ereaderos_home_main(int, char **)
                 if (grab_input(), ui_input_feed(&events[i], &t)) on_touch(t);
             }
         }
+        if (keep) page_keep(left, inverted); /* a tap came before Home was ever idle */
         close(input);
         size_t shown_bytes;
         uint8_t *shown = ui_pixels(&shown_bytes);
