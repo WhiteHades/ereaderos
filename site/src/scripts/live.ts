@@ -10,7 +10,7 @@ const pages = names.map(pagesOf);
 const menu = pictures['../assets/live/pages/menu.avif'], terminal = pictures['../assets/live/pages/terminal.avif'];
 const W = 1072, H = 1448, CUE = 'This one is running. Try it.';
 
-type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_books' | 'live_touch' | 'live_book' | 'live_page' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
+type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_books' | 'live_touch' | 'live_book' | 'live_page' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
 
 export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLElement) {
   const canvas = screen.querySelector('canvas')!;
@@ -23,11 +23,12 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   // ---- drawing ----
   const size = () => {
     const w = Math.max(1, Math.round(screen.clientWidth * devicePixelRatio));
-    return w > W * 0.8 ? [W, H] : [w, Math.round((w * H) / W)]; // near its own size the panel is shown as it is
+    const at = Math.min(w, W * 1.5); // drawn at the page's own pixels
+    return [at, Math.round((at * H) / W)];
   };
   const flush = () => {
     if (!os) return;
-    if (pictured) { pictured = false; image = null; os.live_size(canvas.width, canvas.height); } // a picture covered the panel
+    if (pictured) { pictured = false; os.live_whole(); } // a picture covered the panel
     const n = os.live_changed(os.live_boxes());
     if (n) {
       const boxes = new Int32Array(os.memory.buffer, os.live_boxes(), n * 4), at = os.live_pixels();

@@ -297,7 +297,15 @@ void EXPORT(live_tick)(void)
 }
 int EXPORT(live_light)(void) { return ereaderos_light_get(); }
 int EXPORT(live_dark)(void) { return ereaderos_dark(); }
-void EXPORT(live_size)(int width, int height) { panel_size(width, height); }
+void EXPORT(live_size)(int width, int height)
+{
+    bool slept = asleep;
+    sleep_page(false);
+    panel_size(width, height);
+    if (!launching) draw(SCREEN);
+    sleep_page(slept);
+}
+void EXPORT(live_whole)(void) { panel_whole(); }
 int EXPORT(live_changed)(int32_t (*boxes)[4]) { return panel_changed(boxes); }
 const uint32_t *EXPORT(live_pixels)(void) { return panel_pixels(); }
 int32_t (*EXPORT(live_boxes)(void))[4] { static int32_t boxes[8][4]; return boxes; }
