@@ -3,11 +3,13 @@
 -- positions from the kernel, and power and Wi-Fi through ereaderosd, which owns
 -- them. prepare() runs before KOReader picks its device, install() after.
 local M = {}
+
 local ffi = require("ffi")
 local native
 
 function M.prepare()
     package.loaded["ereaderos"] = true
+    package.loaded["ereaderos-device"] = M -- one instance for the patches that call back here
     ffi.cdef[[
         int ereaderos_light_get(void); int ereaderos_light_set(int level);
         bool ereaderos_dark(void); int ereaderos_config_set(const char *key, const char *value);
@@ -42,6 +44,7 @@ local function seed(input)
 end
 
 function M.install(Device)
+    M.prewarm()
     -- Night mode is one setting. The reader starts as the system is, a change
     -- here changes it there, and a scheduled change arrives with the next touch,
     -- when the screen draws anyway.
@@ -71,7 +74,14 @@ function M.install(Device)
         reset(self)
         seed(self)
     end
+    -- The shell wakes a warm reader through the panel: F6, which nothing on the panel sends.
+    local key = input.handleKeyBoardEv
+    input.handleKeyBoardEv = function(self, ev)
+        if ev.code ~= 64 then return key(self, ev) end -- KEY_F6
+        if ev.value == 1 then self:resetState() M.resumed() end
+    end
     input.handleTouchEv = function(self, ev)
+        if M.away then return end -- the rest of the move that went Home, read before the shell took the panel
         -- After lost events the contacts are unknown.
         if ev.type == C.EV_SYN and ev.code == C.SYN_DROPPED then return self:resetState() end
         follow()
@@ -113,25 +123,118 @@ function M.home(Menu)
         if listen then listen(self, ...) end
         local ui = self.ui
         if not ui or ui.ereaderos_home then return end
-        local edge, gesture, leaving = require("device").screen:getHeight() * 15 / 16, ui.onGesture, false
+        local edge, gesture = require("device").screen:getHeight() * 15 / 16, ui.onGesture
         ui.ereaderos_home = true
         -- Said once, then out of the way: the first three books opened tell how to leave in one move.
         local told = G_reader_settings and G_reader_settings:readSetting("ereaderos_home_hint", 0) or 3
-        if ui.document and told < 3 then
+        if ui.document and told < 3 and not M.prewarming then
             G_reader_settings:saveSetting("ereaderos_home_hint", told + 1)
             local Notification = require("ui/widget/notification")
             require("ui/uimanager"):show(Notification:new{ text = "Swipe up from the bottom edge for Home", timeout = 4 })
         end
+        if M.prewarming then -- opened hidden: the book is ready, so it waits stopped for the first tap
+            M.prewarming = false
+            require("ui/uimanager"):nextTick(M.park)
+        end
         ui.onGesture = function(widget, ev, ...)
             local from = ev.ges == "pan" and ev.start_pos or ev.pos
             if (ev.ges == "swipe" or ev.ges == "pan") and ev.direction == "north" and from and from.y >= edge then
-                if not leaving then leaving = true self:exitOrRestart(function() require("ui/uimanager"):quit(88) end) end
+                if not M.leaving then M.leave(self) end
                 return true -- a drag reports many times; it leaves once
             end
             return gesture(widget, ev, ...)
         end
     end
     if Menu.onReaderReady == listen then Menu.onReaderReady = Menu.initGesListener end -- the reader sets its gestures on this event
+end
+
+-- Home. When the shell keeps apps warm (EREADEROS_WARM), this process says it left, and the shell shows
+-- Home at once; meanwhile, out of the daemon's sleep and wake in a group of its own, at the lowest
+-- priority and drawing nothing, it saves the book and every setting, pauses the reading time and stops
+-- itself. The shell resumes it at once for the next book. Otherwise KOReader closes.
+local function C()
+    require("ffi/posix_h")
+    pcall(ffi.cdef, "int getpgid(int pid); int setpriority(int which, unsigned int who, int prio);")
+    return ffi.C
+end
+-- Once: while away, nothing reaches the screen the shell has.
+function M.hold(UIManager)
+    if M.held then return end
+    M.held = true
+    local paint = UIManager._repaint
+    UIManager._repaint = function(self, ...) if not M.away then return paint(self, ...) end end
+end
+
+-- Opened hidden by the shell (EREADEROS_PREWARM): from the first module that can draw, nothing is drawn.
+-- UIManager is caught as it loads, since KOReader loads it only after its mirroring setup.
+function M.prewarm()
+    if os.getenv("EREADEROS_PREWARM") ~= "1" then return end
+    M.away, M.prewarming = true, true
+    local load = require
+    require = function(name, ...) -- luacheck: ignore
+        local module = load(name, ...)
+        if name == "ui/uimanager" then require = load M.hold(module) end
+        return module
+    end
+end
+
+-- The hidden book is ready: out of the daemon's sleep and wake, reading time paused, stopped until resumed.
+function M.park()
+    local c = C()
+    c.setpgid(0, 0)
+    require("ui/uimanager"):broadcastEvent(require("ui/event"):new("ReadingPaused"))
+    c.kill(c.getpid(), 19)
+end
+
+function M.leave(menu)
+    local UIManager, Event = require("ui/uimanager"), require("ui/event")
+    M.leaving = true
+    if os.getenv("EREADEROS_WARM") ~= "1" then return menu:exitOrRestart(function() UIManager:quit(88) end) end
+    if menu.onCloseReaderMenu then menu:onCloseReaderMenu() elseif menu.onCloseFileManagerMenu then menu:onCloseFileManagerMenu() end
+    M.hold(UIManager)
+    UIManager:nextTick(function()
+        local c, ui = C(), menu.ui
+        local mine = c.getpid()
+        c.setpgid(0, 0)
+        UIManager:forceRePaint() -- the closed menu off the page, which the shell keeps
+        M.away = true -- from here no touch is read and nothing is drawn
+        local page = io.open("/run/ereaderos/page", "w") -- the book on screen, whose page the shell keeps
+        if page then page:write(ui and ui.document and ui.document.file or "") page:close() end
+        local f = io.open("/run/ereaderos/left", "w")
+        if not f then M.away = false return UIManager:quit(88) end -- no way to say it: close as before
+        c.setpriority(0, 0, 19) -- the shell draws Home first
+        f:write(tostring(mine)) f:close()
+        UIManager:broadcastEvent(Event:new("ReadingPaused"))
+        if ui and ui.saveSettings then ui:saveSettings() end
+        if G_reader_settings then G_reader_settings:flush() end
+        c.kill(mine, 19) -- SIGSTOP: it goes on from here when the shell resumes it
+    end)
+end
+
+-- Back from Home: into the shell's group again, then the book asked for, or the same page drawn whole.
+function M.resumed()
+    local c, UIManager, Event = C(), require("ui/uimanager"), require("ui/event")
+    c.setpgid(0, c.getpgid(c.getppid()))
+    c.setpriority(0, 0, 0)
+    local f, want = io.open("/run/ereaderos/open"), ""
+    if f then want = f:read("*a") or "" f:close() os.remove("/run/ereaderos/open") end
+    M.leaving, M.away = false, want == ":close" -- one that closes stays out of sight
+    UIManager:nextTick(function()
+        local ReaderUI = require("apps/reader/readerui")
+        local reading = ReaderUI.instance and ReaderUI.instance.document and ReaderUI.instance.document.file
+        if want == ":close" then -- the shell ends it: a close as the menu's, which saves the book's layout too
+            local FileManager = require("apps/filemanager/filemanager")
+            local open = ReaderUI.instance or FileManager.instance
+            if open then open:onClose() end
+            return UIManager:quit(0)
+        end
+        if want ~= "" and want ~= reading then
+            if ReaderUI.instance then ReaderUI.instance:switchDocument(want, true) else ReaderUI:showReader(want) end
+        else
+            UIManager:broadcastEvent(Event:new("ReadingResumed"))
+            UIManager:setDirty("all", "full")
+        end
+    end)
 end
 
 return M

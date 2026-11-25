@@ -99,7 +99,7 @@ enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_F
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE };
 struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
-struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
+struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal, warm; };
 
 /* One list at a time (books or one folder); strings live in one growing arena,
  * and `view` holds the indices the current shelf, order and search show. */
@@ -152,7 +152,7 @@ static char recovered[64];
 static bool recovery_details;
 static constexpr struct ui_box GO_HOME = { 236, 1000, 600, 112 }, WHY = { 336, 1136, 400, 96 };
 static void answer_receive(bool yes) { (void)ereaderos_write_file(RECEIVE_ANSWER, yes ? "yes" : "no"); }
-static char *launch_argv[16];
+static char *launch_argv[16], launch_file[4096]; /* the program and the file it opens, for a warm app to take */
 
 static const char *at(uint32_t offset) { return list.text + offset; }
 
@@ -531,6 +531,7 @@ static void read_app(const char *path, const char *id)
         else if (!strcmp(key, "Exec")) snprintf(a.exec, sizeof a.exec, "%s", value);
         else if (!strcmp(key, "Comment")) snprintf(a.comment, sizeof a.comment, "%s", value);
         else if (!strcmp(key, "Categories")) a.terminal = strstr(value, "TerminalEmulator") != nullptr;
+        else if (!strcmp(key, "X-ereaderOS-Warm")) a.warm = !strcmp(value, "true"); /* it keeps the warm-app protocol */
         else if (!strcmp(key, "MimeType")) snprintf(a.mime, sizeof a.mime, ";%s", value);
         else if (!strcmp(key, "Type")) application = !strcmp(value, "Application");
         else if (!strcmp(key, "NoDisplay") || !strcmp(key, "Hidden")) hidden |= !strcmp(value, "true");
@@ -640,6 +641,7 @@ static void start(const struct app *a, const char *file)
         launch_argv[argc++] = strcpy(launch_text + used, file);
     launch_argv[argc] = nullptr;
     launching = argc > 0;
+    snprintf(launch_file, sizeof launch_file, "%s", file ? file : "");
 }
 /* Settings */
 
@@ -2252,8 +2254,10 @@ static void draw_recovery(void)
 
 /* A page that replaces another flashes, so nothing of the old one stays on the
  * panel; a change within a page does not, until the sixth. */
+static bool hushed; /* drawn, not shown: the screen's own picture is already up */
 static void show(struct ui_box area, bool turned)
 {
+    if (hushed) return;
     /* The bottom bar's words change quietly, beside the page's own refresh. */
     int top = dock ? DOCK.y : NAV;
     if (area.y > 0 && area.y + area.h > NAV && !typing()) (void)ui_show((struct ui_box){ 0, top, UI_W, UI_H - top }, UI_SETTLE), area.h = top - area.y;
@@ -3197,6 +3201,19 @@ static void start_covers(void)
     if (pid > 0 && (cover_job = (int)syscall(434 /* pidfd_open */, pid, 0)) < 0) (void)waitpid(pid, nullptr, 0);
 }
 
+/* Once Home shows, the book being read opens hidden in its app, so the first tap after a start resumes it.
+ * Once a book a shell: an app that fails on it is not started again and again. */
+static void prewarm(void)
+{
+    static char tried[4096];
+    const struct app *a = *current.path ? app_for(formats[current.format].mime) : nullptr;
+    if (!a || !a->warm || !strcmp(tried, current.path)) return;
+    snprintf(tried, sizeof tried, "%s", current.path);
+    start(a, current.path);
+    launching = false, *launch_file = '\0';
+    ereaderos_app_prewarm(launch_argv);
+}
+
 /* Milliseconds to the next minute, when the clock and battery redraw. */
 static int next_minute(void)
 {
@@ -3211,6 +3228,92 @@ static bool picture_page(void) { return tab == SETTINGS && settings_page == SLEE
 /* A list that a new book changes, while nothing covers it. */
 static bool lists_books(void) { return !sheet && !panel && !dialog && details < 0 && !searching && tab != SETTINGS && tab != APPS; }
 
+/* The page an app left, kept beside its book and shown the moment the book opens again, while the app
+ * starts or resumes and draws the same page itself. The panel's 16 grays, two pixels a byte, run-length
+ * coded (PackBits): a page of text is tens of kilobytes. The first byte says the app had the panel
+ * inverting (KOReader's night mode), so the page comes back as it looked. */
+constexpr size_t PAGE_PIXELS = (size_t)UI_W * UI_H;
+static void page_name(const char *book, char out[4128])
+{
+    snprintf(out, 4128, "%.*s.sdr/ereaderos-page.gray", (int)(extension(book) - book - 1), book);
+}
+
+/* The page, two pixels a byte, taken from the screen before Home covers it; kept once Home shows. */
+static uint8_t *page_taken;
+static void page_take(void)
+{
+    size_t bytes;
+    const uint8_t *px = ui_pixels(&bytes);
+    size_t stride = bytes / UI_H;
+    uint8_t row[UI_W];
+    if (!(page_taken = malloc(PAGE_PIXELS / 2))) return;
+    for (size_t y = 0; y < UI_H; ++y) { /* the screen is uncached: one burst a row, then bytes from the cache */
+        memcpy(row, px + y * stride, UI_W);
+        for (size_t x = 0; x < UI_W; x += 2) page_taken[(y * UI_W + x) / 2] = (uint8_t)((row[x] & 0xf0) | row[x + 1] >> 4);
+    }
+}
+
+static void page_keep(const char *book, bool inverted)
+{
+    char path[4128], fresh[4140];
+    size_t n = PAGE_PIXELS / 2, o = 1;
+    uint8_t *in = page_taken, *out = in ? malloc(n + n / 128 + 2) : nullptr;
+    page_taken = nullptr;
+    page_name(book, path);
+    *strrchr(path, '/') = '\0';
+    bool room = in && out && !access(path, W_OK); /* KOReader made the book's folder when it opened it */
+    for (size_t i = 0; room && i < n;) {
+        size_t run = 1;
+        while (i + run < n && run < 128 && in[i + run] == in[i]) ++run;
+        if (run >= 3) { out[o++] = (uint8_t)(257 - run), out[o++] = in[i], i += run; continue; }
+        size_t start = i, lit = 0;
+        while (i < n && lit < 128 && !(i + 2 < n && in[i] == in[i + 1] && in[i] == in[i + 2])) ++i, ++lit;
+        out[o++] = (uint8_t)(lit - 1), memcpy(out + o, in + start, lit), o += lit;
+    }
+    if (room) {
+        out[0] = inverted;
+        page_name(book, path);
+        snprintf(fresh, sizeof fresh, "%s.new", path);
+        int fd = open(fresh, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        bool written = fd >= 0 && write(fd, out, o) == (ssize_t)o;
+        if (fd >= 0 && (close(fd) || !written || rename(fresh, path))) (void)unlink(fresh);
+    }
+    free(in), free(out);
+}
+
+static bool page_show(const char *book)
+{
+    char path[4128];
+    struct stat st;
+    page_name(book, path);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    size_t n = PAGE_PIXELS / 2, bytes, o = 0, i = 1;
+    uint8_t *in = fd >= 0 && !fstat(fd, &st) && st.st_size > 1 && st.st_size <= (off_t)(n + n / 128 + 2) ? malloc((size_t)st.st_size) : nullptr;
+    uint8_t *packed = in && read(fd, in, (size_t)st.st_size) == st.st_size ? malloc(n) : nullptr;
+    if (fd >= 0) close(fd);
+    while (packed && i < (size_t)st.st_size && o < n) {
+        int c = (int8_t)in[i++];
+        size_t k = c >= 0 ? (size_t)c + 1 : (size_t)(1 - c);
+        if (c == -128 || o + k > n || i + (c >= 0 ? k : 1) > (size_t)st.st_size) break;
+        if (c >= 0) memcpy(packed + o, in + i, k), i += k;
+        else memset(packed + o, in[i++], k);
+        o += k;
+    }
+    bool whole = packed && o == n;
+    if (whole) {
+        uint8_t *px = ui_pixels(&bytes), flip = in[0] ? 0xff : 0;
+        size_t stride = bytes / UI_H;
+        for (size_t y = 0; y < UI_H; ++y)
+            for (size_t x = 0; x < UI_W; x += 2) {
+                uint8_t two = packed[(y * UI_W + x) / 2];
+                px[y * stride + x] = (uint8_t)(((two >> 4) * 0x11) ^ flip), px[y * stride + x + 1] = (uint8_t)(((two & 15) * 0x11) ^ flip);
+            }
+        (void)ui_show(SCREEN, UI_SETTLE);
+    }
+    free(in), free(packed);
+    return whole;
+}
+
 int ereaderos_home_main(int, char **)
 {
     sigset_t stop;
@@ -3221,25 +3324,50 @@ int ereaderos_home_main(int, char **)
     sigaddset(&stop, SIGCONT); /* a wake: the daemon held the shell still while the Kindle slept */
     sigprocmask(SIG_BLOCK, &stop, nullptr);
     int signals = signalfd(-1, &stop, SFD_CLOEXEC);
+    ereaderos_warm_end(); /* one a shell before this one left */
     /* Books that arrive (LocalSend, a copy in Terminal) show up at once. */
     library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(library_watch, LIBRARY, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
     int run_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(run_watch, EREADEROS_RUN, IN_MOVED_TO | IN_DELETE);
     grid = setting("library_grid", 1);
+    uint8_t *home_shown = nullptr; /* the screen as it was when an app opened, put back at once when it returns there */
+    enum tab shown_tab = HOME;
     for (;;) {
         int input;
         apply_settings();
-        ui_own();
+        bool inverted = ui_own();
         if (signals < 0 || ui_open() < 0 || (input = ui_input_open()) < 0) return 125;
+        char left[4096] = "";
+        if (ereaderos_read_file(EREADEROS_RUN "/page", left, sizeof left) >= 0) (void)unlink(EREADEROS_RUN "/page");
+        else snprintf(left, sizeof left, "%s", launch_file); /* an app that does not say: the book it was given */
+        *launch_file = '\0';
+        size_t bytes;
+        uint8_t *px = ui_pixels(&bytes);
+        if (home_shown && shown_tab != tab) free(home_shown), home_shown = nullptr; /* it returns to another place */
+        bool aside = home_shown && *left && ui_show_aside(home_shown, UI_SETTLE); /* Home at once, over the page to keep */
+        if (*left) page_take();
+        if (home_shown) memcpy(px, home_shown, bytes), aside ? ui_show_back() : (void)ui_show(SCREEN, UI_SETTLE);
+        record_session(); /* the app's time, once Home is in sight */
         launching = sheet = searching = false;
         panel = NO_PANEL;
         if (ereaderos_read_file(EREADEROS_RECOVERED, recovered, sizeof recovered) < 0) *recovered = '\0';
         dialog = NO_DIALOG;
         details = -1;
         load();
+        hushed = home_shown;
         draw(SCREEN);
+        hushed = false;
+        if (home_shown) { /* only what changed while the app was open, quietly */
+            int top = UI_H, bottom = -1;
+            for (int y = 0; y < UI_H; ++y)
+                if (memcmp(px + (size_t)y * (bytes / UI_H), home_shown + (size_t)y * (bytes / UI_H), UI_W)) top = y < top ? y : top, bottom = y;
+            if (bottom >= top) (void)ui_show((struct ui_box){ 0, top, UI_W, bottom - top + 1 }, UI_CLEAN);
+            free(home_shown), home_shown = nullptr;
+        }
+        if (*left) page_keep(left, inverted);
         start_covers();
+        prewarm();
         while (!launching) {
             /* poll() skips a negative descriptor: no cover job, no entry. */
             wifi_listen();
@@ -3260,6 +3388,7 @@ int ereaderos_home_main(int, char **)
                 if (read(signals, &got, sizeof got) == (ssize_t)sizeof got && got.ssi_signo == SIGCONT) { woke(input); continue; }
                 glide_stop();
                 ui_close();
+                ereaderos_warm_end();
                 return 0;
             }
             if (cover_job >= 0 && p[2].revents) {
@@ -3340,10 +3469,13 @@ int ereaderos_home_main(int, char **)
             }
         }
         close(input);
+        size_t shown_bytes;
+        uint8_t *shown = ui_pixels(&shown_bytes);
+        if ((home_shown = malloc(shown_bytes))) memcpy(home_shown, shown, shown_bytes), shown_tab = tab;
+        if (*launch_file) (void)page_show(launch_file); /* without a kept page the app draws its own first */
         ui_close();
         /* KOReader's own "ereaderOS Home" in its menus ends with 88: Home, not the page left. */
-        if (ereaderos_app_run(launch_argv) == 88) tab = HOME, page = home_top = home_depth = 0, settings_page = TOP, stats_open = false;
-        record_session();
+        if (ereaderos_app_open(launch_argv, launch_file) == 88) tab = HOME, page = home_top = home_depth = 0, settings_page = TOP, stats_open = false;
         books_stale = stats_stale = true;
     }
 }

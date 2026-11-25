@@ -602,8 +602,10 @@ static void status(char *out, size_t size)
              d.watchdog >= 0 ? "owned" : "none", d.wifi ? "on" : "off");
 }
 
+/* A warm app has its own group, so the shell's signals miss it: it ends with the shell. */
 static void stop_ui(void)
 {
+    ereaderos_warm_end();
     if (d.child[UI].pid) kill(-d.child[UI].pid, SIGTERM);
 }
 
@@ -612,6 +614,7 @@ static void stop_ui(void)
 static void power_down(bool off)
 {
     d.stopping = true;
+    ereaderos_warm_end();
     for (int i = 0; i < CHILDREN; ++i)
         if (d.child[i].pid) kill(-d.child[i].pid, SIGTERM);
     hold_ui(false); /* a held one would not hear it */

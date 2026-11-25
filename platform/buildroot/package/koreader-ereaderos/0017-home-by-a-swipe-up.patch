@@ -4,7 +4,7 @@
      return true
  end
  
-+if package.loaded["ereaderos"] == true then dofile("/usr/share/ereaderos/ereaderos-device.lua").home(ReaderMenu) end
++if package.loaded["ereaderos"] == true then package.loaded["ereaderos-device"].home(ReaderMenu) end
  return ReaderMenu
 --- a/koreader/frontend/apps/filemanager/filemanagermenu.lua
 +++ b/koreader/frontend/apps/filemanager/filemanagermenu.lua
@@ -12,5 +12,5 @@
      return true
  end
  
-+if package.loaded["ereaderos"] == true then dofile("/usr/share/ereaderos/ereaderos-device.lua").home(FileManagerMenu) end
++if package.loaded["ereaderos"] == true then package.loaded["ereaderos-device"].home(FileManagerMenu) end
  return FileManagerMenu

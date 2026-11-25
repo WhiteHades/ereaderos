@@ -43,7 +43,7 @@
              show_parent = menu_container,
              not_shown = do_not_show,
 +            ereaderos_home_callback = package.loaded["ereaderos"] == true and function()
-+                self:exitOrRestart(function() UIManager:quit(88) end)
++                package.loaded["ereaderos-device"].leave(self)
 +            end or nil,
          }
      else
@@ -55,7 +55,7 @@
              show_parent = menu_container,
              not_shown = do_not_show,
 +            ereaderos_home_callback = package.loaded["ereaderos"] == true and function()
-+                self:exitOrRestart(function() UIManager:quit(88) end)
++                package.loaded["ereaderos-device"].leave(self)
 +            end or nil,
          }
      else
