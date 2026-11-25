@@ -895,13 +895,13 @@ static void draw_status(void)
     struct tm tm;
     if (localtime_r(&now, &tm) && tm.tm_year >= 124) strftime(clock, sizeof clock, setting("clock_12", 0) ? "%-I:%M" : "%H:%M", &tm);
     if (known) snprintf(battery, sizeof battery, "%d%%", b.percent);
-    static const char *const cells[] = { UI_BATTERY_0, UI_BATTERY_1, UI_BATTERY_2, UI_BATTERY_3 };
-    int level = known ? (b.percent + 16) / 33 : 0;
+    char cell[] = UI_BATTERY_0;
+    cell[2] = (char)(cell[2] + (known ? (b.percent + 5) / 10 : 0));
     snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, b.charging, *wifi_ssid != '\0');
     ui_fill(STATUS, 255);
     ui_text((struct ui_box){ M, 0, 240, BAR }, clock, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, sheet ? UI_UP : UI_DOWN, sz.caption, UI_ICON, UI_CENTER, 0x88, 1);
-    int x = ui_text((struct ui_box){ UI_W - M - 64, 0, 64, BAR }, cells[level > 3 ? 3 : level], 56, UI_ICON, UI_RIGHT, 0, 1).x;
+    int x = ui_text((struct ui_box){ UI_W - M - 64, 0, 64, BAR }, cell, 56, UI_ICON, UI_RIGHT, 0, 1).x;
     if (b.charging) x = ui_text((struct ui_box){ x - 44, 0, 40, BAR }, UI_BOLT, sz.body, UI_ICON, UI_RIGHT, 0, 1).x;
     x = ui_text((struct ui_box){ x - 160, 0, 148, BAR }, battery, sz.body, UI_REGULAR, UI_RIGHT, 0, 1).x;
     if (*wifi_ssid) ui_text((struct ui_box){ x - 72, 0, 56, BAR }, UI_WIFI, sz.body, UI_ICON, UI_RIGHT, 0, 1);

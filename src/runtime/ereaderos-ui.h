@@ -19,11 +19,9 @@ enum ui_wave : uint8_t { UI_FAST, UI_SETTLE, UI_CLEAN, UI_FLASH };
 enum ui_gesture : uint8_t { UI_NONE, UI_TAP, UI_HOLD, UI_LEFT_SWIPE, UI_RIGHT_SWIPE, UI_DOWN_SWIPE, UI_UP_SWIPE };
 struct ui_touch { enum ui_gesture gesture; int x, y; };
 
-/* Outline icons from Lucide (ISC), one 12 KB font of only these glyphs:
- *   pyftsubset lucide.ttf --unicodes=<these code points> --drop-tables+=GSUB,GPOS,GDEF --no-hinting
- * then every outline moved down 170 units and the line metrics of Noto Sans:
- * FBInk sets one baseline for all its fonts, so this centres an icon on the
- * digits and letters beside it, as measured on the panel. */
+/* The icons are drawn for ereaderOS: tools/icons makes this font of only these
+ * glyphs, with the line metrics of Noto Sans, so an icon is centred on the
+ * digits and letters beside it. */
 /* The ereaderOS mark: an e whose crossbar runs on like a line of text. */
 #define UI_LOGO "\uf000"
 /* The mascot: the mark with eyes, for the moments the system speaks for itself. */
@@ -56,11 +54,8 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 #define UI_WIFI "\ue1ae"
 #define UI_LOCK "\ue10b"
 #define UI_SHIFT "\ue1e4"
-/* Empty, low, medium and full. */
-#define UI_BATTERY_0 "\ue053"
-#define UI_BATTERY_1 "\ue056"
-#define UI_BATTERY_2 "\ue057"
-#define UI_BATTERY_3 "\ue055"
+/* A battery's level in tenths, from this one, empty, to the tenth after it, full. */
+#define UI_BATTERY_0 "\uf010"
 
 int ui_open(void);
 /* No app has the screen: a reader that crashed in night mode left the panel inverting. */
