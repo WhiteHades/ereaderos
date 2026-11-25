@@ -7,6 +7,7 @@
 #include "ereaderos-books.h"
 #include "ereaderos-ui.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -78,8 +79,8 @@ enum shelf : uint8_t { ALL, READING, NEW, FINISHED, NOTED, COLLECTION };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
 enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE };
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
-/* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, and its notes. */
-enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES };
+/* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
+enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE };
 struct item { uint32_t path, title, detail, series; float part; int16_t progress; uint16_t notes; enum kind kind; uint8_t format; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
 
@@ -520,6 +521,40 @@ static int zone_minutes(void)
 }
 static bool night_shown;
 
+/* What the owner moves by holding and dragging. Each thing is a letter; an order
+ * is its letters, first to last, and a capital one is put away. The shell's own
+ * order holds until one is saved, and a new version's things join at the end. */
+static struct layout { const char *key, *own; char now[12]; } layouts[] = {
+    { "home", "crwqnfkA", "" }, { "tabs", "hlfas", "" }, { "controls", "wntzs", "" },
+};
+enum { BLOCKS, TAB_ORDER, CONTROLS };
+
+static void layouts_read(void)
+{
+    for (size_t i = 0; i < sizeof layouts / sizeof *layouts; ++i) {
+        struct layout *o = &layouts[i];
+        char saved[32] = "";
+        size_t n = 0;
+        if (ereaderos_config_get(o->key, saved, sizeof saved)) *saved = '\0';
+        for (int own = 0; own < 2; ++own)
+            for (const char *c = own ? o->own : saved; *c; ++c)
+                if (isalpha((unsigned char)*c) && (strchr(o->own, tolower(*c)) || strchr(o->own, toupper(*c))) &&
+                    !memchr(o->now, tolower(*c), n) && !memchr(o->now, toupper(*c), n)) o->now[n++] = i == BLOCKS ? *c : (char)tolower(*c);
+        o->now[n] = '\0';
+    }
+}
+
+/* Takes the thing at `from` to before the one at `to`. */
+static void layout_move(struct layout *o, size_t from, size_t to)
+{
+    char c = o->now[from];
+    memmove(o->now + from, o->now + from + 1, strlen(o->now + from));
+    if (to > from) --to;
+    memmove(o->now + to + 1, o->now + to, strlen(o->now + to) + 1);
+    o->now[to] = c;
+    (void)ereaderos_config_set(o->key, o->now);
+}
+
 /* Interface size, night mode and the time zone, read from the shared config. */
 static void apply_settings(void)
 {
@@ -528,6 +563,7 @@ static void apply_settings(void)
     sz = (typeof(sz)){ 26 * scale[i] / 100, 32 * scale[i] / 100, 38 * scale[i] / 100, 46 * scale[i] / 100,
                        56 * scale[i] / 100, ROW * scale[i] / 100, 36 * icons[i] / 100, 46 * icons[i] / 100, 62 * icons[i] / 100 };
     ui_contrast(setting("contrast", 0));
+    layouts_read();
     int offset = zone_minutes();
     char tz[24];
     if (offset) snprintf(tz, sizeof tz, "<%+03d%02d>%s%d:%02d", offset / 60, abs(offset % 60), offset > 0 ? "-" : "", abs(offset) / 60, abs(offset) % 60);
@@ -837,8 +873,12 @@ static struct ui_box shrink(struct ui_box b, int dx, int dy) { return (struct ui
 static struct ui_box cover_box(int y, size_t i) { return (struct ui_box){ M + (int)(i % 4) * COLUMN, y, COVER_W, SHELF_H }; }
 static struct ui_box cell(size_t i) { return cover_box(LIST_Y + 32 + (int)(i / 4) * (SHELF_H + 56), i); }
 /* Quick controls: four round toggles under the light slider. */
+static enum tab tab_at(int i) { return (enum tab)(strchr("hlfas", layouts[TAB_ORDER].now[i]) - "hlfas"); }
+static int tab_place(enum tab t) { int i = 0; while (tab_at(i) != t) ++i; return i; }
 static struct ui_box tab_box(int i) { return (struct ui_box){ i * TAB, NAV, TAB, UI_H - NAV }; }
 static struct ui_box toggle_box(int i) { return (struct ui_box){ M + i * (UI_W - 2 * M) / 5, BAR + 16, (UI_W - 2 * M) / 5, 184 }; }
+static int control_at(int i) { return (int)(strchr("wntzs", layouts[CONTROLS].now[i]) - "wntzs"); }
+static int control_place(int c) { int i = 0; while (control_at(i) != c) ++i; return i; }
 static struct ui_box toggle_face(int i) { struct ui_box b = toggle_box(i); return (struct ui_box){ b.x + b.w / 2 - 52, b.y + 8, 104, 104 }; }
 
 /* Drawing */
@@ -915,8 +955,8 @@ static void draw_nav(void)
     ui_fill((struct ui_box){ M, NAV, UI_W - 2 * M, 2 }, 0xcc);
     for (int i = 0; i < TABS; ++i) {
         struct ui_box b = { M + i * (UI_W - 2 * M - TILE) / (TABS - 1), NAV + 4, TILE, UI_H - NAV - 4 };
-        if (i == tab) ui_fill((struct ui_box){ b.x, NAV, b.w, 4 }, 0);
-        ui_text(b, icons[i], sz.large, UI_ICON, UI_CENTER, 0, 1);
+        if (tab_at(i) == tab) ui_fill((struct ui_box){ b.x, NAV, b.w, 4 }, 0);
+        ui_text(b, icons[tab_at(i)], sz.large, UI_ICON, UI_CENTER, 0, 1);
     }
 }
 
@@ -1034,7 +1074,7 @@ static void draw_library(void)
                 sz.body, UI_REGULAR, UI_LEFT, *query ? 0 : 0x77, 1);
         ui_text(DONE, "Done", sz.body, UI_BOLD, UI_CENTER, 0, 1);
     } else {
-        static const char *const orders[] = { "Recent", "Title", "Author" };
+        static const char *const layouts[] = { "Recent", "Title", "Author" };
         draw_title("Library", nullptr);
         ui_text(VIEW, grid ? UI_LIST : UI_APPS, sz.icon, UI_ICON, UI_CENTER, 0, 1);
         ui_round(FIELD, RADIUS, 0xee);
@@ -1042,7 +1082,7 @@ static void draw_library(void)
         ui_text((struct ui_box){ FIELD.x + 88, FIELD.y, FIELD.w - 112, FIELD.h }, "Search books", sz.body, UI_REGULAR, UI_LEFT, 0x77, 1);
         int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M - 56, FILTER.h }, shelf_label(), sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
         ui_text((struct ui_box){ M + w + 12, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
-        ui_text((struct ui_box){ SORT.x, SORT.y, SORT.w - M - 52, SORT.h }, orders[order], sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
+        ui_text((struct ui_box){ SORT.x, SORT.y, SORT.w - M - 52, SORT.h }, layouts[order], sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
         ui_text((struct ui_box){ UI_W - M - 56, SORT.y, 56, SORT.h }, UI_DOWN, sz.small, UI_ICON, UI_RIGHT, 0, 1);
     }
     size_t first = page * per_page();
@@ -1088,32 +1128,43 @@ static void draw_files(void)
     draw_pager();
 }
 
-/* Home: its title, the current book's large cover, then the recent books, four
- * to a page. They are the ones opened before it, then the newest never opened.
- * The current book is the last opened one that is not finished, else the newest. */
-static constexpr struct ui_box HERO = { M, BAR + HEAD + 16, UI_W - 2 * M, HERO_H };
-static constexpr int SHELF_Y = BAR + HEAD + 16 + HERO_H + 64, SHELF = 4, RECENT = 4 * SHELF;
-static constexpr struct ui_box RECENT_AREA = { 0, SHELF_Y + LABEL_H, UI_W, NAV - SHELF_Y - LABEL_H };
-static struct ui_box recent_box; /* the label, as drawn */
-static size_t recent_page;
+/* Home is a column of blocks in the owner's order, turned a screen at a time.
+ * A block with nothing to show takes no room. The current book is the last
+ * opened one that is not finished, else the newest; the shelves hold the rest. */
+enum { SHELF = 4, SHELF_MAX = 4 * SHELF };
+enum { RECENT_SHELF, NEW_SHELF, NEAR_SHELF, SHELVES };
+static const char *const shelf_titles[] = { "Recent books", "New books", "Nearly finished" };
+static struct { uint32_t lead, books[SHELVES][SHELF_MAX]; size_t n[SHELVES], page[SHELVES]; } home;
+static struct { char id; struct ui_box box; } blocks[10];  /* as drawn, to the edge of the bottom bar */
+static size_t block_count, home_blocks, home_top, home_back[10], home_depth;
 
-static size_t recent_books(uint32_t out[RECENT], uint32_t *lead)
+static bool block_shown(char id) { return strchr(layouts[BLOCKS].now, id) != nullptr; }
+
+static void home_fill(void)
 {
-    size_t opened_n = 0, fresh_n = 0, n = 0, at_n = 0;
-    uint32_t fresh[RECENT + 1];
+    size_t opened_n = 0, fresh_n = 0, at_n = 0;
+    uint32_t fresh[SHELF_MAX + 1];
     while (opened_n < list.shown && opened(&list.items[list.view[opened_n]])) ++opened_n;
     for (size_t i = 0; i < list.count; ++i) {
         const struct item *it = &list.items[i];
         if (opened(it)) continue;
-        size_t k = fresh_n < RECENT + 1 ? fresh_n++ : RECENT + 1;
-        while (k > 0 && list.items[fresh[k - 1]].added < it->added) { if (k <= RECENT) fresh[k] = fresh[k - 1]; --k; }
-        if (k <= RECENT) fresh[k] = (uint32_t)i;
+        size_t k = fresh_n < SHELF_MAX + 1 ? fresh_n++ : SHELF_MAX + 1;
+        while (k > 0 && list.items[fresh[k - 1]].added < it->added) { if (k <= SHELF_MAX) fresh[k] = fresh[k - 1]; --k; }
+        if (k <= SHELF_MAX) fresh[k] = (uint32_t)i;
     }
     while (at_n < opened_n && list.items[list.view[at_n]].finished) ++at_n;
-    *lead = at_n < opened_n ? list.view[at_n] : fresh_n ? fresh[0] : list.view[0];
-    for (size_t i = 0; i < opened_n && n < RECENT; ++i) if (list.view[i] != *lead) out[n++] = list.view[i];
-    for (size_t i = 0; i < fresh_n && n < RECENT; ++i) if (fresh[i] != *lead) out[n++] = fresh[i];
-    return n;
+    home.lead = at_n < opened_n ? list.view[at_n] : fresh_n ? fresh[0] : list.shown ? list.view[0] : 0;
+    memset(home.n, 0, sizeof home.n);
+    for (size_t i = 0; i < opened_n; ++i) {
+        uint32_t b = list.view[i];
+        if (b == home.lead) continue;
+        if (home.n[RECENT_SHELF] < SHELF_MAX) home.books[RECENT_SHELF][home.n[RECENT_SHELF]++] = b;
+        if (home.n[NEAR_SHELF] < SHELF_MAX && list.items[b].progress >= 7500 && !list.items[b].finished) home.books[NEAR_SHELF][home.n[NEAR_SHELF]++] = b;
+    }
+    /* New books have their own shelf, or follow the recent ones without it. */
+    size_t into = block_shown('n') ? NEW_SHELF : RECENT_SHELF;
+    for (size_t i = 0; i < fresh_n && home.n[into] < SHELF_MAX; ++i) if (fresh[i] != home.lead) home.books[into][home.n[into]++] = fresh[i];
+    for (size_t i = 0; i < SHELVES; ++i) if (home.page[i] * SHELF >= home.n[i]) home.page[i] = 0;
 }
 
 /* Today's reading time stands beside Home's title and opens the Reading page. */
@@ -1132,6 +1183,25 @@ static void draw_today(void)
     ui_text((struct ui_box){ UI_W - M - 56, BAR, 56, HEAD }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x33, 1);
 }
 
+/* The last seven days as bars, today's dark, over the first letters of the days. */
+static void draw_week(int top, int height)
+{
+    long most = 60;
+    for (int d = 0; d < 7; ++d) if (stats.days[d] > most) most = stats.days[d];
+    static const char letters[] = "SMTWTFS";
+    time_t now = time(nullptr);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    int slot = (UI_W - 2 * M) / 7;
+    for (int d = 0; d < 7; ++d) {
+        int h = (int)(stats.days[d] * height / most), x = M + d * slot + slot / 4;
+        ui_fill((struct ui_box){ x, top + height - 2, slot / 2, 2 }, 0xcc);
+        if (h > 4) ui_round((struct ui_box){ x, top + height - h, slot / 2, h }, 8, d == 6 ? 0 : 0x77);
+        ui_text((struct ui_box){ M + d * slot, top + height + 8, slot, 48 }, (char[2]){ letters[(tm.tm_wday + 1 + d) % 7], 0 },
+                sz.caption, d == 6 ? UI_BOLD : UI_REGULAR, UI_CENTER, d == 6 ? 0 : 0x55, 1);
+    }
+}
+
 /* The Reading page: today large, the last seven days as bars, the totals,
  * and the books read most this month. It counts any reader app's time. */
 static void draw_stats(void)
@@ -1142,20 +1212,8 @@ static void draw_stats(void)
     duration_text(stats.today, text);
     ui_text((struct ui_box){ M, BAR + HEAD, UI_W - 2 * M, 80 }, text, sz.display, UI_REGULAR, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ M, BAR + HEAD + 80, UI_W - 2 * M, 48 }, "today", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
-    long most = 60;
-    for (int d = 0; d < 7; ++d) if (stats.days[d] > most) most = stats.days[d];
-    static const char letters[] = "SMTWTFS";
-    time_t now = time(nullptr);
-    struct tm tm;
-    localtime_r(&now, &tm);
-    int top = BAR + HEAD + 152, height = 200, slot = (UI_W - 2 * M) / 7;
-    for (int d = 0; d < 7; ++d) {
-        int h = (int)(stats.days[d] * height / most), x = M + d * slot + slot / 4;
-        ui_fill((struct ui_box){ x, top + height - 2, slot / 2, 2 }, 0xcc);
-        if (h > 4) ui_round((struct ui_box){ x, top + height - h, slot / 2, h }, 8, d == 6 ? 0 : 0x77);
-        ui_text((struct ui_box){ M + d * slot, top + height + 8, slot, 48 }, (char[2]){ letters[(tm.tm_wday + 1 + d) % 7], 0 },
-                sz.caption, d == 6 ? UI_BOLD : UI_REGULAR, UI_CENTER, d == 6 ? 0 : 0x55, 1);
-    }
+    int top = BAR + HEAD + 152, height = 200;
+    draw_week(top, height);
     struct { const char *name; long seconds; } rows[] = { { "This week", stats.week }, { "This month", stats.month }, { "All time", stats.all } };
     int y = top + height + 64;
     for (size_t i = 0; i < 3; ++i, y += 96) {
@@ -1176,40 +1234,158 @@ static void draw_stats(void)
     }
 }
 
-static void draw_home(void)
+/* A shelf's arrows stand at the end of its heading. */
+static struct ui_box shelf_arrow(int y, bool next) { return (struct ui_box){ UI_W - M - (next ? 72 : 168) + 12, y, 72, LABEL_H }; }
+
+static void draw_heading(int y, const char *title, bool opens)
 {
-    draw_title("Home", nullptr);
-    draw_today();
-    if (!list.shown) {
-        ui_text((struct ui_box){ 0, 300, UI_W, 232 }, UI_MASCOT, 208, UI_ICON, UI_CENTER, 0x11, 1);
-        ui_text((struct ui_box){ M, 520, UI_W - 2 * M, 64 }, "No books yet", sz.headline, UI_BOLD, UI_CENTER, 0, 1);
-        ui_text((struct ui_box){ 136, 600, 800, 100 }, "Send a book with LocalSend, or copy it into the documents folder.",
-                sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
-        return;
-    }
-    uint32_t books[RECENT], lead;
-    size_t n = recent_books(books, &lead), pages = (n + SHELF - 1) / SHELF;
-    const struct item *b = &list.items[lead];
+    int w = ui_text((struct ui_box){ M, y, UI_W - 2 * M - 220, LABEL_H }, title, sz.title, UI_REGULAR, UI_LEFT, 0, 1).w;
+    if (opens) ui_text((struct ui_box){ M + w + 12, y, 56, LABEL_H }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0x22, 1);
+}
+
+static void draw_reading(struct ui_box r)
+{
+    const struct item *b = &list.items[home.lead];
     char done[16];
-    int x = M + HERO_W + 40, w = UI_W - M - x, y = HERO.y, bottom = HERO.y + HERO_H;
+    int x = M + HERO_W + 40, w = UI_W - M - x, bottom = r.y + r.h;
     progress_text(b, done);
-    draw_cover((struct ui_box){ M, y, HERO_W, HERO_H }, at(b->path), at(b->title));
+    draw_cover((struct ui_box){ M, r.y, HERO_W, HERO_H }, at(b->path), at(b->title));
     /* Title and author hang from the cover's top; progress and the action
      * stand on its bottom, so the two groups never meet. */
-    struct ui_box title = ui_text((struct ui_box){ x, y + 8, w, sz.title * 4 }, at(b->title), sz.title, UI_BOLD, UI_LEFT, 0, 3);
+    struct ui_box title = ui_text((struct ui_box){ x, r.y + 8, w, sz.title * 4 }, at(b->title), sz.title, UI_BOLD, UI_LEFT, 0, 3);
     ui_text((struct ui_box){ x, title.y + title.h + 12, w, sz.body * 3 / 2 }, at(b->detail), sz.body, UI_REGULAR, UI_LEFT, 0x55, 1);
     int cx = ui_text((struct ui_box){ x, bottom - 72, w - 48, 72 }, opened(b) && !b->finished ? "Continue reading" : "Open book",
                      sz.body, UI_REGULAR, UI_LEFT, 0x22, 1).w;
     ui_text((struct ui_box){ x + cx + 12, bottom - 72, 56, 72 }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0x22, 1);
     draw_progress((struct ui_box){ x, bottom - 112, w * 3 / 4, 8 }, b);
     ui_text((struct ui_box){ x, bottom - 124 - sz.caption * 3 / 2, w, sz.caption * 3 / 2 }, done, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1);
+}
+
+static void draw_shelf(int y, size_t k)
+{
+    size_t pages = (home.n[k] + SHELF - 1) / SHELF, now = home.page[k];
+    draw_heading(y, shelf_titles[k], true);
+    for (size_t i = now * SHELF; i < home.n[k] && i < (now + 1) * SHELF; ++i) {
+        struct ui_box b = cover_box(y + LABEL_H + 8, i % SHELF);
+        if (b.y + 48 < NAV) draw_book(b, &list.items[home.books[k][i]]);
+    }
+    if (pages < 2) return;
+    ui_text(shelf_arrow(y, false), UI_BACK, sz.small, UI_ICON, UI_CENTER, now ? 0 : 0xcc, 1);
+    ui_text(shelf_arrow(y, true), UI_NEXT, sz.small, UI_ICON, UI_CENTER, now + 1 < pages ? 0 : 0xcc, 1);
+}
+
+/* One highlight a day, from the books that have any: the book, or -1. */
+static int day_book(void)
+{
+    size_t n = 0, pick;
+    for (size_t i = 0; i < list.count; ++i) n += list.items[i].notes > 0;
+    if (!n) return -1;
+    pick = (size_t)day_of(time(nullptr)) % n;
+    for (size_t i = 0; i < list.count; ++i) if (list.items[i].notes > 0 && !pick--) return (int)i;
+    return -1;
+}
+
+static void draw_highlight(int y)
+{
+    const struct note *notes;
+    const struct item *it = &list.items[day_book()];
+    draw_heading(y, "From your highlights", true);
+    if (notes_load(at(it->path))) return;
+    size_t n = notes_list(&notes);
     if (!n) return;
-    int lw = ui_text((struct ui_box){ M, SHELF_Y, w, LABEL_H }, "Recent books", sz.title, UI_REGULAR, UI_LEFT, 0, 1).w;
-    ui_text((struct ui_box){ M + lw + 12, SHELF_Y, 56, LABEL_H }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0x22, 1);
-    recent_box = (struct ui_box){ M - 16, SHELF_Y - 8, lw + 80, LABEL_H + 8 };
-    if (recent_page >= pages) recent_page = 0;
-    for (size_t i = recent_page * SHELF; i < n && i < (recent_page + 1) * SHELF; ++i) draw_book(cover_box(SHELF_Y + LABEL_H + 8, i % SHELF), &list.items[books[i]]);
-    draw_pages(recent_page, pages);
+    int top = y + LABEL_H + 12, h = ui_text((struct ui_box){ M + 28, top, UI_W - 2 * M - 28, sz.body * 9 / 2 },
+        notes[(size_t)day_of(time(nullptr)) / 7 % n].text, sz.body, UI_REGULAR, UI_LEFT, 0, 4).h;
+    ui_round((struct ui_box){ M, top, 6, h }, 3, 0x99);
+    ui_text((struct ui_box){ M + 28, top + h + 8, UI_W - 2 * M - 28, sz.caption * 3 / 2 }, at(it->title), sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+}
+
+constexpr int BLOCK_ROW = 96, BLOCK_GAP = 56, APP_H = 152;
+static struct ui_box app_box(int y, size_t i) { return (struct ui_box){ M + (int)i * (UI_W - 2 * M) / 5, y + LABEL_H + 8, (UI_W - 2 * M) / 5, APP_H }; }
+
+static int block_height(char id)
+{
+    size_t collections = collections_count();
+    switch (id) {
+    case 'c': return HERO_H;
+    case 'r': return home.n[RECENT_SHELF] ? LABEL_H + 8 + SHELF_H : 0;
+    case 'n': return home.n[NEW_SHELF] ? LABEL_H + 8 + SHELF_H : 0;
+    case 'f': return home.n[NEAR_SHELF] ? LABEL_H + 8 + SHELF_H : 0;
+    case 'w': return stats.all ? LABEL_H + 8 + 160 + 56 : 0;
+    case 'q': return day_book() >= 0 ? LABEL_H + 20 + sz.body * 9 / 2 + sz.caption * 3 / 2 : 0;
+    case 'k': return collections ? LABEL_H + (int)(collections < 4 ? collections : 4) * BLOCK_ROW : 0;
+    case 'a': return app_count ? LABEL_H + 8 + APP_H : 0;
+    case '+': return BLOCK_ROW;
+    default: return 0;
+    }
+}
+
+static const char *app_icon(const struct app *a);
+static void draw_block(char id, struct ui_box b)
+{
+    char count[16];
+    switch (id) {
+    case 'c': draw_reading(b); break;
+    case 'r': draw_shelf(b.y, RECENT_SHELF); break;
+    case 'n': draw_shelf(b.y, NEW_SHELF); break;
+    case 'f': draw_shelf(b.y, NEAR_SHELF); break;
+    case 'w': draw_heading(b.y, "This week", true); draw_week(b.y + LABEL_H + 8, 160); break;
+    case 'q': draw_highlight(b.y); break;
+    case 'k':
+        draw_heading(b.y, "Collections", true);
+        for (size_t i = 0; i < collections_count() && i < 4; ++i) {
+            snprintf(count, sizeof count, "%zu", collections_size(i));
+            draw_row((struct ui_box){ 0, b.y + LABEL_H + (int)i * BLOCK_ROW, UI_W, BLOCK_ROW }, nullptr, nullptr, collections_name(i), nullptr, count, true);
+        }
+        break;
+    case 'a':
+        draw_heading(b.y, "Apps", true);
+        for (size_t i = 0; i < app_count && i < 5; ++i) {
+            struct ui_box a = app_box(b.y, i);
+            ui_text((struct ui_box){ a.x, a.y, a.w, 96 }, app_icon(&apps[i]), sz.large, UI_ICON, UI_CENTER, 0, 1);
+            ui_text((struct ui_box){ a.x, a.y + 96, a.w, 48 }, apps[i].name, sz.caption, UI_REGULAR, UI_CENTER, 0x22, 1);
+        }
+        break;
+    default: ui_text(b, "Arrange Home", sz.caption, UI_REGULAR, UI_CENTER, 0x55, 1);
+    }
+}
+
+/* What is cut off at the bottom is there to be turned to: a thin mark at the
+ * side says how far down Home stands. */
+static void draw_home(void)
+{
+    if (!list.shown) {
+        draw_title("Home", nullptr);
+        draw_today();
+        ui_text((struct ui_box){ 0, 300, UI_W, 232 }, UI_MASCOT, 208, UI_ICON, UI_CENTER, 0x11, 1);
+        ui_text((struct ui_box){ M, 520, UI_W - 2 * M, 64 }, "No books yet", sz.headline, UI_BOLD, UI_CENTER, 0, 1);
+        ui_text((struct ui_box){ 136, 600, 800, 100 }, "Send a book with LocalSend, or copy it into the documents folder.",
+                sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
+        return;
+    }
+    home_fill();
+    stats_read();
+    char ids[12];
+    size_t n = 0;
+    int all = 0, above = 0;
+    for (const char *c = layouts[BLOCKS].now; *c; ++c) if (islower((unsigned char)*c) && block_height(*c)) ids[n++] = *c;
+    ids[n++] = '+';
+    if (home_top >= n) home_top = home_depth = 0;
+    for (size_t i = 0; i < n; ++i) { all += block_height(ids[i]) + BLOCK_GAP; if (i < home_top) above = all; }
+    int y = BAR + 16;
+    today_box = (struct ui_box){};
+    if (!home_top) draw_title("Home", nullptr), draw_today(), y += HEAD;
+    block_count = 0, home_blocks = n;
+    ui_clip(NAV);
+    for (size_t i = home_top; i < n && y + LABEL_H < NAV; ++i) {
+        struct ui_box b = { 0, y, UI_W, block_height(ids[i]) };
+        blocks[block_count].id = ids[i], blocks[block_count++].box = b;
+        draw_block(ids[i], b);
+        y += b.h + BLOCK_GAP;
+    }
+    ui_clip(UI_H);
+    int room = NAV - BAR - 16, track = room - 2 * M;
+    if (all - BLOCK_GAP + HEAD <= room) return;
+    ui_round((struct ui_box){ UI_W - 20, BAR + M + 16 + above * track / all, 6, room * track / all }, 3, 0xbb);
 }
 
 static const char *app_icon(const struct app *a)
@@ -1332,7 +1508,7 @@ static bool cover_ready(const char *book)
 enum act : uint8_t {
     SECTION, INFO, TEXT_SIZE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN,
     WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
-    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, /* the last five are switches */
+    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, HOME_BLOCKS, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, /* the last five are switches */
 };
 struct entry { const char *name; enum act act; uint8_t arg; char value[48]; };
 static bool is_switch(enum act a) { return a >= WIFI_SWITCH; }
@@ -1442,6 +1618,7 @@ static size_t settings_entries(struct entry e[14])
             ROW_OF("Ends", NIGHT_TO, "%d:00", setting("dark_to", 7));
         }
         ROW_OF("Front light", LIGHT, "%s", text);
+        ROW_OF("Home", HOME_BLOCKS);
         break;
     case WIFI_PAGE:
         ROW_OF("Wi-Fi", WIFI_SWITCH, "%s", wifi_on() ? "On" : "Off");
@@ -1647,11 +1824,12 @@ static void draw_sheet(void)
     ui_round((struct ui_box){ knob - 18, mid - 18, 36, 36 }, 18, 255);
     for (int i = 0; i < 5; ++i) {
         struct ui_box b = toggle_box(i), f = toggle_face(i);
-        bool on = (i == 0 && wifi_on()) || (i == 1 && night_shown);
+        int c = control_at(i);
+        bool on = (c == 0 && wifi_on()) || (c == 1 && night_shown);
         ui_round(f, f.w / 2, on ? 0 : 0xcc);
         if (!on) ui_round((struct ui_box){ f.x + 2, f.y + 2, f.w - 4, f.h - 4 }, f.w / 2 - 2, 255);
-        ui_text(f, icons[i], sz.icon, UI_ICON, UI_CENTER, on ? 255 : 0, 1);
-        ui_text((struct ui_box){ b.x, f.y + f.h + 8, b.w, 48 }, names[i], sz.caption, UI_REGULAR, UI_CENTER, 0x22, 1);
+        ui_text(f, icons[c], sz.icon, UI_ICON, UI_CENTER, on ? 255 : 0, 1);
+        ui_text((struct ui_box){ b.x, f.y + f.h + 8, b.w, 48 }, names[c], sz.caption, UI_REGULAR, UI_CENTER, 0x22, 1);
     }
     ui_round((struct ui_box){ UI_W / 2 - 40, HANDLE.y + 20, 80, 8 }, 4, 0xaa);
 }
@@ -1663,6 +1841,14 @@ static size_t panel_rows(size_t n)
 {
     size_t room = (size_t)((NAV - 16 - BAR - HEAD) / sz.row);
     return n <= room ? n : (size_t)((NAV - FOOT - BAR - HEAD) / sz.row);
+}
+static const char block_ids[] = "crwqnfka", *const block_names[] = { "Continue reading", "Recent books", "This week", "From your highlights",
+                                                                     "New books", "Nearly finished", "Collections", "Apps" };
+static struct ui_box arrange_row(size_t i)
+{
+    int h = (NAV - 16 - BAR - HEAD) / (int)strlen(layouts[BLOCKS].now);
+    if (h > sz.row) h = sz.row;
+    return (struct ui_box){ 0, BAR + HEAD + (int)i * h, UI_W, h };
 }
 static size_t panel_pages(size_t n) { return (n + panel_rows(n) - 1) / panel_rows(n); }
 static struct ui_box panel_row(size_t i) { return (struct ui_box){ 0, BAR + HEAD + (int)i * sz.row, UI_W, sz.row }; }
@@ -1695,6 +1881,16 @@ static void draw_panel(void)
             draw_line(y + h - 6);
         }
         draw_pages(panel_page, all);
+        return;
+    }
+    if (panel == ARRANGE) {
+        draw_title("Arrange Home", tab == HOME ? "Home" : "Display");
+        ui_text(DONE, "Reset", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
+        for (size_t i = 0; layouts[BLOCKS].now[i]; ++i) {
+            struct ui_box b = arrange_row(i);
+            draw_row(b, UI_GRIP, nullptr, block_names[strchr(block_ids, tolower(layouts[BLOCKS].now[i])) - block_ids], nullptr, nullptr, false);
+            draw_switch(b, islower((unsigned char)layouts[BLOCKS].now[i]));
+        }
         return;
     }
     size_t fixed = panel == PICK_SHELF ? COLLECTION : 0, n = fixed + collections_count() + 1;
@@ -1766,10 +1962,10 @@ static void show(struct ui_box area, bool turned)
 static void draw(struct ui_box area)
 {
     if (*recovered) { draw_recovery(); (void)ui_show(SCREEN, area.h == UI_H ? UI_FLASH : UI_CLEAN); return; }
-    static size_t was[15];
-    const size_t now[] = { sheet, tab, settings_page, dialog, searching, stats_open, grid, shelf, order, page, (size_t)details, strlen(folder), panel, panel_page, app_page };
+    static size_t was[16];
+    const size_t now[] = { home_top, sheet, tab, settings_page, dialog, searching, stats_open, grid, shelf, order, page, (size_t)details, strlen(folder), panel, panel_page, app_page };
     bool turned = memcmp(was, now, sizeof now);
-    if (was[0] != sheet) area = (struct ui_box){ 0, 0, UI_W, area.y + area.h };  /* the status bar's arrow turns */
+    if (was[1] != sheet) area = (struct ui_box){ 0, 0, UI_W, area.y + area.h };  /* the status bar's arrow turns */
     memcpy(was, now, sizeof now);
     ui_fill(typing() ? BELOW : BODY_AREA, 255);
     if (panel) draw_panel();
@@ -1865,7 +2061,8 @@ static void open_book(const struct item *it, const struct app *a)
     if (!a) a = app_for(formats[it->format].mime);
     if (!a) return;
     busy("Opening…");
-    recent_page = 0; /* it leads Home now */
+    memset(home.page, 0, sizeof home.page); /* it leads Home now */
+    home_top = home_depth = 0;
     snprintf(session_book.path, sizeof session_book.path, "%s", at(it->path));
     session_book.started = time(nullptr);
     clock_gettime(CLOCK_MONOTONIC, &session_book.t0);
@@ -2019,6 +2216,16 @@ static void on_panel(struct ui_touch t)
         return;
     }
     if (press_back(t)) { panel = NO_PANEL; draw(BODY_AREA); return; }
+    if (panel == ARRANGE) {
+        struct layout *o = &layouts[BLOCKS];
+        bool reset = press_icon(t, DONE);
+        if (reset) { (void)ereaderos_config_set(o->key, o->own); layouts_read(); }
+        for (size_t i = 0; !reset && o->now[i]; ++i)
+            if (press(t, arrange_row(i))) { o->now[i] ^= 0x20; (void)ereaderos_config_set(o->key, o->now); break; }
+        home_top = home_depth = 0;
+        if (reset || t.gesture == UI_TAP || t.gesture == UI_HOLD) draw(BODY_AREA);
+        return;
+    }
     if (panel == NOTES) {
         const struct note *notes;
         size_t n = notes_list(&notes);
@@ -2103,7 +2310,7 @@ static bool turn(struct ui_touch t, size_t *now, size_t all)
     if (more && (t.gesture == UI_LEFT_SWIPE || press_icon(t, NEXT))) ++*now;
     else if (*now && (t.gesture == UI_RIGHT_SWIPE || press_icon(t, PREVIOUS))) --*now;
     else return t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE;
-    draw(now == &recent_page ? RECENT_AREA : BODY_AREA);
+    draw(BODY_AREA);
     return true;
 }
 static bool on_pages(struct ui_touch t) { return turn(t, &page, pages()); }
@@ -2174,6 +2381,8 @@ static void on_join(struct ui_touch t)
     }
     if (k) draw(BELOW);
 }
+
+static void arrange(void) { panel = ARRANGE; panel_page = 0; draw(BODY_AREA); }
 
 static void on_settings(struct ui_touch t)
 {
@@ -2247,6 +2456,7 @@ static void on_settings(struct ui_touch t)
             draw(SCREEN);
             return;
         case TERMINAL: open_terminal(); if (launching) return; break;
+        case HOME_BLOCKS: arrange(); return;
         case REFRESH: draw(SCREEN); return;
         case RESTART: dialog = ASK_RESTART; break;
         case POWER_OFF: dialog = ASK_POWER_OFF; break;
@@ -2257,6 +2467,8 @@ static void on_settings(struct ui_touch t)
         return;
     }
 }
+
+static bool press_control(struct ui_touch t, int c) { int i = control_place(c); return press_shape(t, toggle_box(i), toggle_face(i), 52); }
 
 static void on_sheet(struct ui_touch t)
 {
@@ -2271,10 +2483,11 @@ static void on_sheet(struct ui_touch t)
     static const enum page_id behind[] = { WIFI_PAGE, DISPLAY_PAGE, SLEEP, TOP, ADVANCED };
     for (int i = 0; i < 5 && t.gesture == UI_HOLD; ++i)
         if (press_shape(t, toggle_box(i), toggle_face(i), 52)) {
+            int c = control_at(i);
             sheet = false;
-            if (i == 3) { dialog = ASK_POWER_OFF; draw(BODY_AREA); return; }
-            details = -1, panel = NO_PANEL, stats_open = false, tab = SETTINGS, settings_page = behind[i];
-            if (i == 0) wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
+            if (c == 3) { dialog = ASK_POWER_OFF; draw(BODY_AREA); return; }
+            details = -1, panel = NO_PANEL, stats_open = false, tab = SETTINGS, settings_page = behind[c];
+            if (c == 0) wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
             load();
             draw(BELOW);
             return;
@@ -2283,35 +2496,176 @@ static void on_sheet(struct ui_touch t)
     else if (press_shape(t, BRIGHTER, shrink(BRIGHTER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? EREADEROS_LIGHT_MAX : level + 1;
     else if (touch && ui_inside(SLIDER, t.x, t.y))
         level = ((t.x - SLIDER.x - 24) * EREADEROS_LIGHT_MAX + (SLIDER.w - 48) / 2) / (SLIDER.w - 48);
-    else if (press_shape(t, toggle_box(0), toggle_face(0), 52)) { wifi_toggle(); draw(OPEN_SHEET); return; }
-    else if (press_shape(t, toggle_box(1), toggle_face(1), 52)) { set_setting("dark", !night_shown); apply_settings(); draw(SCREEN); return; }
-    else if (press_shape(t, toggle_box(2), toggle_face(2), 52)) { next_sleep(); draw(SHEET); return; }
-    else if (press_shape(t, toggle_box(3), toggle_face(3), 52)) { sheet = false; draw(BODY_AREA); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
-    else if (press_shape(t, toggle_box(4), toggle_face(4), 52)) { sheet = false; details = -1; panel = NO_PANEL; stats_open = false; tab = SETTINGS; settings_page = TOP; load(); draw(BELOW); return; }
+    else if (press_control(t, 0)) { wifi_toggle(); draw(OPEN_SHEET); return; }
+    else if (press_control(t, 1)) { set_setting("dark", !night_shown); apply_settings(); draw(SCREEN); return; }
+    else if (press_control(t, 2)) { next_sleep(); draw(SHEET); return; }
+    else if (press_control(t, 3)) { sheet = false; draw(BODY_AREA); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
+    else if (press_control(t, 4)) { sheet = false; details = -1; panel = NO_PANEL; stats_open = false; tab = SETTINGS; settings_page = TOP; load(); draw(BELOW); return; }
     else return;
     (void)ereaderos_light_set(level < 0 ? 0 : level > EREADEROS_LIGHT_MAX ? EREADEROS_LIGHT_MAX : level);
     draw(SHEET);
+}
+
+static void open_shelf(enum shelf which, enum order by)
+{
+    tab = LIBRARY_TAB, shelf = which, order = by, page = 0;
+    load();
+    draw(BELOW);
+}
+
+/* A screen on starts at the first block that did not fit; back returns where it came from. */
+static void home_scroll(bool on)
+{
+    if (!on) {
+        if (!home_depth) return;
+        home_top = home_back[--home_depth];
+    } else {
+        size_t i = 1;
+        while (i < block_count && blocks[i].box.y + blocks[i].box.h <= NAV) ++i;
+        if (home_top + i >= home_blocks || home_depth >= sizeof home_back / sizeof *home_back) return;
+        home_back[home_depth++] = home_top;
+        home_top += i;
+    }
+    draw(BODY_AREA);
+}
+
+static void on_shelf(struct ui_touch t, int y, size_t k)
+{
+    size_t pages = (home.n[k] + SHELF - 1) / SHELF, *now = &home.page[k];
+    struct ui_box label = { M - 16, y - 4, UI_W / 2, LABEL_H + 8 };
+    bool more = *now + 1 < pages;
+    if (more && (t.gesture == UI_LEFT_SWIPE || press_icon(t, shelf_arrow(y, true)))) ++*now;
+    else if (*now && (t.gesture == UI_RIGHT_SWIPE || press_icon(t, shelf_arrow(y, false)))) --*now;
+    else {
+        for (size_t i = *now * SHELF; i < home.n[k] && i < (*now + 1) * SHELF; ++i) {
+            struct ui_box b = cover_box(y + LABEL_H + 8, i % SHELF);
+            if (hold_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { show_details(home.books[k][i]); return; }
+            if (press_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { open_book(&list.items[home.books[k][i]], nullptr); return; }
+        }
+        if (press(t, label)) open_shelf(k == NEW_SHELF ? NEW : k == NEAR_SHELF ? READING : ALL, BY_RECENT);
+        return;
+    }
+    draw((struct ui_box){ 0, y, UI_W, (y + LABEL_H + 8 + SHELF_H < NAV ? y + LABEL_H + 8 + SHELF_H : NAV) - y });
 }
 
 static void on_home(struct ui_touch t)
 {
     if (today_box.w && press(t, today_box)) { stats_open = true; draw(BODY_AREA); return; }
     if (!list.shown) return;
-    uint32_t books[RECENT], lead;
-    size_t n = recent_books(books, &lead);
-    if (turn(t, &recent_page, (n + SHELF - 1) / SHELF)) return;
-    if (n && press(t, recent_box)) { tab = LIBRARY_TAB, shelf = ALL, order = BY_RECENT, page = 0; load(); draw(BELOW); return; }
-    if (hold_cover(t, HERO, M, HERO.y, HERO_W, HERO_H)) { show_details(lead); return; }
-    if (press_cover(t, HERO, M, HERO.y, HERO_W, HERO_H)) { open_book(&list.items[lead], nullptr); return; }
-    for (size_t i = recent_page * SHELF; i < n && i < (recent_page + 1) * SHELF; ++i) {
-        struct ui_box b = cover_box(SHELF_Y + LABEL_H + 8, i % SHELF);
-        if (hold_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { show_details(books[i]); return; }
-        if (press_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { open_book(&list.items[books[i]], nullptr); return; }
+    if (t.gesture == UI_UP_SWIPE || t.gesture == UI_DOWN_SWIPE) { home_scroll(t.gesture == UI_UP_SWIPE); return; }
+    size_t i = 0;
+    while (i < block_count && !ui_inside(blocks[i].box, t.x, t.y)) ++i;
+    if (i == block_count) return;
+    struct ui_box b = blocks[i].box, label = { M - 16, b.y - 4, UI_W - 2 * M + 32, LABEL_H + 8 };
+    char id = blocks[i].id;
+    bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
+    /* A tap on one that is cut off turns to it; a hold on a heading arranges them. */
+    if (b.y + b.h > NAV && touch) { home_scroll(true); return; }
+    if (id != 'c' && id != '+' && t.gesture == UI_HOLD && t.y < b.y + LABEL_H) { arrange(); return; }
+    switch (id) {
+    case 'c':
+        if (hold_cover(t, b, M, b.y, HERO_W, HERO_H)) show_details(home.lead);
+        else if (press_cover(t, b, M, b.y, HERO_W, HERO_H)) open_book(&list.items[home.lead], nullptr);
+        return;
+    case 'r': on_shelf(t, b.y, RECENT_SHELF); return;
+    case 'n': on_shelf(t, b.y, NEW_SHELF); return;
+    case 'f': on_shelf(t, b.y, NEAR_SHELF); return;
+    case 'w': if (press_shape(t, b, shrink(b, M - 16, -8), RADIUS)) stats_open = true, draw(BODY_AREA); return;
+    case 'q':
+        if (!press_shape(t, b, shrink(b, M - 16, -8), RADIUS)) return;
+        details = day_book();
+        details_facts();
+        panel = NOTES, panel_page = 0, *panel_note = '\0';
+        draw(BODY_AREA);
+        return;
+    case 'k':
+        if (press(t, label)) { panel = PICK_SHELF, panel_page = 0, tab = LIBRARY_TAB; load(); draw(BELOW); return; }
+        for (size_t c = 0; c < collections_count() && c < 4; ++c)
+            if (press(t, (struct ui_box){ 0, b.y + LABEL_H + (int)c * BLOCK_ROW, UI_W, BLOCK_ROW })) {
+                snprintf(shelf_name, sizeof shelf_name, "%s", collections_key(c));
+                open_shelf(COLLECTION, BY_RECENT);
+                return;
+            }
+        return;
+    case 'a':
+        if (press(t, label)) { tab = APPS; load(); draw(BELOW); return; }
+        for (size_t a = 0; a < app_count && a < 5; ++a)
+            if (press_shape(t, app_box(b.y, a), shrink(app_box(b.y, a), 8, 0), RADIUS)) { busy("Opening…"); start(&apps[a], nullptr); return; }
+        return;
+    default: if (press_shape(t, b, (struct ui_box){ UI_W / 2 - 180, b.y + 8, 360, b.h - 16 }, RADIUS)) arrange();
     }
+}
+
+/* Holding lifts a block, a tab or a quick control; dragging shows where it
+ * would go, and letting go puts it there. A hold that does not move stays one. */
+static struct { struct layout *over; struct ui_box box[12], mark; uint8_t place[12]; size_t n, from, to; bool across, moved; } drag;
+
+static void drag_over(struct layout *o, size_t n, bool across) { drag.over = o, drag.n = n, drag.across = across; }
+
+static void drag_sources(struct ui_touch t)
+{
+    drag = (typeof(drag)){};
+    if (dialog || *recovered || typing()) return;
+    if (sheet) {
+        drag_over(&layouts[CONTROLS], 5, true);
+        for (size_t i = 0; i < 5; ++i) drag.box[i] = toggle_box((int)i), drag.place[i] = (uint8_t)i;
+    } else if (ui_inside(NAVBAR, t.x, t.y)) {
+        drag_over(&layouts[TAB_ORDER], TABS, true);
+        for (size_t i = 0; i < TABS; ++i) drag.box[i] = shrink(tab_box((int)i), 24, 12), drag.place[i] = (uint8_t)i;
+    } else if (panel == ARRANGE) {
+        drag_over(&layouts[BLOCKS], strlen(layouts[BLOCKS].now), false);
+        for (size_t i = 0; i < drag.n; ++i) drag.box[i] = shrink(arrange_row(i), M / 2, 4), drag.place[i] = (uint8_t)i;
+    } else if (tab == HOME && !panel && !stats_open && details < 0 && list.shown) {
+        drag_over(&layouts[BLOCKS], 0, false);
+        for (size_t i = 0; i < block_count && blocks[i].id != '+'; ++i) {
+            if (blocks[i].box.y + blocks[i].box.h > NAV) break;
+            drag.box[drag.n] = (struct ui_box){ M / 2, blocks[i].box.y - 16, UI_W - M, blocks[i].box.h + 32 };
+            drag.place[drag.n++] = (uint8_t)(strchr(layouts[BLOCKS].now, blocks[i].id) - layouts[BLOCKS].now);
+        }
+    }
+}
+
+static bool on_drag(struct ui_touch t)
+{
+    if (t.gesture == UI_LIFT) {
+        drag_sources(t);
+        size_t i = 0;
+        while (i < drag.n && !ui_inside(drag.box[i], t.x, t.y)) ++i;
+        if (i >= drag.n) { drag.over = nullptr; return true; }
+        drag.from = drag.to = i;
+        ui_frame(drag.box[i], 4, RADIUS, 0);
+        (void)ui_show(drag.box[i], UI_FAST);
+        return true;
+    }
+    if (!drag.over) return t.gesture == UI_DRAG;
+    if (t.gesture == UI_DRAG) {
+        drag.moved |= abs(t.to_x - t.x) >= 40 || abs(t.to_y - t.y) >= 40;
+        size_t to = 0;
+        while (to < drag.n && (drag.across ? t.to_x > drag.box[to].x + drag.box[to].w / 2 : t.to_y > drag.box[to].y + drag.box[to].h / 2)) ++to;
+        if (!drag.moved || to == drag.to) return true;
+        drag.to = to;
+        if (drag.mark.w) ui_fill(drag.mark, 255), (void)ui_show(drag.mark, UI_FAST);
+        drag.mark = (struct ui_box){};
+        if (to == drag.from || to == drag.from + 1) return true; /* where it stands already */
+        struct ui_box b = drag.box[to < drag.n ? to : drag.n - 1];
+        int edge = drag.across ? b.x + (to < drag.n ? 0 : b.w) : b.y + (to < drag.n ? 0 : b.h);
+        drag.mark = drag.across ? (struct ui_box){ edge - 3, b.y + 8, 6, b.h - 16 } : (struct ui_box){ b.x + 24, edge - 3, b.w - 48, 6 };
+        ui_fill(drag.mark, 0);
+        (void)ui_show(drag.mark, UI_FAST);
+        return true;
+    }
+    struct layout *o = drag.over;
+    drag.over = nullptr;
+    if (!drag.moved) return t.gesture == UI_NONE;
+    if (t.gesture != UI_NONE && drag.to != drag.from && drag.to != drag.from + 1)
+        layout_move(o, drag.place[drag.from], drag.to < drag.n ? drag.place[drag.to] : (size_t)drag.place[drag.n - 1] + 1);
+    draw(sheet ? OPEN_SHEET : SCREEN);
+    return true;
 }
 
 static void on_touch(struct ui_touch t)
 {
+    if (on_drag(t)) return;
     if (*recovered) {
         if (press(t, GO_HOME)) { (void)unlink(EREADEROS_RECOVERED); *recovered = '\0'; draw(SCREEN); }
         else if (!recovery_details && press(t, WHY)) { recovery_details = true; draw(BODY_AREA); }
@@ -2328,14 +2682,15 @@ static void on_touch(struct ui_touch t)
         return;
     }
     if (!typing() && touch && ui_inside(NAVBAR, t.x, t.y)) {
-        int last = tab, next = t.x / TAB;
+        int last = tab_place(tab), next = t.x / TAB;
         next = next < TABS ? next : TABS - 1;
-        if (next == LIBRARY_TAB && tab == LIBRARY_TAB) shelf = ALL;
+        if (tab_at(next) == LIBRARY_TAB && tab == LIBRARY_TAB) shelf = ALL;
         /* The highlight answers the tap at once, beside the page's own refresh. */
-        tab = (enum tab)next;
+        tab = tab_at(next);
         draw_nav();
         bool moved = next == last || (ui_show(tab_box(last), UI_SETTLE) >= 0 && ui_show(tab_box(next), UI_SETTLE) >= 0);
-        page = recent_page = 0;
+        page = home_top = home_depth = 0;
+        memset(home.page, 0, sizeof home.page);
         details = -1;
         stats_open = false;
         panel = NO_PANEL;
@@ -2374,9 +2729,8 @@ static void start_covers(void)
     char book[4096] = "", style[12];
     if (setting("sleep_cover", 1) == 1 && cover_style() != COVER_FRAMED && tab != FILES) {
         enum tab now = tab;
-        uint32_t shelf_books[RECENT], lead;
         tab = HOME, refine_for_tab();
-        if (list.shown) (void)recent_books(shelf_books, &lead), snprintf(book, sizeof book, "%s", at(list.items[lead].path));
+        if (list.shown) home_fill(), snprintf(book, sizeof book, "%s", at(list.items[home.lead].path));
         tab = now, refine_for_tab();
         if (*book && cover_ready(book)) *book = '\0';
     }
@@ -2443,6 +2797,12 @@ int ereaderos_home_main(int, char **)
                                   { wpa_events, POLLIN, 0 }, { run_watch, POLLIN, 0 }, { update.fd, POLLIN, 0 } };
             /* Until wpa_supplicant answers after Wi-Fi turns on, look again each second. */
             int wait = wifi_on() && wpa_events < 0 && next_minute() > 1000 ? 1000 : next_minute();
+            struct ui_touch lift;
+            struct timespec at_now;
+            clock_gettime(CLOCK_REALTIME, &at_now);
+            int still = ui_input_lift((int64_t)at_now.tv_sec * 1000000 + at_now.tv_nsec / 1000, &lift);
+            if (!still) { on_touch(lift); continue; }
+            if (still > 0 && still < wait) wait = still;
             int ready = poll(p, 7, wait);
             if (ready < 0) continue;
             if (p[1].revents) { ui_close(); return 0; }
@@ -2636,17 +2996,16 @@ int ereaderos_sleep_screen(bool show)
         ui_fill(SCREEN, 255);
         int choice = setting("sleep_cover", 1);
         char picture[320] = "";
-        uint32_t shelf_books[RECENT], lead;
         if (choice == 2) (void)pictures_wait(picture);
         if (choice == 2 && draw_whole(picture, UI_W, UI_H)) goto shown;
         bool cover = list.shown && choice;
-        if (cover) (void)recent_books(shelf_books, &lead); /* the book Home leads with */
-        if (cover && choice == 1 && cover_style() != COVER_FRAMED) { draw_sleeping(&list.items[lead]); goto shown; }
+        if (cover) home_fill(); /* the book Home leads with */
+        if (cover && choice == 1 && cover_style() != COVER_FRAMED) { draw_sleeping(&list.items[home.lead]); goto shown; }
         int y = cover ? 1000 : 480;
         if (cover) {
             struct ui_box c = { UI_W / 2 - 270, 220, 540, 720 };
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
-            draw_cover(c, at(list.items[lead].path), at(list.items[lead].title));
+            draw_cover(c, at(list.items[home.lead].path), at(list.items[home.lead].title));
         }
         draw_note(y, cover ? UI_ASLEEP : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
     shown:;

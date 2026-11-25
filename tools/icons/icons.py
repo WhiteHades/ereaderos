@@ -10,10 +10,17 @@ import math
 def ray(i, a, b):
     t = i*math.pi/4; s, k = math.sin(t), math.cos(t)
     return f'M{12+a*k:.2f} {12+a*s:.2f}L{12+b*k:.2f} {12+b*s:.2f}'
+def lean(x, ground, w, h, r, deg): # a book that stands on the ground and touches the line x with its top corner
+    t = math.radians(deg); dx, dy, ex, ey = math.sin(t), math.cos(t), math.cos(t), -math.sin(t)
+    px, py = x + r, ground - r - (h - 2*r)*dy # the top left corner's centre
+    at = lambda a, b: f'{px + a*ex + b*dx:.2f} {py + a*ey + b*dy:.2f}'
+    W, H, arc = w - 2*r, h - 2*r, f'A{r} {r} 0 0 1 '
+    book = f'M{at(0, -r)}L{at(W, -r)}{arc}{at(W + r, 0)}L{at(W + r, H)}{arc}{at(W, H + r)}L{at(0, H + r)}{arc}{at(-r, H)}L{at(-r, 0)}{arc}{at(0, -r)}z'
+    return book, f'M{at(W/2, r*.9)}L{at(W/2, r*.9 + 2.4)}'
 body = rect(2.25, 7.25, 17, 9.5, 2.9)
 SET = {
- 'HOME': (0xe0f5, ['M4.25 11.1 10.7 5.3a2 2 0 0 1 2.6 0l6.45 5.8V17.5a2.5 2.5 0 0 1-2.5 2.5H6.75a2.5 2.5 0 0 1-2.5-2.5z', 'M9 15.75h6'], []),
- 'BOOKS': (0xe54e, [rect(4, 3.75, 5.6, 16.5, 1.9), 'M6.8 7.25v2.5', 'M13.2 6.5l2.3-.62a1.9 1.9 0 0 1 2.32 1.35l2.45 9.15a1.9 1.9 0 0 1-1.34 2.32l-2.3.62a1.9 1.9 0 0 1-2.33-1.34L11.85 8.83a1.9 1.9 0 0 1 1.35-2.33z', 'M14.95 9.2l.6 2.25'], []),
+ 'HOME': (0xe0f5, ['M4.25 12.35a2.25 2.25 0 0 1 .75-1.68l5.67-5.1a2 2 0 0 1 2.66 0l5.67 5.1a2.25 2.25 0 0 1 .75 1.68v5.15a2.5 2.5 0 0 1-2.5 2.5H6.75a2.5 2.5 0 0 1-2.5-2.5z', 'M9 15.75h6'], []),
+ 'BOOKS': (0xe54e, [rect(4.9, 4.25, 5.3, 15.75, 1.8), 'M7.55 7.9v2.4', *lean(10.2, 20, 5.3, 14.6, 1.8, 14)], []),
  'BOOK': (0xe05f, ['M11.9 8.6C9.6 6.8 6.9 6.1 4.1 6.2a.9.9 0 0 0-.85.9v9.8a.9.9 0 0 0 .9.9c2.85-.1 5.5.55 7.75 2.3 2.25-1.75 5-2.4 7.95-2.3a.9.9 0 0 0 .9-.9V8.1', 'M11.9 20.1V8.6c.9-2.75 2.5-4.5 4.85-5.5a.6.6 0 0 1 .85.55v10.1'], []),
  'FOLDER': (0xe0d7, ['M3.5 7.5A2.5 2.5 0 0 1 6 5h2.9a2.5 2.5 0 0 1 1.85.8l.75.85a2.5 2.5 0 0 0 1.85.85H18a2.5 2.5 0 0 1 2.5 2.5v6.5A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z'], []),
  'FILE': (0xe0c0, ['M5.75 6a2.5 2.5 0 0 1 2.5-2.5h4.7a2.5 2.5 0 0 1 1.75.75l2.8 2.8a2.5 2.5 0 0 1 .75 1.75V18a2.5 2.5 0 0 1-2.5 2.5h-7.5a2.5 2.5 0 0 1-2.5-2.5z', 'M9.25 12.5h5.5M9.25 16h3.25'], []),
@@ -22,6 +29,7 @@ SET = {
  'GEAR': (0xe154, ['M3.75 8h8.85M18.4 8h1.85M3.75 16h1.85M11.4 16h8.85', c(15.5, 8, 2.9), c(8.5, 16, 2.9)], []),
  'SEARCH': (0xe151, [c(10.75, 10.75, 6.25), 'M15.4 15.4 20 20'], []),
  'LIST': (0xe1d9, ['M9 6.25h11M9 12h11M9 17.75h11'], [c(4.75, 6.25, 1.05), c(4.75, 12, 1.05), c(4.75, 17.75, 1.05)]),
+ 'GRIP': (0xe0eb, ['M5.5 9.25h13M5.5 14.75h13'], []),
  'NEXT': (0xe06f, ['M9.25 5.25 16 12l-6.75 6.75'], []),
  'BACK': (0xe06e, ['M14.75 5.25 8 12l6.75 6.75'], []),
  'DOWN': (0xe06d, ['M5.25 9.25 12 16l6.75-6.75'], []),
@@ -69,7 +77,7 @@ def main():
     from fontTools.ttLib import TTFont
     from fontTools.pens.transformPen import TransformPen
     k = 1000 / 24 * 1.12 # the grid to the font, as large as the letters beside it ask
-    grid = (k, 0, 0, -k, 500 - 12 * k, 330 + 12 * k)
+    grid = (k / 16, 0, 0, -k / 16, 500 - 12 * k, 330 + 12 * k)
     name = os.path.join(os.path.dirname(__file__), '../../src/runtime/ereaderos-icons.ttf')
     font = TTFont(name)
     glyf, hmtx = font['glyf'], font['hmtx']
@@ -77,29 +85,31 @@ def main():
     cmap = {cp: g for cp, g in font.getBestCmap().items() if cp in keep}
     order = ['.notdef'] + [cmap[cp] for cp in sorted(keep)]
     glyphs, widths = {g: glyf[g] for g in order}, {g: hmtx[g] for g in order}
+    F = 16 # strokes are rounded at this scale: at the grid's own, small circles come out square
+    draw = lambda d, path: parse_path(d, TransformPen(path.getPen(), (F, 0, 0, F, 0, 0)))
     for cp, strokes, fills, *cut in SET.values():
         shape = pathops.Path()
-        for d in fills: parse_path(d, shape.getPen())
+        for d in fills: draw(d, shape)
         shape.simplify(fix_winding=True) # filled whichever way it was drawn
         if cut:
             edge, inside = pathops.Path(), pathops.Path()
-            parse_path(cut[0], edge.getPen())
-            parse_path(cut[0], inside.getPen())
+            draw(cut[0], edge)
+            draw(cut[0], inside)
             if cut[1]:
-                edge.stroke(1.5, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
-                edge.convertConicsToQuads(0.005)
+                edge.stroke(1.5 * F, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+                edge.convertConicsToQuads(0.1)
                 edge = pathops.op(edge, inside, pathops.PathOp.UNION)
             shape = pathops.op(shape, edge, pathops.PathOp.DIFFERENCE)
             if cut[1]: shape = pathops.op(shape, inside, pathops.PathOp.UNION)
         for d in strokes: # a finer one, for a face, brings its width
             d, width = d if isinstance(d, tuple) else (d, 1.5)
             one = pathops.Path()
-            parse_path(d, one.getPen())
-            one.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
-            one.convertConicsToQuads(0.005)
+            draw(d, one)
+            one.stroke(width * F, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+            one.convertConicsToQuads(0.1)
             pathops.union([one], shape.getPen())
         shape.simplify(fix_winding=True, keep_starting_points=False)
-        shape.convertConicsToQuads(0.005)
+        shape.convertConicsToQuads(0.1)
         pen = TTGlyphPen(None)
         shape.draw(TransformPen(Cu2QuPen(pen, 0.6, reverse_direction=False), grid))
         g = f'i{cp:04X}'

@@ -86,9 +86,12 @@ bool ui_inside(struct ui_box b, int x, int y)
     return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h;
 }
 
+static int clip = UI_H;
+void ui_clip(int bottom) { clip = bottom; }
+
 void ui_fill(struct ui_box b, uint8_t gray)
 {
-    for (int y = 0; y < b.h; ++y) memset(px + (size_t)(b.y + y) * stride + b.x, gray, (size_t)b.w);
+    for (int y = 0; y < b.h && b.y + y < clip; ++y) memset(px + (size_t)(b.y + y) * stride + b.x, gray, (size_t)b.w);
 }
 
 /* How far row y of a box with corner radius r starts in from its side. */
@@ -100,7 +103,7 @@ static int inset(int y, int h, int r)
 
 void ui_round(struct ui_box b, int r, uint8_t gray)
 {
-    for (int y = 0; y < b.h; ++y) {
+    for (int y = 0; y < b.h && b.y + y < clip; ++y) {
         int in = inset(y, b.h, r);
         memset(px + (size_t)(b.y + y) * stride + b.x + in, gray, (size_t)(b.w - 2 * in));
     }
@@ -108,7 +111,7 @@ void ui_round(struct ui_box b, int r, uint8_t gray)
 
 void ui_frame(struct ui_box b, int w, int r, uint8_t gray)
 {
-    for (int y = 0; y < b.h; ++y) {
+    for (int y = 0; y < b.h && b.y + y < clip; ++y) {
         uint8_t *row = px + (size_t)(b.y + y) * stride + b.x;
         int out = inset(y, b.h, r);
         if (y < w || y >= b.h - w) { memset(row + out, gray, (size_t)(b.w - 2 * out)); continue; }
@@ -123,8 +126,8 @@ void ui_corners(struct ui_box b, int r, uint8_t gray)
     for (int y = 0; y < r; ++y) {
         int in = inset(y, b.h, r);
         uint8_t *top = px + (size_t)(b.y + y) * stride + b.x, *bottom = px + (size_t)(b.y + b.h - 1 - y) * stride + b.x;
-        memset(top, gray, (size_t)in), memset(top + b.w - in, gray, (size_t)in);
-        memset(bottom, gray, (size_t)in), memset(bottom + b.w - in, gray, (size_t)in);
+        if (b.y + y < clip) memset(top, gray, (size_t)in), memset(top + b.w - in, gray, (size_t)in);
+        if (b.y + b.h - 1 - y < clip) memset(bottom, gray, (size_t)in), memset(bottom + b.w - in, gray, (size_t)in);
     }
 }
 
@@ -133,7 +136,7 @@ void ui_image(struct ui_box b, const uint8_t *src, int width, int height)
 {
     uint32_t sx = ((uint32_t)(width - 1) << 16) / (uint32_t)(b.w > 1 ? b.w - 1 : 1);
     uint32_t sy = ((uint32_t)(height - 1) << 16) / (uint32_t)(b.h > 1 ? b.h - 1 : 1);
-    for (int y = 0; y < b.h; ++y) {
+    for (int y = 0; y < b.h && b.y + y < clip; ++y) {
         uint32_t fy = (uint32_t)y * sy, wy = (fy >> 8) & 255;
         const uint8_t *r0 = src + (size_t)(fy >> 16) * (size_t)width;
         const uint8_t *r1 = (int)(fy >> 16) + 1 < height ? r0 + width : r0;
@@ -159,6 +162,12 @@ struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font 
     size_t n = strnlen(text, sizeof s - 4);
     const struct ui_box none = { b.x + b.w, b.y, 0, 0 };
     if (!n) return none;
+    if (b.y + b.h > clip) {
+        if (lines > 1 && (clip - b.y) * 5 / (size * 7) < lines) lines = (clip - b.y) * 5 / (size * 7);
+        if (lines == 1 && b.y + (b.h + size * 7 / 5) / 2 > clip) lines = 0;
+        if (lines < 1) return none;
+        if (lines > 1) b.h = clip - b.y;
+    }
     /* One line always gets its line height, grown evenly around the box's
      * centre, so a larger interface size never drops a label. */
     int need = size * 7 / 5 + 2;
@@ -221,7 +230,8 @@ uint8_t *ui_pixels(size_t *bytes)
     return px;
 }
 
-static struct { int x, y, x0, y0, slot; bool down, started, up, multi; int64_t since_us; } touch;
+static struct { int x, y, x0, y0, slot; bool down, started, up, multi, lifted; int64_t since_us; } touch;
+constexpr int64_t HOLD_US = 500000;
 
 /* The kernel keeps each slot's last position and sends only changes, so a new
  * reader starts from the panel's current slot and coordinates. */
@@ -256,24 +266,41 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
         if (e->code == ABS_MT_SLOT) touch.slot = e->value;
         else if (touch.slot) touch.multi |= e->code == ABS_MT_TRACKING_ID && e->value >= 0;
         else if (e->code == ABS_MT_TRACKING_ID) {
-            if (e->value >= 0) touch.down = true, touch.started = touch.up = touch.multi = false;
+            if (e->value >= 0) touch.down = true, touch.started = touch.up = touch.multi = touch.lifted = false;
             else touch.up = touch.down;
         } else if (e->code == ABS_MT_POSITION_X) touch.x = e->value;
         else if (e->code == ABS_MT_POSITION_Y) touch.y = e->value;
         return false;
     }
     if (e->type != EV_SYN) return false;
-    if (e->code == SYN_DROPPED) { touch.down = touch.up = false; return false; }
+    if (e->code == SYN_DROPPED) {
+        bool held = touch.down && touch.lifted;
+        touch.down = touch.up = touch.lifted = false;
+        *out = (struct ui_touch){};
+        return held;
+    }
     if (e->code != SYN_REPORT || !touch.down) return false;
     int64_t now_us = (int64_t)e->time.tv_sec * 1000000 + e->time.tv_usec;
     if (!touch.started) touch.started = true, touch.x0 = touch.x, touch.y0 = touch.y, touch.since_us = now_us;
-    if (!touch.up) return false;
+    if (!touch.up) {
+        if (touch.lifted) *out = (struct ui_touch){ UI_DRAG, touch.x0, touch.y0, touch.x, touch.y };
+        return touch.lifted;
+    }
     touch.down = touch.up = false;
     int dx = touch.x - touch.x0, dy = touch.y - touch.y0, ax = abs(dx), ay = abs(dy);
     enum ui_gesture g = touch.multi ? UI_NONE
-        : ax < 40 && ay < 40 ? (now_us - touch.since_us >= 500000 ? UI_HOLD : UI_TAP)
+        : ax < 40 && ay < 40 ? (now_us - touch.since_us >= HOLD_US ? UI_HOLD : UI_TAP)
         : ax > ay ? (dx < 0 ? UI_LEFT_SWIPE : UI_RIGHT_SWIPE)
         : (dy > 0 ? UI_DOWN_SWIPE : UI_UP_SWIPE);
-    *out = (struct ui_touch){ g, touch.x0, touch.y0 };
-    return g != UI_NONE;
+    *out = (struct ui_touch){ g, touch.x0, touch.y0, touch.x, touch.y };
+    return g != UI_NONE || touch.lifted;
+}
+
+int ui_input_lift(int64_t now_us, struct ui_touch *out)
+{
+    if (!touch.down || !touch.started || touch.lifted || touch.multi || abs(touch.x - touch.x0) >= 40 || abs(touch.y - touch.y0) >= 40) return -1;
+    if (now_us - touch.since_us < HOLD_US) return (int)((HOLD_US - now_us + touch.since_us) / 1000 + 1);
+    touch.lifted = true;
+    *out = (struct ui_touch){ UI_LIFT, touch.x0, touch.y0, touch.x, touch.y };
+    return 0;
 }
