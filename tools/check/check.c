@@ -341,7 +341,7 @@ static void every_page(void)
         if (!keys && !over) {
             follow(&p);
             if (line < STRIP) swipe(536, 1430, 536, 900);
-            else swipe(536, 1430, 536, 900), tap_at(UI_W - 60, DOCK.y + 60);
+            else swipe(536, 1430, 536, 900), tap_at(book_home() ? slot_box(FIRST_PLACE + tab_place(HOME), DOCK).x + TAB / 2 : UI_W - 60, DOCK.y + 60); /* where the book stands */
             if (!launching) fail("book", "no way to the book from %s", where);
             launching = false;
         }
@@ -404,7 +404,8 @@ static void key(const char *keys)
         else tap_at(on[i].at.x + on[i].at.w / 2, on[i].at.y + on[i].at.h / 2);
     }
 }
-static void go(enum tab t) { tap_at(slot_box(FIRST_PLACE + tab_place(t), NAVBAR).x + TAB / 2, NAV + 60); }
+/* Home is reached by a hold while its place shows the book being read. */
+static void go(enum tab t) { struct ui_box b = slot_box(FIRST_PLACE + tab_place(t), NAVBAR); if (t == HOME && book_home()) hold_at(b.x + TAB / 2, NAV + 60); else tap_at(b.x + TAB / 2, NAV + 60); }
 static void opened_book(const char *title)
 {
     int b = launching ? live_book() : -1;

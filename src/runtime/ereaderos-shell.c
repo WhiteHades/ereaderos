@@ -1151,7 +1151,7 @@ static constexpr struct ui_box DOCK = { 24, UI_H - 144, UI_W - 48, 128 };
 constexpr int DOCK_MARK = 12, DOCK_BOOK = CARD_RADIUS - 5;
 /* The book being read may be Home itself: Home drawn as its cover. A tap there goes Home, which
  * opens on the book, and a tap while Home is shown opens the book. Nothing stands at the end. */
-static bool book_home(void) { return setting("book_middle", 0) && *current.path && !page_back; }
+static bool book_home(void) { return setting("book_middle", 1) && *current.path && !page_back; }
 static int slot_at(int x)
 {
     int slot = x < SIDE ? SEEK : x >= UI_W - SIDE ? THE_BOOK : FIRST_PLACE + ((x - SIDE) / TAB < TABS ? (x - SIDE) / TAB : TABS - 1);
@@ -1867,7 +1867,7 @@ static size_t settings_entries(struct entry e[18])
     case PERSONAL_PAGE:
         ROW_OF("Bottom bar", SECTION);
         ROW_OF("Style", LINE_OPEN, "%s", line_names[line]);
-        ROW_OF("Book", BOOK_SPOT, "%s", setting("book_middle", 0) ? "In the middle" : "At the end");
+        ROW_OF("Book", BOOK_SPOT, "%s", setting("book_middle", 1) ? "In the middle" : "At the end");
         ROW_OF("Home and Library", SECTION);
         ROW_OF("Arrange Home", HOME_BLOCKS);
         ROW_OF("Places and controls", RESET_ORDER, "%s", !strcmp(layouts[TAB_ORDER].now, layouts[TAB_ORDER].own) && !strcmp(layouts[CONTROLS].now, layouts[CONTROLS].own) ? "Hold and drag" : "Reset");
@@ -2140,7 +2140,7 @@ static void draw_line_card(struct ui_box c, enum line style)
     else ui_round((struct ui_box){ x + side, c.y + side, w / 3, w * 4 / 9 }, 6, 0xaa);
     for (int i = 0; i < 3; ++i) ui_round((struct ui_box){ x + side + w / 3 + 14, c.y + side + 8 + i * 26, w / 2 - 20 * i - 20, 8 }, 4, i ? 0xcc : 0x88);
     for (int i = 0; i < 4; ++i) ui_round((struct ui_box){ x + side + i * (w - 2 * side + 8) / 4, c.y + side + w * 4 / 9 + 24, (w - 2 * side) / 4 - 8, w / 3 - 10 }, 5, 0xcc);
-    bool middle = setting("book_middle", 0);
+    bool middle = setting("book_middle", 1);
     for (int i = -1; i <= TABS && style < STRIP; ++i) { /* search, five places and the book, where the reader put it: the bar as it is */
         int sw = (w - 2 * side) / (TABS + 2), sx = x + side + (i + 1) * sw;
         if (i < 0) { ui_frame((struct ui_box){ sx + sw / 2 - 11, foot + 3, 22, 22 }, 3, 11, 0x77); continue; } /* a ring for the search mark */
@@ -2809,7 +2809,7 @@ static void on_settings(struct ui_touch t)
         case HOME_BLOCKS: arrange(); return;
         case PERSONAL_OPEN: settings_page = PERSONAL_PAGE; break;
         case LINE_OPEN: panel = LINE_STYLE; break;
-        case BOOK_SPOT: set_setting("book_middle", !setting("book_middle", 0)); draw(SCREEN); return;
+        case BOOK_SPOT: set_setting("book_middle", !setting("book_middle", 1)); draw(SCREEN); return;
         case RESET_ORDER:
             for (int o = TAB_ORDER; o <= CONTROLS; ++o) (void)ereaderos_config_set(layouts[o].key, layouts[o].own);
             layouts_read();
@@ -3025,11 +3025,13 @@ static bool on_drag(struct ui_touch t)
 /* Takes the reader to a place, to the search, or to the book being read. A hold
  * on a place is its shortcut: Home clears the screen, Apps opens the terminal,
  * Settings opens Wi-Fi. Search is the bottom bar's own mark, one way from every page. */
-static void go_to(int slot, bool held)
+static void go_to(int slot, bool held, bool along)
 {
     char reply[16];
     if (slot < 0) return;
-    if (slot == FIRST_PLACE + tab_place(HOME) && book_home() && tab == HOME && details < 0 && !panel && !stats_open && !held) slot = THE_BOOK;
+    /* The book being read stands in Home's place: a tap opens it, a hold goes Home, and a slide from place to
+     * place lands on Home itself. */
+    if (slot == FIRST_PLACE + tab_place(HOME) && book_home()) { if (held || along) held = false; else slot = THE_BOOK; }
     if (slot == THE_BOOK) { if (*current.path) dock = false, open_path(current.path, current.format, nullptr); return; }
     enum tab next = slot == SEEK ? LIBRARY_TAB : tab_at(slot - FIRST_PLACE);
     if (next == LIBRARY_TAB && tab == LIBRARY_TAB) shelf = ALL;
@@ -3089,7 +3091,7 @@ static bool on_slide(struct ui_touch t)
     strip = (typeof(strip)){ .under = -1 };
     if (chose && slot >= 0 && (slot != THE_BOOK || *current.path)) {
         if (!marked) dock_mark(slot), (void)ui_show(DOCK, UI_FAST);
-        go_to(slot, false);
+        go_to(slot, false, true);
         return true;
     }
     if (!dock && (t.gesture == UI_TAP || t.gesture == UI_HOLD)) { raise_dock(); return true; } /* a tap or a hold opens the bar */
@@ -3175,23 +3177,23 @@ static void on_touch(struct ui_touch t)
         int slot = slot_at(t.x); /* an empty end, as with no book, only lowers the bar */
         if (ui_inside(DOCK, t.x, t.y) && slot >= 0 && (slot != THE_BOOK || *current.path)) {
             dock_mark(slot), (void)ui_show(DOCK, UI_FAST); /* pressed as everything is: the same mark */
-            go_to(slot, false);
+            go_to(slot, t.gesture == UI_HOLD, false);
             return;
         }
         draw(BELOW);
         return;
     }
-    if (on_line && t.gesture == UI_UP_SWIPE) { if (line < STRIP) go_to(THE_BOOK, false); else raise_dock(); return; }
+    if (on_line && t.gesture == UI_UP_SWIPE) { if (line < STRIP) go_to(THE_BOOK, false, false); else raise_dock(); return; }
     if (slide) {
         int next = tab_place(tab) + (t.gesture == UI_LEFT_SWIPE ? 1 : -1);
-        if (next >= 0 && next < TABS) go_to(FIRST_PLACE + next, false);
+        if (next >= 0 && next < TABS) go_to(FIRST_PLACE + next, false, true);
         return;
     }
     if (on_line && touch && !page_back && line >= STRIP) { raise_dock(); return; }
     if (on_line && touch && !page_back) {
         int slot = slot_at(t.x);
         if (slot == SEEK || slot == THE_BOOK) (void)press_icon(t, slot_box(slot, NAVBAR));
-        go_to(slot, t.gesture == UI_HOLD);
+        go_to(slot, t.gesture == UI_HOLD, false);
         return;
     }
     if (panel) { on_panel(t); return; }
