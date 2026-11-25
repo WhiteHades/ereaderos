@@ -6,6 +6,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,12 +56,26 @@ int ereaderos_config_get(const char *key, char *value, size_t size)
     return -1;
 }
 
+static int config_write(const char *key, const char *value);
 int ereaderos_config_set(const char *key, const char *value)
 {
     char current[64];
     /* Unchanged values cost no write: KOReader's slider sets often. */
     if (ereaderos_config_get(key, current, sizeof current) == 0 && !strcmp(current, value))
         return 0;
+    /* One writer at a time, KOReader's included: each reads, changes and replaces the file whole. */
+    (void)mkdir("/mnt/us/ereaderos", 0755);
+    int lock = open(EREADEROS_CONFIG ".lock", O_RDONLY | O_CREAT | O_CLOEXEC, 0644);
+#ifndef __wasi__
+    if (lock >= 0) (void)flock(lock, LOCK_EX);
+#endif
+    int done = config_write(key, value);
+    if (lock >= 0) close(lock); /* closing lets the next writer in */
+    return done;
+}
+
+static int config_write(const char *key, const char *value)
+{
     char text[2048] = "", out[2048];
     (void)ereaderos_read_file(EREADEROS_CONFIG, text, sizeof text);
     size_t length = strlen(key), used = 0;
@@ -78,7 +93,6 @@ int ereaderos_config_set(const char *key, const char *value)
     if (added < 0 || (size_t)added >= sizeof out - used) return -1;
     used += (size_t)added;
     static const char temporary[] = EREADEROS_CONFIG ".new";
-    (void)mkdir("/mnt/us/ereaderos", 0755);
     int fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
     bool ok = write(fd, out, used) == (ssize_t)used && fsync(fd) == 0;
