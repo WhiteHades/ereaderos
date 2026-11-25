@@ -456,7 +456,7 @@ int ereaderos_app_open(char *const argv[], const char *file)
         (void)unlink(EREADEROS_WARM);
         (void)ereaderos_write_file(EREADEROS_OPEN, file);
         if (wake()) kill(pid, SIGCONT);
-        else reap_killed(pid), pid = 0; /* it cannot hear: a fresh start instead */
+        else reap_killed(pid), pid = 0, (void)unlink(EREADEROS_OPEN); /* it cannot hear: a fresh start, with no request left */
     }
     status = pid ? wait_app(pid, argv[0]) : run(argv, true);
     while (status == 85) status = run(argv, true);

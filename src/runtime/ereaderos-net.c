@@ -64,10 +64,9 @@ static int get(struct ereaderos_http *h, const char *url, long long from, const 
         if (ereaderos_http_read(h, head + n, 1) != 1) return fail(h, "answer");
     head[n] = '\0';
     h->status = atoi(head + 9);
-    const char *length = strcasestr(head, "\r\ncontent-length: "), *tag = strcasestr(head, "\r\netag: "), *modified = strcasestr(head, "\r\nlast-modified: ");
+    const char *length = strcasestr(head, "\r\ncontent-length: "), *tag = strcasestr(head, "\r\netag: ");
     if (length) h->length = atoll(length + 18);
-    if (tag && strncmp(tag + 8, "W/", 2)) snprintf(h->tag, sizeof h->tag, "%.*s", (int)strcspn(tag + 8, "\r\n"), tag + 8); /* strong only */
-    else if (modified) snprintf(h->tag, sizeof h->tag, "%.*s", (int)strcspn(modified + 17, "\r\n"), modified + 17);
+    if (tag) snprintf(h->tag, sizeof h->tag, "%.*s", (int)strcspn(tag + 8, "\r\n"), tag + 8); /* the ETag as sent, weak or strong */
     const char *span = strcasestr(head, "\r\ncontent-range: bytes ");
     if (h->status == 206 && (!span || atoll(span + 23) != from)) return fail(h, "the server sent another part"); /* only the bytes asked for */
     const char *whole = span ? strchr(span + 23, '/') : nullptr;

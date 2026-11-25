@@ -5,7 +5,7 @@
 
 /* One HTTPS GET: certificates checked against KOReader's bundle, redirects followed, and an answer
  * resumed from a byte when `from` is above zero (206). `length` is the bytes still to come, or -1. */
-/* `tag` is the answer's ETag or Last-Modified; given back as `same`, a resume is answered 206 only for that version.
+/* `tag` is the answer's ETag as sent; given back as `same` (strong only), a resume is answered 206 only for that version.
  * `broken` says the stream ended in an error, not a clean close. */
 struct ereaderos_http { int fd; void *ssl; int status; long long length; const char *error; char tag[128]; bool broken; long long total; };
 /* `total`: the whole file's size when the answer says it (Content-Range or a whole 200), else -1. */
