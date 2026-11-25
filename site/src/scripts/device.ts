@@ -4,7 +4,7 @@
 import {
   NeutralToneMapping, BufferGeometry, CanvasTexture, CapsuleGeometry, Float32BufferAttribute, Group, LinearMipmapLinearFilter, Mesh,
   MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, PerspectiveCamera, Plane, PMREMGenerator, PlaneGeometry, Raycaster, Scene,
-  Shape, ShapeGeometry, Spherical, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, BoxGeometry,
+  Shape, ShapeGeometry, Spherical, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, BoxGeometry, type WebGLRenderTarget,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -60,10 +60,18 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
   renderer.toneMapping = NeutralToneMapping;
   host.append(renderer.domElement);
 
-  const scene = new Scene(), pmrem = new PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environmentIntensity = 0.55; // a dim room: black stays black, edges still catch the light
-  pmrem.dispose();
+  // A dim room: black stays black, edges still catch the light. A lost context comes back without it, so it is lit again.
+  const scene = new Scene();
+  let room: WebGLRenderTarget | null = null;
+  const light = () => {
+    const pmrem = new PMREMGenerator(renderer), from = new RoomEnvironment();
+    room?.dispose();
+    scene.environment = (room = pmrem.fromScene(from, 0.04)).texture;
+    from.dispose();
+    pmrem.dispose();
+  };
+  light();
+  scene.environmentIntensity = 0.55;
 
   const body = new MeshStandardMaterial({ color: 0x131315, roughness: 0.82, metalness: 0 }); // soft-touch back
   const glass = new MeshPhysicalMaterial({ color: 0x08080a, roughness: 0.5, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.4 }); // the flush, anti-glare front
@@ -76,12 +84,12 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
   const kindleModel = new Group();
   const screen = new Mesh(new PlaneGeometry(SW, SH), panel);
   screen.position.set(0, SCREEN_Y, T + 0.02);
-  // On the bottom edge, left of the middle as seen from the front: the power button, then the micro-USB port.
+  // On the bottom edge, right of the middle as seen from the front: the micro-USB port, then the power button.
   const power = new Mesh(new CapsuleGeometry(1.05, 6.2, 4, 12), new MeshStandardMaterial({ color: 0x222224, roughness: 0.55 }));
   power.rotation.z = Math.PI / 2;
-  power.position.set(-20, -H / 2 + 0.55, (BACK_Z + T - 0.6) / 2);
+  power.position.set(20, -H / 2 + 0.55, (BACK_Z + T - 0.6) / 2);
   const port = new Mesh(new BoxGeometry(7.4, 0.3, 2.4), new MeshStandardMaterial({ color: 0x050505, roughness: 0.9 }));
-  port.position.set(-6, -H / 2 + 0.1, power.position.z);
+  port.position.set(6, -H / 2 + 0.1, power.position.z);
   kindleModel.add(new Mesh(shell(), body), new Mesh(cap(0.55, T, false), glass), new Mesh(cap(BACK_IN, 0, true), body), screen, power, port);
   kindleModel.position.z = -T / 2;
   scene.add(kindleModel);
@@ -93,16 +101,21 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
   controls.minPolarAngle = 0.08;
   controls.maxPolarAngle = Math.PI - 0.08;
 
+  // One frame at a time: whatever asks while one is queued, from the controls or the screen, is drawn by it.
   let frame = 0, open = false;
   const draw = () => {
     frame = 0;
-    const moving = controls.update();
+    if (!open) return;
+    if (controls.update()) ask();
     renderer.render(scene, camera);
-    if (moving && open) frame = requestAnimationFrame(draw);
   };
   const ask = () => { if (open) frame ||= requestAnimationFrame(draw); };
   controls.addEventListener('change', ask);
   controls.addEventListener('start', ask);
+  // Reduced motion turns the coasting off at once, open or not, and what still coasts stops where it is going.
+  const settle = () => { controls.enableDamping = !still.matches; ask(); };
+  still.addEventListener('change', settle);
+  renderer.domElement.addEventListener('webglcontextrestored', () => { light(); ask(); });
 
   // Far enough that the whole device fits with room around it, whatever the window's shape.
   let fit = 0;
@@ -123,9 +136,16 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
   new ResizeObserver(resize).observe(host);
 
   // The screen changes as the program draws; the front light dims it as the panel's own light does.
+  // A canvas that changed size needs new room on the GPU, as the program starting after the look opened does.
+  let uploaded = '';
+  const fresh = () => {
+    const size = `${kindle.canvas.width}x${kindle.canvas.height}`;
+    if (size !== uploaded) uploaded = size, texture.dispose();
+    texture.needsUpdate = true;
+  };
   const face = kindle.canvas.closest<HTMLElement>('[data-screen]')!;
   face.addEventListener('drawn', () => {
-    texture.needsUpdate = true;
+    fresh();
     panel.color.setScalar(1 - Number(face.style.getPropertyValue('--dim') || 0));
     ask();
   });
@@ -142,23 +162,25 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
     y: Math.round(Math.max(0, Math.min(PY - 1, (0.5 - (local.y - SCREEN_Y) / SH) * PY))),
     t,
   });
+  let last: Spot | null = null;
   kindle.bind(host, (e, held) => {
     aim(e);
     if (!held) {
       const [first] = ray.intersectObjects(kindleModel.children, false);
-      return first?.object === screen ? spot(kindleModel.worldToLocal(first.point.clone()), e.timeStamp) : null;
+      return (last = first?.object === screen ? spot(kindleModel.worldToLocal(first.point.clone()), e.timeStamp) : null);
     }
-    // A finger that slides off the panel keeps its place on the panel's edge.
+    // A finger that slides off the panel keeps its place on the panel's edge; past the panel's plane, its last place.
     surface.setFromNormalAndCoplanarPoint(new Vector3(0, 0, 1).transformDirection(screen.matrixWorld), screen.getWorldPosition(new Vector3()));
-    return ray.ray.intersectPlane(surface, hit) ? spot(kindleModel.worldToLocal(hit.clone()), e.timeStamp) : { x: 0, y: 0, t: e.timeStamp };
+    if (ray.ray.intersectPlane(surface, hit)) last = spot(kindleModel.worldToLocal(hit.clone()), e.timeStamp);
+    return last && { ...last, t: e.timeStamp };
   });
 
-  // The power button presses; the pointer says what is under it.
-  let pressed: { x: number; y: number } | null = null;
+  // The power button presses under one primary pointer, down and up in place; the pointer says what is under it.
+  let pressed: { x: number; y: number; id: number } | null = null;
   const under = (e: PointerEvent) => { aim(e); return ray.intersectObjects(kindleModel.children, false)[0]?.object; };
-  host.addEventListener('pointerdown', (e) => { pressed = { x: e.clientX, y: e.clientY }; });
+  host.addEventListener('pointerdown', (e) => { pressed = e.isPrimary && !e.button ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null; });
   host.addEventListener('pointerup', (e) => {
-    if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 6 && under(e) === power) kindle.press();
+    if (pressed?.id === e.pointerId && !e.button && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 6 && under(e) === power) kindle.press();
     pressed = null;
   });
   host.addEventListener('pointermove', (e) => {
@@ -184,12 +206,11 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
     /** Faces the reader, a little turned so its depth shows. */
     show() {
       open = true;
-      controls.enableDamping = !still.matches;
       controls.target.set(0, 0, 0);
       resize();
       camera.position.setFromSpherical(new Spherical(fit, Math.PI / 2 - 0.1, 0.32));
-      texture.needsUpdate = true;
-      ask();
+      fresh();
+      settle();
     },
     hide() { open = false; cancelAnimationFrame(frame); frame = 0; },
   };

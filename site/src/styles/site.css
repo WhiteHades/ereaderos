@@ -106,8 +106,8 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
 .viewer[open] { opacity: 1; }
 .viewer::backdrop { background: oklch(0.1 0 none / 0.88); backdrop-filter: blur(4px); opacity: 0; }
 .viewer[open]::backdrop { opacity: 1; }
-.viewer .stage { display: grid; place-items: center; block-size: 100%; padding: var(--space-m) 1rem; touch-action: none; }
-.viewer .model { place-self: stretch; touch-action: none; user-select: none; -webkit-user-select: none; }
+.viewer .stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; block-size: 100%; padding: var(--space-m) 1rem; touch-action: none; }
+.viewer .model { place-self: stretch; contain: size; touch-action: none; user-select: none; -webkit-user-select: none; } /* sized by the stage, never by its canvas */
 .viewer .model:focus-visible { outline: 2px solid oklch(1 0 none / 0.5); outline-offset: -8px; border-radius: 1rem; }
 .viewer .model canvas { display: block; inline-size: 100%; block-size: 100%; }
 .viewer .face { inline-size: min(88vw, 34rem, 58dvh); }

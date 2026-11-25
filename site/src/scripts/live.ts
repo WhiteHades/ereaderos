@@ -157,11 +157,12 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
 
   // ---- touch ----
   // A touch reaches the program as it lands and with every move, as the panel sends it; held means it was lifted to drag.
-  let down: { x: number; y: number; t: number } | null = null, id = -1, sent = false, held = false, lift = 0;
-  // A touch that stops short, as a second finger, the browser taking it or the device changing under it does.
+  let down: { x: number; y: number; t: number } | null = null, id = -1, sent = false, held = false, lift = 0, holder: HTMLElement | null = null;
+  // A touch that stops short, as a second finger, the browser taking it, the device changing under it or the closer look closing does.
   const cancel = () => {
     clearTimeout(lift);
     if (sent && os) { os.live_touch(3, 0, 0, performance.now()); flush(); }
+    if (holder?.hasPointerCapture(id)) holder.releasePointerCapture(id);
     down = null; id = -1; sent = held = false;
   };
   // Where on the panel a pointer is: on the page's screen, its rectangle; the closer look brings its own.
@@ -176,7 +177,8 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   };
   const read = (a: { x: number; y: number }, b: { x: number; y: number }) => {
     const r = reading!, dx = b.x - a.x, dy = b.y - a.y;
-    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
+    if (a.y >= (H * 15) / 16 && -dy > 60 && -dy > Math.abs(dx)) leave(); // up from the bottom edge: Home, as on the device
+    else if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
       if (dx > 0 && a.x < 64) leave(); else if (r.book >= 0) void turn(r.page + (dx < 0 ? 1 : -1));
     } else if (r.menu) {
       if (a.y > H * 0.07 && a.y < H * 0.13) leave(); else void turn(r.page); // the menu's own row for Home
@@ -211,7 +213,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
       void start();
       const from = down = spot;
       id = e.pointerId;
-      el.setPointerCapture(e.pointerId);
+      (holder = el).setPointerCapture(e.pointerId);
       clearTimeout(lift);
       sent = !!os && !off && !reading && !os.live_asleep();
       if (sent) { os!.live_touch(0, from.x, from.y, from.t); flush(); } // the light's slider answers at once
@@ -276,7 +278,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     Settings: () => place('Settings'), LocalSend: () => [...place('Settings'), [322, 345]],
   };
   return {
-    canvas, bind, press,
+    canvas, bind, press, cancel,
     /** Draws at the panel's own pixels while the device is looked at closely. */
     crisp(on: boolean) { native = on; if (os) fit(); },
     async open(book: number) {

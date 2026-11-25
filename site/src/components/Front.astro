@@ -138,11 +138,11 @@ const facts = [
   // loads only then. Without WebGL the flat device opens there instead.
   const pick = <T extends HTMLElement>(of: string) => document.querySelector<T>(of)!;
   const dialog = pick<HTMLDialogElement>('.viewer'), host = pick('.viewer .model'), seat = pick('.seat');
-  const face = pick('[data-device]'), screen = pick('[data-screen]'), hint = pick('[data-hint]');
+  const face = pick('[data-device]'), screen = pick('[data-screen]'), hint = pick('[data-hint]'), aloud = pick('[data-aloud]'), keys = pick('[data-keys]');
   const still = matchMedia('(prefers-reduced-motion: reduce)');
   const kindle = live(screen, pick<HTMLButtonElement>('[data-power]'), hint);
-  screen.addEventListener('says', (e) => { pick('[data-aloud]').textContent = (e as CustomEvent<string>).detail; });
-  pick('[data-keys]').addEventListener('click', (e) => {
+  screen.addEventListener('says', (e) => { aloud.textContent = (e as CustomEvent<string>).detail; });
+  keys.addEventListener('click', (e) => {
     const { place, book } = (e.target as HTMLElement).dataset;
     if (place) void kindle.show(place);
     if (book) void kindle.open(Number(book));
@@ -157,13 +157,14 @@ const facts = [
     if (dialog.open) return;
     from = by;
     pick<HTMLButtonElement>('[data-look]').disabled = true; // it is looked at closely
-    pick('.viewer .stage').append(hint);
+    pick('.viewer .stage').append(hint, aloud); // the page behind is inert: what is said goes with the look
     kindle.crisp(true);
     dialog.showModal();
     const m = await made();
     if (!dialog.open) return;
-    if (m) { m.show(); host.focus({ preventScroll: true }); }
-    else { host.replaceWith(face); screen.focus({ preventScroll: true }); }
+    const moved = dialog.contains(document.activeElement) && document.activeElement !== host; // to Close, while it loaded
+    if (m) m.show(); else host.replaceWith(face);
+    if (!moved) (m ? host : screen).focus({ preventScroll: true });
   };
   pick('[data-look]').addEventListener('click', (e) => void look(e.currentTarget as HTMLElement));
 
@@ -179,20 +180,25 @@ const facts = [
     cards.forEach((card, i) => { const r = card.getBoundingClientRect(), d = Math.abs(r.left + r.width / 2 - mid); if (d < gap) gap = d, best = i; });
     return best;
   };
+  // A step taken while the reel still moves counts from where it is going; any scroll that ends counts from the middle again.
+  let target = -1;
   const go = (i: number, behavior: ScrollBehavior = still.matches ? 'auto' : 'smooth') => {
-    const card = cards[Math.max(0, Math.min(cards.length - 1, i))].getBoundingClientRect(), view = reel.getBoundingClientRect();
+    target = Math.max(0, Math.min(cards.length - 1, i));
+    const card = cards[target].getBoundingClientRect(), view = reel.getBoundingClientRect();
     reel.scrollBy({ left: card.left + card.width / 2 - (view.left + view.width / 2), behavior });
   };
   let shown = -1, queued = 0;
   const mark = () => {
     queued = 0;
     const now = middle();
+    if (now === target) target = -1;
     if (now === shown) return;
     shown = now;
     line.style.transform = `translateX(${now * 100}%)`;
     steps.forEach((b) => { b.disabled = now + Number(b.dataset.step) < 0 || now + Number(b.dataset.step) >= cards.length; });
   };
   reel.addEventListener('scroll', () => { queued ||= requestAnimationFrame(mark); }, { passive: true });
+  reel.addEventListener('scrollend', () => { target = -1; });
   go(5, 'instant'); // both sides full from the start
   mark();
   cards.forEach((card, i) => {
@@ -204,14 +210,15 @@ const facts = [
     });
     button.addEventListener('focus', () => { if (button.matches(':focus-visible')) go(i); });
   });
-  steps.forEach((b) => b.addEventListener('click', () => go(middle() + Number(b.dataset.step))));
+  steps.forEach((b) => b.addEventListener('click', () => go((target < 0 ? middle() : target) + Number(b.dataset.step))));
   dialog.addEventListener('click', (e) => { if (e.target === dialog || e.target === dialog.querySelector('.stage')) dialog.close(); });
   dialog.addEventListener('close', () => {
+    kindle.cancel(); // a finger still on the panel lets go, and the light it was trying returns
     void model?.then((m) => m?.hide());
     kindle.crisp(false);
     if (face.parentElement !== seat) { face.replaceWith(host); seat.append(face); }
     pick<HTMLButtonElement>('[data-look]').disabled = false;
-    pick('.reader').append(hint);
+    keys.before(hint, aloud);
     from?.focus({ preventScroll: true });
   });
 </script>
