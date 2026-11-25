@@ -153,7 +153,15 @@ static char receive_note[160];
 static char recovered[64];
 static bool recovery_details;
 static constexpr struct ui_box GO_HOME = { 236, 1000, 600, 112 }, WHY = { 336, 1136, 400, 96 };
-static void answer_receive(bool yes) { (void)ereaderos_write_file(RECEIVE_ANSWER, yes ? "yes" : "no"); }
+static unsigned receive_question; /* the number of the question shown: the answer names it, so it never reaches a later one */
+static void answer_receive(bool yes)
+{
+    char said[32];
+    snprintf(said, sizeof said, "%s %u", yes ? "yes" : "no", receive_question);
+    (void)ereaderos_write_file(RECEIVE_ANSWER, said);
+}
+static bool receive_waiting; /* LocalSend asked while another question was open: it is asked once that one is answered */
+static int touch_input = -1; /* the touch panel, so a question that appears can let go of a finger already down */
 static char *launch_argv[16], launch_file[4096]; /* the program and the file it opens, for a warm app to take */
 
 static const char *at(uint32_t offset) { return list.text + offset; }
@@ -2548,8 +2556,9 @@ static void read_receive(void)
 {
     char text[1024];
     if (ereaderos_read_file(RECEIVE_ASK, text, sizeof text) <= 0) return;
-    char *sender = strtok(text, "\n"), *count = strtok(nullptr, "\n"), *first = strtok(nullptr, "\n");
-    if (!sender || !count || !first) return;
+    char *number = strtok(text, "\n"), *sender = strtok(nullptr, "\n"), *count = strtok(nullptr, "\n"), *first = strtok(nullptr, "\n");
+    if (!number || !sender || !count || !first) return;
+    receive_question = (unsigned)strtoul(number, nullptr, 10);
     int n = atoi(count);
     if (n == 1) snprintf(receive_note, sizeof receive_note, "%s wants to send %s.", sender, first);
     else snprintf(receive_note, sizeof receive_note, "%s wants to send %d files, starting with %s.", sender, n, first);
@@ -2557,6 +2566,7 @@ static void read_receive(void)
     strip = (typeof(strip)){ .under = -1 }; /* a release under the question picks nothing */
     sheet = dock = false;
     dialog = ASK_RECEIVE;
+    if (touch_input >= 0) ui_input_forget(touch_input); /* a finger already down was aimed at what stood here before: it answers nothing */
 }
 
 static void on_dialog(struct ui_touch t)
@@ -3429,6 +3439,8 @@ static void grab_input(void)
 
 static void on_touch(struct ui_touch t)
 {
+    /* A question that waited behind another is asked before anything else is done: this touch was meant for the page before it. */
+    if (receive_waiting && !dialog && t.gesture != UI_KEYUP) { receive_waiting = false; read_receive(); if (dialog == ASK_RECEIVE) { draw(BELOW); return; } }
     if (t.gesture == UI_KEYUP) { key_lifted(); return; }
     if (t.gesture == UI_KEY) { /* only a typing page has a keyboard, and only its keys come here */
         if (searching) on_keys(t);
@@ -3698,7 +3710,7 @@ int ereaderos_home_main(int, char **)
         int input;
         apply_settings();
         bool inverted = ui_own();
-        if (signals < 0 || ui_open() < 0 || (input = ui_input_open()) < 0) return 125;
+        if (signals < 0 || ui_open() < 0 || (touch_input = input = ui_input_open()) < 0) return 125;
         char left[4096] = "";
         if (ereaderos_read_file(EREADEROS_RUN "/page", left, sizeof left) >= 0) (void)unlink(EREADEROS_RUN "/page");
         else snprintf(left, sizeof left, "%s", launch_file); /* an app that does not say: the book it was given */
@@ -3723,6 +3735,7 @@ int ereaderos_home_main(int, char **)
         prewarm();
         ereaderos_memo_verify(KO_HOME "/cache/cr3cache");
         while (!launching) {
+            if (receive_waiting && !dialog) { receive_waiting = false; read_receive(); if (dialog == ASK_RECEIVE) draw(BELOW); }
             /* poll() skips a negative descriptor: no cover job, no entry. */
             wifi_listen();
             struct pollfd p[] = { { input, POLLIN, 0 }, { signals, POLLIN, 0 }, { cover_job, POLLIN, 0 }, { library_watch, POLLIN, 0 },
@@ -3783,8 +3796,10 @@ int ereaderos_home_main(int, char **)
                     if (before) memcpy(before, screen, screen_bytes), load(), redraw_quietly(before, false);
                     free(before);
                 }
-                if (asking == 1) { read_receive(); if (dialog == ASK_RECEIVE) draw(BELOW); }
-                else if (asking == 0 && dialog == ASK_RECEIVE) { dialog = NO_DIALOG; draw(BELOW); }
+                /* A question being answered keeps its buttons: the same places would otherwise mean Accept. */
+                if (asking == 1 && dialog && dialog != ASK_RECEIVE) receive_waiting = true;
+                else if (asking == 1) { read_receive(); if (dialog == ASK_RECEIVE) draw(BELOW); }
+                else if (asking == 0) { receive_waiting = false; if (dialog == ASK_RECEIVE) { dialog = NO_DIALOG; draw(BELOW); } }
                 continue;
             }
             if (wpa_events >= 0 && p[4].revents) {
