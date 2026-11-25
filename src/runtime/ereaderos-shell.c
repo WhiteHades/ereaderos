@@ -99,7 +99,7 @@ enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE };
-struct item { uint32_t path, title, detail, series; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format; bool finished; int64_t when, added; uint64_t letters; };
+struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
 
 /* One list at a time (books or one folder); strings live in one growing arena,
@@ -312,42 +312,79 @@ static int compare(const void *a, const void *b)
  * one found counts more, and a gap between them costs. */
 enum { HIT = 16, START = 8, RUN = 4, GAP = 1, TYPO = 12, NONE = -30000 };
 static int fold(unsigned char c) { return (unsigned)(c - 'A') < 26 ? c + 32 : c; }
-/* Which letters and digits a text holds, one bit each; bit 0 says it was counted. */
-static uint64_t letters_of(const char *s)
+/* Text as search reads it: lower case, and a Latin letter without its accent, so Été reads ete. */
+static int fold_into(const char *t, char out[256])
 {
-    uint64_t bits = 1;
-    for (int c; (c = fold((unsigned char)*s)); ++s) bits |= (unsigned)(c - 'a') < 26 ? 2ULL << (c - 'a') : (unsigned)(c - '0') < 10 ? 1ULL << (27 + c - '0') : 0;
+    static const char upper[] = "aaaaaaaceeeeiiiidnooooo*ouuuuyts", lower[] = "aaaaaaaceeeeiiiidnooooo/ouuuuyty";
+    int n = 0;
+    for (const unsigned char *p = (const unsigned char *)t; *p && n < 255; ++p)
+        if (*p == 0xc3 && p[1] >= 0x80 && p[1] <= 0xbf) out[n++] = (p[1] < 0xa0 ? upper : lower)[p[1] & 31], ++p;
+        else out[n++] = (char)fold(*p);
+    out[n] = '\0';
+    return n;
+}
+/* Which letters and digits a folded text holds, one bit each, digits sharing the last six. */
+static uint32_t letters_of(const char *s)
+{
+    uint32_t bits = 0;
+    for (int c; (c = (unsigned char)*s); ++s) bits |= (unsigned)(c - 'a') < 26 ? 1U << (c - 'a') : (unsigned)(c - '0') < 10 ? 1U << (26 + (c - '0') % 6) : 0;
     return bits;
 }
-/* The query's words, read once a keystroke: each folded, with its letters and the typos it may have. */
-static struct { char at[48]; int m, typos; uint64_t letters; } words[24];
+/* The query's words, read once a keystroke: each folded, with its letters, the typos it may
+ * have, and where each byte stands in it, for counting the letters a title holds in order. */
+static struct { char at[48]; int m, typos; uint32_t letters; uint64_t where[256]; } words[8];
 static int word_count;
 static void read_query(void)
 {
     word_count = 0;
-    for (const char *w = query; *w && word_count < 24;) {
+    for (const char *w = query; *w && word_count < 8;) {
         while (*w == ' ') ++w;
         int m = (int)strcspn(w, " ");
         if (!m) break;
-        for (int i = 0; i < m; ++i) words[word_count].at[i] = (char)fold((unsigned char)w[i]);
-        words[word_count].at[m] = '\0';
-        words[word_count].m = m, words[word_count].typos = m < 4 ? 0 : m / 4, words[word_count].letters = letters_of(words[word_count].at) & ~1ULL;
+        char one[48], folded[256];
+        snprintf(one, sizeof one, "%.*s", m, w);
+        int n = fold_into(one, folded);
+        typeof(*words) *k = &words[word_count];
+        memcpy(k->at, folded, (size_t)n + 1), k->m = n, k->typos = n < 4 ? 0 : n / 4, k->letters = letters_of(folded);
+        memset(k->where, 0, sizeof k->where);
+        for (int i = 0; i < n; ++i) { /* both cases, so the count reads a title as it is */
+            unsigned char c = (unsigned char)folded[i];
+            k->where[c] |= 1ULL << i;
+            if ((unsigned)(c - 'a') < 26) k->where[c - 32] |= 1ULL << i;
+        }
         ++word_count, w += m;
     }
 }
 
 static bool word_gap(char c) { switch (c) { case ' ': case '-': case ':': case ',': case '.': case ';': case '_': case '(': case '\'': case '"': case '/': return true; default: return false; } }
-static int word_score(int k, const char *t)
+/* A title of plain letters is read in place; one with accents or other scripts, from a folded copy. */
+static int word_score(int k, const char *title, bool plain)
 {
-    const char *w = words[k].at;
-    int m = words[k].m, typos = words[k].typos, n = (int)strnlen(t, 255), missed = 0, first = n, best = NONE;
-    for (int i = 0, j = 0; i < m; ++i) { /* letters in order, fast, before the full count */
+    const char *w = words[k].at, *t = title;
+    char copy[256];
+    int m = words[k].m, typos = words[k].typos, n = plain ? (int)strnlen(title, 255) : fold_into(title, copy), missed = 0, first = n, best = NONE;
+    if (!plain) t = copy;
+    for (int i = 0, j = 0; i < m && missed <= typos; ++i) { /* letters in order, first come first taken: fast, and never too many */
         int at = j;
         while (at < n && fold((unsigned char)t[at]) != w[i]) ++at;
-        if (at < n) j = at + 1;
-        else if (++missed > typos) return NONE;
+        if (at < n) j = at + 1; else ++missed;
     }
-    for (int i = 0; i <= typos; ++i) /* the alignment starts with one of the first typos + 1 letters */
+    if (missed > typos && !typos) return NONE; /* with no typo allowed, letters in order is the exact test */
+    if (missed > typos) { /* the quick count may take a wrong letter first: count exactly, by Hyyro's bit-parallel
+                           * longest common subsequence, one step a letter of the text, in 32 bits when the word fits */
+        int held;
+        if (m <= 32) {
+            uint32_t v = ~0U;
+            for (int j = 0; j < n; ++j) { uint32_t u = v & (uint32_t)words[k].where[(unsigned char)t[j]]; v = (v + u) | (v - u); }
+            held = __builtin_popcount(~v & (uint32_t)((1ULL << m) - 1));
+        } else {
+            uint64_t v = ~0ULL;
+            for (int j = 0; j < n; ++j) { uint64_t u = v & words[k].where[(unsigned char)t[j]]; v = (v + u) | (v - u); }
+            held = __builtin_popcountll(~v & ((1ULL << m) - 1));
+        }
+        if (m - held > typos) return NONE;
+    }
+    for (int i = 0; i <= typos && i < m; ++i) /* the alignment starts with one of the first typos + 1 letters */
         for (int at = 0; at < first; ++at) if (fold((unsigned char)t[at]) == w[i]) { first = at; break; }
     if (m == 1) { /* one letter: its best place is where a word starts */
         for (int j = first; j < n; ++j) if (fold((unsigned char)t[j]) == *w && (best = !j || word_gap(t[j - 1]) ? HIT + START : HIT) == HIT + START) break;
@@ -355,23 +392,22 @@ static int word_score(int k, const char *t)
     }
     /* Rows run from just before the first place: every cell before it holds what column 0 holds. */
     int16_t row[2][2][256];
-    const char *tx = t + first - 1;
-    n -= first;
-    for (int j = 0; j <= n; ++j) row[0][0][j] = NONE, row[0][1][j] = 0;
+    int span = n - first;
+    for (int j = 0; j <= span; ++j) row[0][0][j] = NONE, row[0][1][j] = 0;
     for (int i = 1; i <= m; ++i) {
         int16_t (*was)[256] = row[(i - 1) & 1], (*now)[256] = row[i & 1];
         now[0][0] = NONE, now[1][0] = (int16_t)(was[1][0] - TYPO);
-        for (int j = 1; j <= n; ++j) {
-            int found = NONE;
-            if (fold((unsigned char)tx[j]) == w[i - 1]) {
+        for (int j = 1; j <= span; ++j) {
+            int found = NONE, at = first + j - 1;
+            if (fold((unsigned char)t[at]) == w[i - 1]) {
                 int from = was[0][j - 1] + RUN > was[1][j - 1] ? was[0][j - 1] + RUN : was[1][j - 1];
-                found = from + HIT + (first + j == 1 || word_gap(tx[j - 1]) ? START : 0);
+                found = from + HIT + (!at || word_gap(t[at - 1]) ? START : 0);
             }
             int kept = now[1][j - 1] - GAP, skipped = was[1][j] - TYPO, b = found > kept ? found : kept;
             now[0][j] = (int16_t)found, now[1][j] = (int16_t)(b > skipped ? b : skipped);
         }
     }
-    for (int j = 0; j <= n; ++j) if (row[m & 1][1][j] > best) best = row[m & 1][1][j];
+    for (int j = 0; j <= span; ++j) if (row[m & 1][1][j] > best) best = row[m & 1][1][j];
     return best * 4 >= m * HIT * 3 ? best : NONE; /* three quarters of a clean match, or it is noise */
 }
 
@@ -380,13 +416,26 @@ static int word_score(int k, const char *t)
  * one test of its letters, before any text is read. */
 static bool matches(struct item *it)
 {
-    if (!it->letters) it->letters = letters_of(at(it->title)) | letters_of(at(it->detail)) | (it->series ? letters_of(at(it->series)) : 0);
-    for (int k = 0; k < word_count; ++k) if (__builtin_popcountll(words[k].letters & ~it->letters) > words[k].typos) return false;
+    if (!it->searched) { /* once a book: each field's letters, and whether any field is not plain */
+        char f[256];
+        it->searched = 1;
+        for (int field = 0; field < 3; ++field) {
+            const char *text = field == 0 ? at(it->title) : field == 1 ? at(it->detail) : it->series ? at(it->series) : "";
+            fold_into(text, f), it->marks[field] = letters_of(f);
+            for (const unsigned char *c = (const unsigned char *)text; *c; ++c) if (*c >= 0x80) { it->searched |= 2; break; }
+        }
+    }
+    bool plain = !(it->searched & 2);
+    uint32_t any = it->marks[0] | it->marks[1] | it->marks[2];
+    for (int k = 0; k < word_count; ++k) if (__builtin_popcount(words[k].letters & ~any) > words[k].typos) return false;
     int total = 0;
     for (int k = 0; k < word_count; ++k) {
-        int t = word_score(k, at(it->title)), a = word_score(k, at(it->detail)), s = it->series ? word_score(k, at(it->series)) : NONE;
-        int best = t, by = a == NONE ? NONE : a - 2, in = s == NONE ? NONE : s - 4;
-        best = by > best ? by : best, best = in > best ? in : best;
+        int score[3] = { NONE, NONE, NONE }, best = NONE; /* a field lacking more letters than the typos allow is not read */
+        for (int field = 0; field < 3; ++field)
+            if ((field < 2 || it->series) && __builtin_popcount(words[k].letters & ~it->marks[field]) <= words[k].typos)
+                score[field] = word_score(k, field == 0 ? at(it->title) : field == 1 ? at(it->detail) : at(it->series), plain);
+        /* the title counts most, then the author, then the series */
+        for (int field = 0; field < 3; ++field) if (score[field] != NONE && score[field] - 2 * field > best) best = score[field] - 2 * field;
         if (best == NONE) return false;
         total += best;
     }
