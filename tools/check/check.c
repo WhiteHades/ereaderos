@@ -44,7 +44,7 @@ struct shown { char text[96]; struct ui_box in, at; int px, lines; uint8_t gray;
 static struct shown on[256];
 static struct { struct ui_box box; } target[128];
 static size_t on_n, target_n;
-static int rules_lines, flashes, refreshes_seen;
+static int flashes, refreshes_seen;
 static bool probing;
 static char where[256];
 
@@ -136,12 +136,12 @@ static bool ck_inside(const char *from, struct ui_box b, int x, int y)
 
 double live_now(void) { return 1795574460e3; } /* a Wednesday morning */
 static double clock_ms = 1e6;
-static int zone = 360, text_size, line_style;
+static int zone = 360, text_size, line_style, night;
 
 static void start_over(void)
 {
     char config[96];
-    snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\nline=%d\n", zone, text_size, line_style);
+    snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\nline=%d\ndark=%d\n", zone, text_size, line_style, night);
     disk_put(EREADEROS_CONFIG, config, strlen(config), 0);
     disk_put(KO_HOME "/settings/collection.lua", "return {\n}\n", 11, 0);
     static const char opened_books[] = "return {\n    [1] = {\n        [\"file\"] = \"" DOCS "Frankenstein - Mary Shelley.epub\",\n    },\n    [2] = {\n        [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n    },\n}\n";
@@ -224,6 +224,10 @@ static void check_page(void)
         for (size_t j = 0; j < i && icon(&on[i]); ++j) /* one mark, one meaning: not twice in a row */
             if (icon(&on[j]) && !strcmp(on[i].text, on[j].text) && abs(on[i].at.y - on[j].at.y) < 24 && on[i].at.y > BAR && on[i].at.y < NAV)
                 fail("twin", "the same mark twice in the row at %d (%s)", on[i].at.y, label(on[i].at.x - 40, on[i].at.y + 16, on[i].in));
+        /* One way to search, wherever it is drawn: the line's own, never a second on the page. */
+        if (icon(&on[i]) && !strcmp(on[i].text, UI_SEARCH))
+            for (size_t j = 0; j < i; ++j)
+                if (icon(&on[j]) && !strcmp(on[j].text, UI_SEARCH)) fail("twice", "two ways to search, at %d and %d", on[j].at.y, on[i].at.y);
         if (icon(&on[i])) continue;
         titles += on[i].px == sz.display && on[i].at.y < BAR + HEAD;
         int k = 0;
@@ -366,7 +370,8 @@ static void key(const char *keys)
 {
     for (; *keys; ++keys) {
         size_t i = 0;
-        while (i < on_n && (on[i].text[1] || tolower(on[i].text[0]) != tolower(*keys) || on[i].at.y < KEYS_Y)) ++i;
+        const char *want = *keys == ' ' ? "space" : (char[2]){ (char)tolower(*keys) };
+        while (i < on_n && (on[i].at.y < KEYS_Y || (*keys == ' ' ? strcmp(on[i].text, want) : on[i].text[1] || tolower(on[i].text[0]) != *want))) ++i;
         if (i == on_n) fail("story", "%s: no key %c", story, *keys);
         else tap_at(on[i].at.x + on[i].at.w / 2, on[i].at.y + on[i].at.h / 2);
     }
@@ -387,8 +392,32 @@ static bool begin(const char *name) { story = name; snprintf(where, sizeof where
 #define STORY(name) if (begin(name))
 #include "stories.h"
 
-int main(void)
+/* `check.sh shots`: the touched pages at the panel's own size, light and night, as PGM on the output. */
+static void shot(void)
 {
+    size_t n;
+    const uint8_t *f = ui_pixels(&n);
+    say("P5 %d %d 255\n", UI_W, UI_H);
+    for (size_t at = 0; at < n;) {
+        __wasi_size_t done = 0;
+        if (host_write(1, &(__wasi_ciovec_t){ f + at, n - at }, 1, &done) || !done) break;
+        at += done;
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && !strcmp(argv[1], "shots")) {
+        live_start(UI_W, UI_H, zone);
+        for (int i = 0; i < BOOKS; ++i) live_shelve(i);
+        live_home();
+        for (night = 0; night < 2; ++night) {
+            start_over(), shot();
+            go(LIBRARY_TAB), shot();
+            tap_at(60, 1400), key("mobu"), shot();
+        }
+        host_exit(0);
+    }
     live_start(536, 724, zone);
     for (int i = 0; i < BOOKS; ++i) live_shelve(i);
     live_home();
