@@ -46,6 +46,7 @@ const features = [
 const facts = [
   ['Yours', 'No account, no store, no ads and no telemetry.'],
   ['Small', 'The system image is 52 MB. About 40 MB of memory is in use at Home.'],
+  ['Linux inside', 'The newest stable Linux kernel, so what Linux is good at comes built in: security, speed, real files, SSH, and the tools you already know.'],
   ['Open', 'Linux, KOReader and ereaderOS are free software, and every release comes with their source.'],
   ['Reversible', 'It starts beside the factory software, which stays. Go back for a day or for good.'],
 ];
@@ -55,7 +56,7 @@ const facts = [
     <div class="flow">
       <p class="greet"><Mascot size="3.5rem" label="The ereaderOS mascot" /></p>
       <h1 id="_top" class="arrive">{headline.map((w, i) => <><span style={`--i: ${i}`}>{w}</span>{i < headline.length - 1 && ' '}</>)}</h1>
-      <p class="lead">A small and fast, open system that starts on your books, runs your apps, and answers to nobody else.</p>
+      <p class="lead">A small and fast, open operating system that starts on your books, runs your apps, and answers to nobody else.</p>
       <p class="actions">
         <a class="action main" href="/start/install/">Install</a>
         <a class="action" href="/start/devices/">Check your device</a>
@@ -82,11 +83,18 @@ const facts = [
 
   <section class="flow">
     <h2>Everything a reader needs, and nothing that pulls you away.</h2>
-    <ul class="screens">
-      {screens.map((s) => (
-        <li><Image src={s.src} alt="" widths={[300, 600]} sizes="(max-width: 30rem) 45vw, 14rem" quality={80} /><div><strong>{s.name}</strong><span>{s.text}</span></div></li>
-      ))}
-    </ul>
+    <div class="reel">
+      <ul tabindex="0" role="list" aria-label="Screens" data-reel>
+        {screens.map((s) => (
+          <li><button type="button" data-show={s.name} aria-label={`Open ${s.name} on the running Kindle`}><Image src={s.src} alt="" widths={[300, 600]} sizes="(max-width: 30rem) 60vw, 17rem" quality={80} /></button><p><strong>{s.name}</strong><span>{s.text}</span></p></li>
+        ))}
+      </ul>
+      <div class="steps">
+        <button type="button" aria-label="Previous screen" data-step="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.75 5.25 8 12l6.75 6.75" /></svg></button>
+        <div class="line" style={`--n: ${screens.length}`} aria-hidden="true"><i></i></div>
+        <button type="button" aria-label="Next screen" data-step="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.25 5.25 16 12l-6.75 6.75" /></svg></button>
+      </div>
+    </div>
   </section>
 
   <section class="flow">
@@ -123,9 +131,9 @@ const facts = [
   const pick = <T extends HTMLElement>(of: string) => document.querySelector<T>(of)!;
   const dialog = pick<HTMLDialogElement>('.viewer'), device = pick('.viewer .device'), seat = pick('.seat');
   const face = pick('[data-device]'), screen = pick('[data-screen]'), glare = pick('.glare'), hint = pick('[data-hint]');
-  live(screen, pick<HTMLButtonElement>('[data-power]'), hint);
-
   const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const kindle = live(screen, pick<HTMLButtonElement>('[data-power]'), hint);
+
   const TILT = 16, W = (2 * Math.PI) / 0.35, Z = 0.8;
   let x = 0, y = 0, vx = 0, vy = 0, tx = 0, ty = 0, frame = 0, last = 0;
 
@@ -149,13 +157,44 @@ const facts = [
     if (!frame) { last = performance.now(); frame = requestAnimationFrame(step); }
   };
 
-  pick('[data-look]').addEventListener('click', () => {
+  let from: HTMLElement | null = null;
+  const look = (by: HTMLElement) => {
     if (dialog.open) return;
+    from = by;
     device.append(face);
     pick('.viewer .stage').append(hint);
     dialog.showModal();
     screen.focus({ preventScroll: true });
+  };
+  pick('[data-look]').addEventListener('click', (e) => look(e.currentTarget as HTMLElement));
+
+  // The reel: native scrolling does the work; this only says where it is. A
+  // picture at the center opens that screen on the running Kindle.
+  const reel = pick('[data-reel]'), line = pick('.reel .line i');
+  const cards = [...reel.children] as HTMLElement[];
+  let now = 0;
+  const go = (i: number) => {
+    const card = cards[Math.max(0, Math.min(cards.length - 1, i))];
+    reel.scrollTo({ left: card.offsetLeft - (reel.clientWidth - card.offsetWidth) / 2, behavior: still.matches ? 'auto' : 'smooth' });
+  };
+  const seen = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) {
+      now = cards.indexOf(e.target as HTMLElement);
+      line.style.transform = `translateX(${now * 100}%)`;
+      document.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => { b.disabled = now + Number(b.dataset.step) < 0 || now + Number(b.dataset.step) >= cards.length; });
+    }
+  }, { root: reel, rootMargin: '0px -49% 0px -49%' });
+  cards.forEach((card, i) => {
+    seen.observe(card);
+    const button = card.querySelector('button')!;
+    button.addEventListener('click', () => {
+      if (i !== now) { go(i); return; }
+      look(button);
+      void kindle.show(button.dataset.show!);
+    });
+    button.addEventListener('focus', () => { if (button.matches(':focus-visible')) go(i); });
   });
+  document.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => b.addEventListener('click', () => go(now + Number(b.dataset.step))));
   dialog.addEventListener('pointermove', (e) => {
     if (screen.contains(e.target as Node)) aim(0, 0);
     else aim((e.clientX / innerWidth - 0.5) * 2, (e.clientY / innerHeight - 0.5) * 2);
@@ -168,6 +207,6 @@ const facts = [
     x = y = vx = vy = tx = ty = 0;
     device.style.transform = glare.style.transform = glare.style.opacity = '';
   };
-  dialog.addEventListener('close', () => { rest(); seat.append(face); pick('.reader').append(hint); pick('[data-look]').focus({ preventScroll: true }); });
+  dialog.addEventListener('close', () => { rest(); seat.append(face); pick('.reader').append(hint); from?.focus({ preventScroll: true }); });
   still.addEventListener('change', () => { if (still.matches) rest(); });
 </script>

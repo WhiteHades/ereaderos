@@ -10,7 +10,7 @@ const pages = names.map(pagesOf);
 const menu = pictures['../assets/live/pages/menu.avif'], terminal = pictures['../assets/live/pages/terminal.avif'];
 const W = 1072, H = 1448, CUE = 'This one is running. Try it.';
 
-type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_books' | 'live_touch' | 'live_lift' | 'live_book' | 'live_page' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
+type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_reset' | 'live_books' | 'live_touch' | 'live_lift' | 'live_book' | 'live_page' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
 
 export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLElement) {
   const canvas = screen.querySelector('canvas')!;
@@ -206,4 +206,25 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   const data = (navigator as { connection?: { saveData?: boolean } }).connection;
   if (!data?.saveData) addEventListener('load', () => void idle().then(() => setTimeout(start, 400)), { once: true });
   if (document.readyState === 'complete' && !data?.saveData) void idle().then(start);
+
+  // Takes the running Kindle to one of its screens, the way a finger would.
+  const ways: Record<string, number[][]> = {
+    Library: [[321, 1364]], List: [[321, 1364], [1011, 158]], Show: [[321, 1364], [113, 353]], Search: [[321, 1364], [205, 265]],
+    Book: [[321, 1364], [129, 507, 700]], Reading: [[215, 500]], 'Quick controls': [[536, 40]], 'Reading time': [[943, 156]],
+    Files: [[536, 1364]], Apps: [[750, 1364]], Settings: [[965, 1364]], LocalSend: [[965, 1364], [322, 440]],
+  };
+  return {
+    async show(name: string) {
+      await start();
+      if (!os) return;
+      if (off) { again(); await start(); }
+      reading = null;
+      os!.live_back(-1, 0);
+      os!.live_reset();
+      flush();
+      let t = performance.now();
+      for (const [x, y, hold = 60] of ways[name] ?? []) { t += 1000; tap(x, y, t, { x, y }, t - hold); }
+      if (name === 'Sleep') press();
+    },
+  };
 }

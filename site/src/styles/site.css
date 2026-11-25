@@ -51,10 +51,36 @@
 .formats { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0; list-style: none; }
 .formats li { margin: 0; padding: 0.35rem 0.85rem; border: 1px solid var(--line); border-radius: 999px; font-weight: 560; font-variant-numeric: tabular-nums; }
 .front .aside { color: var(--ink-soft); }
-.screens { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(8rem, 5rem + 12vw, 13rem)), 1fr)); gap: var(--space-l) var(--space-m); padding: 0; list-style: none; }
-.screens li { display: grid; gap: var(--space-s); align-content: start; margin: 0; }
-.screens img { inline-size: 100%; block-size: auto; aspect-ratio: 1072 / 1448; border: 1px solid var(--line); border-radius: 0.5rem; margin: 0; }
-.screens strong { display: block; font-weight: 560; }
+/* The reel: one row on native scrolling. Where the browser can tie motion to scroll, pictures turn away and dim
+   as they leave the center, and only the one there speaks. After React Bits' Depth Carousel. */
+.reel ul { --card: clamp(11rem, 8rem + 12vw, 16rem); display: flex; gap: clamp(0.75rem, 0.4rem + 1.4vw, 1.5rem); margin: 0; padding: 0.5rem calc(50% - var(--card) / 2) 0; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; list-style: none; perspective: 1200px; outline-offset: 4px; }
+.reel li { flex: none; inline-size: var(--card); margin: 0; scroll-snap-align: center; display: grid; gap: var(--space-s); align-content: start; view-timeline: --card inline; }
+.reel li button { padding: 0; border: 0; border-radius: 0.75rem; background: transparent; cursor: pointer; touch-action: manipulation; }
+.reel li button:active { scale: 0.98; }
+.reel img { display: block; inline-size: 100%; block-size: auto; aspect-ratio: 1072 / 1448; border: 1px solid var(--line); border-radius: 0.75rem; margin: 0; }
+.reel p { text-align: center; text-wrap: balance; }
+.reel strong { display: block; font-weight: 560; }
+.reel p span { color: var(--ink-soft); line-height: 1.5; }
+.steps { display: flex; align-items: center; justify-content: center; gap: var(--space-s); margin-block-start: var(--space-s); }
+.steps button { display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink); cursor: pointer; touch-action: manipulation; }
+.steps button:disabled { opacity: 0.3; cursor: default; }
+.steps button:active:not(:disabled) { scale: 0.95; }
+.steps svg { inline-size: 1.5rem; block-size: 1.5rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) and (pointer: fine) { .steps button:hover:not(:disabled) { background: var(--paper-soft); } }
+.line { inline-size: min(16rem, 50%); block-size: 2px; background: var(--line); overflow: clip; }
+.line i { display: block; inline-size: calc(100% / var(--n)); block-size: 100%; background: var(--ink); }
+@keyframes turn { from { transform: translateX(-18%) rotateY(-32deg) scale(0.82); opacity: 0.35; } 50% { transform: none; opacity: 1; } to { transform: translateX(18%) rotateY(32deg) scale(0.82); opacity: 0.35; } }
+@keyframes speak { from, 36%, 64%, to { opacity: 0; } 50% { opacity: 1; } }
+@keyframes dim { from, to { opacity: 0.35; } 50% { opacity: 1; } }
+@supports (animation-timeline: view()) {
+  .reel li button { animation: dim linear both; animation-timeline: --card; }
+  .reel li p { animation: speak linear both; animation-timeline: --card; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .line i { transition: transform 250ms var(--ease-out); }
+  .steps button, .reel li button { transition: scale var(--press); }
+  @supports (animation-timeline: view()) { .reel li button { animation-name: turn; } }
+}
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-l) var(--space-m); padding: 0; list-style: none; }
 .facts li { margin: 0; border-block-start: 1px solid var(--line); padding-block-start: var(--space-s); }
 .facts strong { display: block; font-weight: 560; margin-block-end: 0.35rem; }

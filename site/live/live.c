@@ -252,6 +252,14 @@ void EXPORT(live_home)(void)
     home();
 }
 
+/* Home, with nothing open over it, whatever was there. */
+void EXPORT(live_reset)(void)
+{
+    sleep_page(false);
+    tab = HOME, settings_page = TOP, stats_open = false, page = 0, shelf = ALL;
+    home();
+}
+
 /* A finger on the panel, in its pixels: 0 down, 1 moved, 2 up, 3 gone.
  * True when an app was started: live_app says which. */
 int EXPORT(live_touch)(int kind, int x, int y, double ms)
