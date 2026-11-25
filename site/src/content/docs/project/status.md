@@ -19,3 +19,5 @@ ereaderOS is in **alpha** on one device. There is no public release yet.
 | Memory in use at Home | about 40 MB of 512 MB |
 | Change of tab, with the panel's refresh | 0.64 s |
 | Update and restart over the cable | 29 s |
+
+What is missing moves faster with your help: see [Ways to help](/contribute/help/).

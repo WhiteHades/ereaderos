@@ -5,7 +5,9 @@
 .sl-markdown-content p { text-wrap: pretty; }
 .site-title { font-weight: 600; letter-spacing: -0.01em; }
 
-.note { margin-block-start: var(--space-l); padding-block-start: var(--space-m); border-block-start: 1px solid var(--line); color: var(--ink-soft); font-size: 0.8125rem; line-height: 1.6; max-inline-size: 70ch; }
+.made { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem var(--space-m); margin-block-start: var(--space-l); padding-block-start: var(--space-m); border-block-start: 1px solid var(--line); }
+.made svg { inline-size: 1em; block-size: 1em; vertical-align: -0.12em; fill: currentColor; }
+.note { margin-block-start: var(--space-m); color: var(--ink-soft); font-size: 0.8125rem; line-height: 1.6; max-inline-size: 70ch; }
 
 /* ---- front page ---- */
 [data-has-hero] .page { --sl-content-width: 72rem; }
@@ -125,13 +127,21 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
 @media (prefers-reduced-motion: no-preference) { .pill a { transition: transform var(--press), background-color 150ms ease; } }
 @media (prefers-reduced-transparency: reduce) { .pill { background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; } }
 @media (prefers-contrast: more) { .pill { background: var(--paper); border-color: var(--ink); } }
-@container (width < 29.5rem) { .pill .brand span { position: absolute; inline-size: 1px; block-size: 1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; } }
+.pill .theme { flex: none; display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink); cursor: pointer; touch-action: manipulation; }
+.theme svg { inline-size: 1.25rem; block-size: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.theme .half { fill: currentColor; stroke: none; }
+.theme:not([data-now='light']) :is(.rays, .sun), .theme:not([data-now='dark']) .moon, .theme:is([data-now='light'], [data-now='dark']) :is(.auto, .half) { display: none; }
+.pill .theme:active { transform: scale(0.97); }
+.pill .theme:focus-visible { outline-offset: -3px; }
+@media (hover: hover) and (pointer: fine) { .pill .theme:hover { background: color-mix(in oklch, var(--ink) 7%, transparent); } }
+@container (width < 34rem) { .pill .brand span { position: absolute; inline-size: 1px; block-size: 1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; } }
+@container (width < 24rem) { .pill a[href='/start/first-steps/'] { display: none; } }
 @container (width < 18rem) { .pill { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } }
 
 /* Docs: headings step up gently, and notices stay in the gray scale. */
 .sl-markdown-content { --sl-text-h2: 1.5rem; --sl-text-h3: 1.2rem; }
 .sl-markdown-content .starlight-aside { --sl-color-asides-border: var(--ink); --sl-color-asides-text-accent: var(--ink); background: var(--paper-soft); border-color: var(--ink); }
 .sl-markdown-content .starlight-aside__title { color: var(--ink); }
-.note a { color: inherit; }
+.note a, .made a { color: inherit; }
 .site-title { gap: 0.5rem; }
 .site-title img { block-size: 1.25rem; inline-size: auto; }
