@@ -134,7 +134,7 @@ function M.home(Menu)
         if listen then listen(self, ...) end
         local ui = self.ui
         if not ui or ui.ereaderos_home then return end
-        local edge, gesture = require("device").screen:getHeight() * 15 / 16, ui.onGesture
+        local screen, UIManager = require("device").screen, require("ui/uimanager")
         ui.ereaderos_home = true
         -- Said once, then out of the way: the first three books opened tell how to leave in one move.
         local told = G_reader_settings and G_reader_settings:readSetting("ereaderos_home_hint", 0) or 3
@@ -147,13 +147,17 @@ function M.home(Menu)
             M.prewarming = false
             require("ui/uimanager"):nextTick(M.park)
         end
+        -- The class's handler as it is now: KOReader swaps in a filtered one while touch input is off, and
+        -- then the edge is not ours either. The edge is read each time, as the screen may have turned.
         ui.onGesture = function(widget, ev, ...)
+            local forward = getmetatable(widget).__index.onGesture
             local from = ev.ges == "pan" and ev.start_pos or ev.pos
-            if (ev.ges == "swipe" or ev.ges == "pan") and ev.direction == "north" and from and from.y >= edge then
+            if not UIManager._input_gestures_disabled and (ev.ges == "swipe" or ev.ges == "pan") and ev.direction == "north"
+                and from and from.y >= screen:getHeight() * 15 / 16 then
                 if not M.leaving then M.leave(self) end
                 return true -- a drag reports many times; it leaves once
             end
-            return gesture(widget, ev, ...)
+            return forward(widget, ev, ...)
         end
     end
     if Menu.onReaderReady == listen then Menu.onReaderReady = Menu.initGesListener end -- the reader sets its gestures on this event
