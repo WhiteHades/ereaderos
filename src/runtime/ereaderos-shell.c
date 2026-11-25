@@ -2278,14 +2278,22 @@ static void open_book(const struct item *it, const struct app *a) { open_path(at
 
 static int forget(const char *path, const struct stat *, int, struct FTW *) { return remove(path); }
 
-/* Deletes the book and KOReader's sidecar with its notes and cover. */
+/* Deletes the book and what KOReader keeps for it alone. Two books of one name in one
+ * folder (Book.epub, Book.pdf) share Book.sdr: the folder, with the cover, goes with the last. */
 static void delete_book(const struct item *it)
 {
-    char sidecar[4128];
-    snprintf(sidecar, sizeof sidecar, "%.*s.sdr", (int)(extension(at(it->path)) - at(it->path) - 1), at(it->path));
-    (void)unlink(at(it->path));
-    if (!strcmp(at(it->path), current.path)) *current.path = '\0';
-    (void)nftw(sidecar, forget, 8, FTW_DEPTH | FTW_PHYS);
+    const char *path = at(it->path), *ext = extension(path);
+    char sidecar[4128], own[4200];
+    snprintf(sidecar, sizeof sidecar, "%.*s.sdr", (int)(ext - path - 1), path);
+    (void)unlink(path);
+    if (!strcmp(path, current.path)) *current.path = '\0';
+    snprintf(own, sizeof own, "%s/metadata.%s.lua", sidecar, ext), (void)unlink(own);
+    snprintf(own, sizeof own, "%s/metadata.%s.lua.old", sidecar, ext), (void)unlink(own);
+    bool others = false;
+    DIR *d = opendir(sidecar);
+    for (struct dirent *e; d && (e = readdir(d));) others |= !strncmp(e->d_name, "metadata.", 9);
+    if (d) closedir(d);
+    if (!others) (void)nftw(sidecar, forget, 8, FTW_DEPTH | FTW_PHYS);
 }
 
 /* Leaving a book's page: its list shows what changed there. */
