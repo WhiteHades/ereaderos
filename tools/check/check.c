@@ -195,6 +195,8 @@ static void check_text(const struct shown *s)
     }
     if (s->gray % 0x11) fail("gray", "\"%s\" in 0x%02x", s->text, s->gray);
     if (a.x < 16 || a.x + a.w > UI_W - 16 || a.y < 0 || a.y + a.h > UI_H) fail("margin", "\"%s\" at %d to %d", s->text, a.x, a.x + a.w);
+    /* The bottom bar keeps the page's 48 px margins, at both ends. */
+    if (a.y >= NAV && !typing() && (a.x < M - 8 || a.x + a.w > UI_W - M + 8)) fail("margin", "\"%s\" in the bottom bar at %d to %d", s->text, a.x, a.x + a.w);
     if (s->cut && !icon(s) && !from_books(s->text)) fail("cut", "\"%s\" does not fit its %dx%d", s->text, s->in.w, s->in.h);
     if (icon(s)) return;
     /* Words: plain, quiet, sentence case. */

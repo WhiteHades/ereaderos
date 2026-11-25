@@ -1078,7 +1078,7 @@ static void draw_title(const char *title, const char *parent, const char *action
     page_title = title, page_back = parent, page_action = action;
     if (!typing() || !parent) return;
     /* The keyboard has the bottom. */
-    ui_text((struct ui_box){ M - 12, BAR, 56, TYPED }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
+    ui_text((struct ui_box){ M, BAR, 56, TYPED }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ M + 36, BAR, 300, TYPED }, parent, sz.body, UI_REGULAR, UI_LEFT, 0x33, 1);
     ui_text((struct ui_box){ 320, BAR, UI_W - 640, TYPED }, title, sz.title, UI_BOLD, UI_CENTER, 0, 1);
 }
@@ -1135,7 +1135,7 @@ static void draw_nav(void)
     int px = tall && sz.body < 40 ? sz.body : sz.caption;
     ui_fill(NAVBAR, 255);
     if (page_back) {
-        ui_text((struct ui_box){ M - 12, NAV, 56, NAVBAR.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
+        ui_text((struct ui_box){ M, NAV, 56, NAVBAR.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
         ui_text((struct ui_box){ M + 36, NAV, 300, NAVBAR.h }, page_back, px, UI_REGULAR, UI_LEFT, 0x33, 1);
         ui_text((struct ui_box){ 320, NAV, UI_W - 640, NAVBAR.h }, page_title, px, UI_BOLD, UI_CENTER, 0, 1);
         if (page_action) ui_text((struct ui_box){ UI_W - SIDE - 200, NAV, 200, NAVBAR.h }, page_action, px, UI_REGULAR, UI_RIGHT, 0, 1);
@@ -1286,7 +1286,7 @@ static void draw_files(void)
         p = next ? next : p + n + 1;
     }
     bool nested = strcmp(folder, LIBRARY) != 0;
-    if (nested) ui_text((struct ui_box){ M - 12, UP.y, 56, UP.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0x33, 1);
+    if (nested) ui_text((struct ui_box){ M, UP.y, 56, UP.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0x33, 1);
     ui_text((struct ui_box){ nested ? M + 36 : M, UP.y, UI_W - 2 * M - 36, UP.h }, trail, sz.body, UI_REGULAR, UI_LEFT, 0x33, 1);
     size_t first = page * per_page();
     for (size_t i = first; i < list.shown && i < first + per_page(); ++i) {
