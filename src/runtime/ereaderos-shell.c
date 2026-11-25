@@ -3036,7 +3036,7 @@ static void on_touch(struct ui_touch t)
     bool on_line = !typing() && t.y >= NAV, slide = on_line && (t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE);
     if (dock && touch) {
         dock = false;
-        if (ui_inside(DOCK, t.x, t.y)) { go_to(slot_at(t.x), false); return; }
+        if (ui_inside(DOCK, t.x, t.y) && slot_at(t.x) >= 0) { go_to(slot_at(t.x), false); return; } /* an empty end only lowers the bar */
         draw(BELOW);
         return;
     }
