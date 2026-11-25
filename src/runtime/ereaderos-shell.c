@@ -887,7 +887,7 @@ static void draw_status(void)
     if (*wifi_ssid) ui_text((struct ui_box){ x - 72, 0, 56, BAR }, UI_WIFI, sz.body, UI_ICON, UI_RIGHT, 0, 1);
 }
 
-/* One hairline sets the bar apart; a soft tile marks the current tab. */
+/* One hairline sets the bar apart, and is dark over the current tab. */
 static void draw_nav(void)
 {
     static const char *const icons[] = { UI_HOME, UI_BOOKS, UI_FOLDER, UI_APPS, UI_GEAR };
@@ -895,7 +895,7 @@ static void draw_nav(void)
     ui_fill((struct ui_box){ M, NAV, UI_W - 2 * M, 2 }, 0xcc);
     for (int i = 0; i < TABS; ++i) {
         struct ui_box b = { M + i * (UI_W - 2 * M - TILE) / (TABS - 1), NAV + 28, TILE, 112 };
-        if (i == tab) ui_round(b, CARD_RADIUS, 0xdd);
+        if (i == tab) ui_fill((struct ui_box){ b.x, NAV, b.w, 4 }, 0);
         ui_text(b, icons[i], 56, UI_ICON, UI_CENTER, 0, 1);
     }
 }
