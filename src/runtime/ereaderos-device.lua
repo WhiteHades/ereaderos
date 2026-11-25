@@ -215,7 +215,7 @@ end
 -- else (the daemon's sleep, which may catch a reader stopping itself) only stops it again.
 local function stop_until_asked(c, pid)
     local function asked() local f = io.open("/run/ereaderos/open") if f then f:close() end return f ~= nil end
-    repeat c.kill(pid, 19) until asked()
+    while not asked() do c.kill(pid, 19) end -- asked first: a wake that came before the stop is never missed
 end
 
 function M.park()
