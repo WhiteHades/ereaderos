@@ -53,7 +53,7 @@ static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, U
     SEARCH_BACK = { 0, BAR, M + 72, TYPED }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
     SHEET = { 0, BAR, UI_W, 392 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 392 }, HANDLE = { 0, BAR + 324, UI_W, 68 },
     DIMMER = { M - 16, BAR + 216, 96, 120 }, SLIDER = { M + 80, BAR + 216, UI_W - 2 * M - 160, 120 },
-    BRIGHTER = { UI_W - M - 80, BAR + 216, 96, 120 },
+    BRIGHTER = { UI_W - M - 80, BAR + 216, 96, 120 }, GLIDE = { SLIDER.x, SLIDER.y, SLIDER.w, HANDLE.y - SLIDER.y }, /* the slider, above the handle */
     DIALOG = { 136, 520, 800, 352 }, CANCEL = { 136, 752, 400, 120 }, CONFIRM = { 536, 752, 400, 120 };
 
 /* The bottom bar is the owner's choice; what stands on it moves with its height. */
@@ -2973,7 +2973,7 @@ static bool on_drag(struct ui_touch t)
     }
     struct layout *o = drag.over;
     drag.over = nullptr;
-    if (!drag.moved) return t.gesture == UI_NONE;
+    if (!drag.moved) { if (t.gesture == UI_NONE) draw(sheet ? OPEN_SHEET : SCREEN); return t.gesture == UI_NONE; } /* a cancel takes the outline away */
     if (t.gesture != UI_NONE && drag.to != drag.from && drag.to != drag.from + 1)
         layout_move(o, drag.place[drag.from], drag.to < drag.n ? drag.place[drag.to] : (size_t)drag.place[drag.n - 1] + 1);
     draw(sheet ? OPEN_SHEET : SCREEN);
@@ -3014,7 +3014,7 @@ static void raise_dock(void)
     (void)ui_show(DOCK, UI_CLEAN);
 }
 
-/* The strip and the mascot: press, slide to a place and let go. */
+/* The strip: press, slide to a place and let go. */
 static bool on_slide(struct ui_touch t)
 {
     static int under = -1;
@@ -3030,11 +3030,13 @@ static bool on_slide(struct ui_touch t)
         (void)ui_show(DOCK, UI_FAST);
         return true;
     }
-    if (under < 0) return false;
-    int slot = under;
+    /* Where the finger lifts, inside the raised bar, is the place; a second finger or a lost touch picks none. */
+    int slot = under >= 0 && t.gesture != UI_NONE && ui_inside(DOCK, t.to_x, t.to_y) ? slot_at(t.to_x) : -1;
+    bool slid = under >= 0;
     under = -1;
-    go_to(slot, false);
-    return true;
+    if (slot >= 0 && (slot != THE_BOOK || *current.path)) { go_to(slot, false); return true; }
+    if (slid && dock) draw_dock(), (void)ui_show(DOCK, UI_FAST);
+    return slid;
 }
 
 /* A finger on the light's slider owns it from the moment it lands: the light follows at once and is
@@ -3050,21 +3052,23 @@ static void glide_show(int level)
 }
 static bool on_glide(struct ui_touch t)
 {
+    if (glide.on && t.gesture == UI_LIFT) glide.on = false, (void)ereaderos_light_show(glide.kept); /* the last contact never ended, as across a sleep */
     if (!glide.on) {
-        if (!sheet || t.gesture != UI_LIFT || !ui_inside(SLIDER, t.x, t.y)) return false;
+        if (!sheet || t.gesture != UI_LIFT || !ui_inside(GLIDE, t.x, t.y)) return false;
         glide = (typeof(glide)){ .on = true, .kept = ereaderos_light_get(), .shown = -1 };
         glide_show(slider_level(t.x));
         return true;
     }
     int dx = abs(t.to_x - t.x), dy = abs(t.to_y - t.y);
+    if (!glide.decided && (dx >= 40 || dy >= 40)) glide.decided = true, glide.upright = dy >= dx; /* as a swipe is read: a tie is upright */
     if (t.gesture == UI_DRAG) {
-        if (!glide.decided && (dx >= 40 || dy >= 40)) glide.decided = true, glide.upright = dy > dx;
         if (sheet) glide_show(glide.upright ? glide.kept : slider_level(t.to_x));
         return true;
     }
     glide.on = false;
-    bool keep = sheet && !glide.upright && t.gesture != UI_NONE && t.gesture != UI_LIFT;
-    if (!keep || ereaderos_light_set(slider_level(t.to_x))) (void)ereaderos_light_show(glide.kept);
+    bool keep = sheet && !glide.upright && t.gesture != UI_NONE;
+    /* A failed save shows what is saved, which may be the new level when only its last step failed. */
+    if (!keep || ereaderos_light_set(slider_level(t.to_x))) (void)ereaderos_light_show(setting("frontlight", glide.kept));
     if (!sheet) return true;
     if (glide.upright && t.gesture == UI_UP_SWIPE) { sheet = false; draw(tab == SETTINGS ? SCREEN : OPEN_SHEET); return true; }
     draw(SHEET);
@@ -3072,7 +3076,7 @@ static bool on_glide(struct ui_touch t)
 }
 
 /* What the touch panel holds for one finger from its first report: the strip, and the light's slider while it shows. */
-static void grab_input(void) { ui_input_grab(line < STRIP ? UI_H : NAV, sheet ? SLIDER : (struct ui_box){}); }
+static void grab_input(void) { ui_input_grab(line < STRIP ? UI_H : NAV, sheet ? GLIDE : (struct ui_box){}); }
 
 static void on_touch(struct ui_touch t)
 {

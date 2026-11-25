@@ -295,6 +295,7 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
         if (touch.lifted && !touch.up) { *out = (struct ui_touch){ UI_LIFT, touch.x0, touch.y0, touch.x, touch.y }; return true; }
     }
     if (!touch.up) {
+        if (touch.lifted && touch.multi) { touch.lifted = false; *out = (struct ui_touch){ UI_NONE, touch.x0, touch.y0, touch.x, touch.y }; return true; }
         if (touch.lifted) *out = (struct ui_touch){ UI_DRAG, touch.x0, touch.y0, touch.x, touch.y };
         return touch.lifted;
     }

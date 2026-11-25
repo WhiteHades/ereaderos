@@ -122,6 +122,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   const say = () => {
     const now = os && !off ? (reading ? (reading.book < 0 ? 'Terminal' : `Page ${reading.page + 1} of ${titles[reading.book]}`) : words(os.live_says())) : 'Off';
     if (said !== now) said = now, screen.dispatchEvent(new CustomEvent('says', { detail: now }));
+    screen.classList.toggle('sheet', now.startsWith('Quick controls')); // its slides are the device's, not the page's
   };
   const words = (at: number) => { const m = new Uint8Array(os!.memory.buffer, at); return new TextDecoder().decode(m.subarray(0, m.indexOf(0))); };
   const after = () => {
@@ -134,6 +135,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   const restart = () => { off = false; reading = null; ++serial; os!.live_reset(); flush(); };
   const again = () => { os = null; ready = null; void start(); };
   const press = () => {
+    cancel();
     if (!os) return;
     if (off) { restart(); return; }
     ++serial;
@@ -150,7 +152,13 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
 
   // ---- touch ----
   // A touch reaches the program as it lands and with every move, as the panel sends it; held means it was lifted to drag.
-  let down: { x: number; y: number; t: number } | null = null, sent = false, held = false, lift = 0;
+  let down: { x: number; y: number; t: number } | null = null, id = -1, sent = false, held = false, lift = 0;
+  // A touch that stops short, as a second finger, the browser taking it or the device changing under it does.
+  const cancel = () => {
+    clearTimeout(lift);
+    if (sent && os) { os.live_touch(3, 0, 0, performance.now()); flush(); }
+    down = null; id = -1; sent = held = false;
+  };
   const at = (e: PointerEvent) => {
     const r = screen.getBoundingClientRect();
     return { x: Math.round(Math.max(0, Math.min(W - 1, ((e.clientX - r.left) / r.width) * W))), y: Math.round(Math.max(0, Math.min(H - 1, ((e.clientY - r.top) / r.height) * H))), t: e.timeStamp };
@@ -187,9 +195,12 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     void turn(book < 0 ? 0 : os!.live_page(book));
   };
   screen.addEventListener('pointerdown', (e) => {
-    if (!e.isPrimary || e.button) return;
+    if (e.button) return;
+    if (down) { cancel(); return; } // a second finger ends the touch, as on the panel
+    if (!e.isPrimary) return;
     void start();
     const from = down = at(e);
+    id = e.pointerId;
     screen.setPointerCapture(e.pointerId);
     clearTimeout(lift);
     sent = !!os && !off && !reading && !os.live_asleep();
@@ -203,23 +214,24 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     }, 500);
   });
   screen.addEventListener('pointermove', (e) => {
-    if (!down || !e.isPrimary) return;
+    if (!down || e.pointerId !== id) return;
     const to = at(e);
     if (sent) { os!.live_touch(1, to.x, to.y, to.t); flush(); }
-    if (!held && Math.hypot(to.x - down.x, to.y - down.y) > 40) clearTimeout(lift);
+    if (!held && (Math.abs(to.x - down.x) >= 40 || Math.abs(to.y - down.y) >= 40)) clearTimeout(lift); // as the device reads a still finger
   });
   screen.addEventListener('touchmove', (e) => { if (held) e.preventDefault(); }, { passive: false });
   screen.addEventListener('contextmenu', (e) => e.preventDefault());
   screen.addEventListener('pointerup', async (e) => {
+    if (e.pointerId !== id) return;
     const from = down;
     clearTimeout(lift);
-    down = null;
-    if (!from || !e.isPrimary) return;
+    down = null; id = -1;
+    if (!from) return;
     const to = at(e);
     if (!os) await start(); // the first touch may come before the program
     try { tap(to.x, to.y, to.t, from, from.t); } catch { again(); } // a program that failed starts over
   });
-  screen.addEventListener('pointercancel', () => { clearTimeout(lift); if (sent) { os?.live_touch(3, 0, 0, performance.now()); flush(); } down = null; sent = held = false; });
+  screen.addEventListener('pointercancel', (e) => { if (e.pointerId === id) cancel(); });
   screen.addEventListener('keydown', async (e) => {
     const n = Number(e.key);
     const keys: Record<string, () => void> = {
@@ -229,6 +241,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     const act = n >= 1 && n <= 5 ? () => { if (!reading) tap(196 + (n - 1) * 169, LINE); } : keys[e.key]; // the bar's slots, left to right
     if (!act) return;
     e.preventDefault();
+    cancel();
     await start();
     act();
   });
@@ -252,6 +265,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   return {
     /** Opens a book by its number, for those who do not point. */
     async open(book: number) {
+      cancel();
       await start();
       if (!os) return;
       if (off) restart();
@@ -262,6 +276,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
       if (started) opened();
     },
     async show(name: string) {
+      cancel();
       await start();
       if (!os) return;
       if (off) restart();
