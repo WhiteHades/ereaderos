@@ -23,6 +23,7 @@ static uint8_t *px;
 static size_t stride;
 static FBInkConfig base;
 static bool night, flipped; /* the panel itself inverts while a reader in night mode has the screen */
+static bool contrast;
 
 int ui_open(void)
 {
@@ -68,6 +69,8 @@ void ui_night(bool on)
     night = on;
     base.is_nightmode = on != flipped;
 }
+
+void ui_contrast(bool on) { contrast = on; }
 
 void ui_close(void)
 {
@@ -172,7 +175,7 @@ struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font 
     };
     FBInkConfig c = base;
     /* White text is black text inverted; the palette has no white foreground. */
-    c.fg_color = (FG_COLOR_INDEX_T)(gray == 255 ? 0 : gray / 17);
+    c.fg_color = (FG_COLOR_INDEX_T)(gray == 255 || contrast ? 0 : gray / 17);
     c.is_inverted = gray == 255;
     c.is_centered = align == UI_CENTER;
     c.is_halfway = lines == 1;

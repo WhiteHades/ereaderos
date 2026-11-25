@@ -104,7 +104,8 @@ static bool stats_open;
 static char folder[4096] = LIBRARY, status_text[64], query[48];
 static bool launching;
 static size_t coverless;
-static int cover_job = -1;
+static int cover_job = -1, library_watch = -1, picture_watch = -1;
+static bool pictures_came; /* while the job ran */
 /* The book list stays until a change can make it wrong: a new or removed book,
  * a cover, a return from an app, or the Files tab reusing the list. */
 static bool books_stale = true;
@@ -510,6 +511,14 @@ static void sleep_text(char out[24])
     else snprintf(out, 24, "Never");
 }
 
+/* Minutes ahead of UTC, as clocks anywhere are; earlier versions kept whole hours, of any size. */
+static int zone_minutes(void)
+{
+    int hours = setting("utc_offset", 0), offset = setting("utc_minutes", (hours < -12 ? -12 : hours > 14 ? 14 : hours) * 60);
+    return offset < -720 ? -720 : offset > 840 ? 840 : offset;
+}
+static bool night_shown;
+
 /* Interface size, night mode and the time zone, read from the shared config. */
 static void apply_settings(void)
 {
@@ -517,20 +526,31 @@ static void apply_settings(void)
     unsigned i = (unsigned)setting("interface_size", 0) % 3;
     sz = (typeof(sz)){ 26 * scale[i] / 100, 32 * scale[i] / 100, 38 * scale[i] / 100, 46 * scale[i] / 100,
                        56 * scale[i] / 100, ROW * scale[i] / 100 };
-    ui_night(setting("dark", 0));
-    int offset = setting("utc_offset", 0);
-    char tz[16];
-    if (offset) snprintf(tz, sizeof tz, "<%+03d>%d", offset, -offset);
+    ui_contrast(setting("contrast", 0));
+    int offset = zone_minutes();
+    char tz[24];
+    if (offset) snprintf(tz, sizeof tz, "<%+03d%02d>%s%d:%02d", offset / 60, abs(offset % 60), offset > 0 ? "-" : "", abs(offset) / 60, abs(offset) % 60);
     else snprintf(tz, sizeof tz, "UTC0");
     setenv("TZ", tz, 1);
     tzset();
+    ui_night(night_shown = ereaderos_dark());
 }
 
 static void zone_text(char out[48])
 {
-    int offset = setting("utc_offset", 0);
-    if (offset) snprintf(out, 48, "UTC%+d", offset);
+    int offset = zone_minutes();
+    if (offset % 60) snprintf(out, 48, "UTC%c%d:%02d", offset < 0 ? '-' : '+', abs(offset) / 60, abs(offset) % 60);
+    else if (offset) snprintf(out, 48, "UTC%+d", offset / 60);
     else snprintf(out, 48, "UTC");
+}
+
+/* The next offset in use anywhere: half hours, and the three quarter hours. */
+static void next_zone(int step)
+{
+    int offset = zone_minutes() / 15 * 15;
+    do offset += step * 15;
+    while (offset % 30 && offset != 345 && offset != 525 && offset != 765);
+    if (offset >= -720 && offset <= 840) set_setting("utc_minutes", offset);
 }
 
 /* Wi-Fi */
@@ -873,7 +893,7 @@ static void draw_status(void)
     char clock[8] = "", battery[8] = "";
     time_t now = time(nullptr);
     struct tm tm;
-    if (localtime_r(&now, &tm) && tm.tm_year >= 124) strftime(clock, sizeof clock, "%H:%M", &tm);
+    if (localtime_r(&now, &tm) && tm.tm_year >= 124) strftime(clock, sizeof clock, setting("clock_12", 0) ? "%-I:%M" : "%H:%M", &tm);
     if (known) snprintf(battery, sizeof battery, "%d%%", b.percent);
     static const char *const cells[] = { UI_BATTERY_0, UI_BATTERY_1, UI_BATTERY_2, UI_BATTERY_3 };
     int level = known ? (b.percent + 16) / 33 : 0;
@@ -1267,14 +1287,47 @@ static void draw_details(void)
     draw_row(action(actions - 1), UI_TRASH, nullptr, "Delete book", nullptr, nullptr, false);
 }
 
+/* The owner's sleep pictures, and each as the raw panel image the sleep screen
+ * maps; the cover pass makes the ones that are missing. */
+#define PICTURES "/mnt/us/screensavers"
+#define PREPARED "/mnt/us/ereaderos/sleep"
+/* Whether one of the owner's pictures waits to be prepared. Of the ones that
+ * are, one by chance in `ready`: whole, and made from the file as it is now,
+ * whose time it carries. One that could not be read leaves an empty file. */
+static bool pictures_wait(char ready[320])
+{
+    bool wait = false;
+    unsigned seen = 0;
+    int more = 0;
+    DIR *d = opendir(PICTURES);
+    for (struct dirent *e; d && (e = readdir(d));) {
+        struct stat from, made;
+        char path[320];
+        if (e->d_name[0] == '.' || !*extension(e->d_name) || fstatat(dirfd(d), e->d_name, &from, 0) || !S_ISREG(from.st_mode)) continue;
+        --more;
+        snprintf(path, sizeof path, PREPARED "/%.255s.gray", e->d_name);
+        if (stat(path, &made) || made.st_mtime != from.st_mtime) { wait = true; continue; }
+        uint32_t dice;
+        ereaderos_random(&dice, sizeof dice);
+        if (ready && made.st_size == UI_W * UI_H && dice % ++seen == 0) memcpy(ready, path, sizeof path);
+    }
+    if (d) closedir(d);
+    /* More made than there are pictures: one was deleted, and its image goes too. */
+    d = opendir(PREPARED);
+    for (struct dirent *e; d && (e = readdir(d));) more += e->d_name[0] != '.';
+    if (d) closedir(d);
+    return wait || more > 0;
+}
+static void start_covers(void);
+
 /* Settings pages are data: sections and rows, each row with what it does. */
 enum act : uint8_t {
     SECTION, INFO, TEXT_SIZE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN,
     WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
-    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, NIGHT_MODE, WIFI_SWITCH, RECEIVE_SWITCH, /* the last three are switches */
+    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, /* the last four are switches */
 };
 struct entry { const char *name; enum act act; uint8_t arg; char value[48]; };
-static bool is_switch(enum act a) { return a >= NIGHT_MODE; }
+static bool is_switch(enum act a) { return a >= WIFI_SWITCH; }
 
 /* ereaderos-update does the work; its lines arrive through a pipe. */
 static struct {
@@ -1374,7 +1427,12 @@ static size_t settings_entries(struct entry e[14])
     case DISPLAY_PAGE:
         light_text(ereaderos_light_get(), text);
         ROW_OF("Text size", TEXT_SIZE, "%s", size_names[setting("interface_size", 0) % 3]);
-        ROW_OF("Night mode", NIGHT_MODE, "%s", setting("dark", 0) ? "On" : "Off");
+        ROW_OF("High contrast", CONTRAST, "%s", setting("contrast", 0) ? "On" : "Off");
+        ROW_OF("Night mode", NIGHT_MODE, "%s", ((const char *[]){ "Off", "On", "Scheduled" })[setting("dark", 0) % 3]);
+        if (setting("dark", 0) == 2) {
+            ROW_OF("Starts", NIGHT_FROM, "%d:00", setting("dark_from", 20));
+            ROW_OF("Ends", NIGHT_TO, "%d:00", setting("dark_to", 7));
+        }
         ROW_OF("Front light", LIGHT, "%s", text);
         break;
     case WIFI_PAGE:
@@ -1418,15 +1476,17 @@ static size_t settings_entries(struct entry e[14])
     case SLEEP:
         sleep_text(text);
         ROW_OF("Sleep after", SLEEP_STEP, "%s", text);
-        ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", setting("sleep_cover", 1) ? "Book cover" : "Plain");
+        ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", ((const char *[]){ "Plain", "Book cover", "Own pictures" })[setting("sleep_cover", 1) % 3]);
+        if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
         ROW_OF("Sleep now", SLEEP_NOW_ACT);
         break;
     case TIME: {
         time_t now = time(nullptr);
         struct tm tm;
         ROW_OF("Time", INFO, "Not set");
-        if (localtime_r(&now, &tm) && tm.tm_year >= 124) strftime(e[0].value, sizeof e[0].value, "%a %d %b, %H:%M", &tm);
+        if (localtime_r(&now, &tm) && tm.tm_year >= 124) strftime(e[0].value, sizeof e[0].value, setting("clock_12", 0) ? "%a %d %b, %-I:%M %p" : "%a %d %b, %H:%M", &tm);
         zone_text(text);
+        ROW_OF("24-hour clock", CLOCK_24, "%s", setting("clock_12", 0) ? "Off" : "On");
         ROW_OF("Time zone", INFO, "%s", text);
         ROW_OF("Earlier time zone", ZONE_EARLIER);
         ROW_OF("Later time zone", ZONE_LATER);
@@ -1577,7 +1637,7 @@ static void draw_sheet(void)
     ui_round((struct ui_box){ knob - 18, mid - 18, 36, 36 }, 18, 255);
     for (int i = 0; i < 5; ++i) {
         struct ui_box b = toggle_box(i), f = toggle_face(i);
-        bool on = (i == 0 && wifi_on()) || (i == 1 && setting("dark", 0));
+        bool on = (i == 0 && wifi_on()) || (i == 1 && night_shown);
         ui_round(f, f.w / 2, on ? 0 : 0xcc);
         if (!on) ui_round((struct ui_box){ f.x + 2, f.y + 2, f.w - 4, f.h - 4 }, f.w / 2 - 2, 255);
         ui_text(f, icons[i], 44, UI_ICON, UI_CENTER, on ? 255 : 0, 1);
@@ -2115,7 +2175,11 @@ static void on_settings(struct ui_touch t)
         if (e[i].act <= INFO || !press(t, entry_box(e, n, i))) continue;
         switch (e[i].act) {
         case TEXT_SIZE: set_setting("interface_size", (setting("interface_size", 0) + 1) % 3); apply_settings(); page = 0; draw(SCREEN); return;
-        case NIGHT_MODE: flip("dark", 0); apply_settings(); draw(SCREEN); return;
+        case NIGHT_MODE: set_setting("dark", (setting("dark", 0) + 1) % 3); apply_settings(); draw(SCREEN); return;
+        case NIGHT_FROM: set_setting("dark_from", (setting("dark_from", 20) + 1) % 24); apply_settings(); draw(SCREEN); return;
+        case NIGHT_TO: set_setting("dark_to", (setting("dark_to", 7) + 1) % 24); apply_settings(); draw(SCREEN); return;
+        case CONTRAST: flip("contrast", 0); apply_settings(); draw(SCREEN); return;
+        case CLOCK_24: flip("clock_12", 0); draw(SCREEN); return;
         case DISPLAY_OPEN: settings_page = DISPLAY_PAGE; break;
         case LOCALSEND_OPEN: settings_page = LOCALSEND_PAGE; break;
         case WIFI_OPEN: settings_page = WIFI_PAGE; *wifi_note = '\0'; wifi_refresh(); (void)ereaderos_wpa("SCAN", reply, sizeof reply); break;
@@ -2156,11 +2220,15 @@ static void on_settings(struct ui_touch t)
         case UPDATE_INSTALL: update_run("install", nullptr); break;
         case UPDATE_FILE: update_run("install", update.file); break;
         case SLEEP_STEP: next_sleep(); break;
-        case SLEEP_SCREEN: flip("sleep_cover", 1); break;
+        case SLEEP_SCREEN:
+            set_setting("sleep_cover", (setting("sleep_cover", 1) + 1) % 3);
+            (void)mkdir(PICTURES, 0755);
+            start_covers();
+            break;
         case SLEEP_NOW_ACT: (void)ereaderos_request("sleep", reply, sizeof reply); return;
         case ZONE_EARLIER:
         case ZONE_LATER:
-            set_setting("utc_offset", setting("utc_offset", 0) + (e[i].act == ZONE_EARLIER ? -1 : 1));
+            next_zone(e[i].act == ZONE_EARLIER ? -1 : 1);
             stats_stale = true;
             apply_settings();
             draw(SCREEN);
@@ -2203,7 +2271,7 @@ static void on_sheet(struct ui_touch t)
     else if (touch && ui_inside(SLIDER, t.x, t.y))
         level = ((t.x - SLIDER.x - 24) * EREADEROS_LIGHT_MAX + (SLIDER.w - 48) / 2) / (SLIDER.w - 48);
     else if (press_shape(t, toggle_box(0), toggle_face(0), 52)) { wifi_toggle(); draw(OPEN_SHEET); return; }
-    else if (press_shape(t, toggle_box(1), toggle_face(1), 52)) { flip("dark", 0); apply_settings(); draw(SCREEN); return; }
+    else if (press_shape(t, toggle_box(1), toggle_face(1), 52)) { set_setting("dark", !night_shown); apply_settings(); draw(SCREEN); return; }
     else if (press_shape(t, toggle_box(2), toggle_face(2), 52)) { next_sleep(); draw(SHEET); return; }
     else if (press_shape(t, toggle_box(3), toggle_face(3), 52)) { sheet = false; draw(BODY_AREA); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
     else if (press_shape(t, toggle_box(4), toggle_face(4), 52)) { sheet = false; details = -1; panel = NO_PANEL; stats_open = false; tab = SETTINGS; settings_page = TOP; load(); draw(BELOW); return; }
@@ -2285,7 +2353,9 @@ static void on_touch(struct ui_touch t)
  * a pidfd tells the poll loop when it ends, and Home redraws with the covers. */
 static void start_covers(void)
 {
-    if (!coverless || cover_job >= 0) return;
+    bool own = setting("sleep_cover", 1) == 2;
+    if (own) picture_watch = inotify_add_watch(library_watch, PICTURES, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
+    if (cover_job >= 0 || (!coverless && !(own && pictures_wait(nullptr)))) return;
     pid_t pid = fork();
     if (pid == 0) {
         sigset_t none;
@@ -2305,6 +2375,9 @@ static int next_minute(void)
     return (int)(60000 - (now.tv_sec % 60) * 1000 - now.tv_nsec / 1000000);
 }
 
+/* The page that says whether the owner's pictures are ready. */
+static bool picture_page(void) { return tab == SETTINGS && settings_page == SLEEP && !sheet && !panel && !dialog; }
+
 /* A list that a new book changes, while nothing covers it. */
 static bool lists_books(void) { return !sheet && !panel && !dialog && details < 0 && !searching && tab != SETTINGS && tab != APPS; }
 
@@ -2318,7 +2391,7 @@ int ereaderos_home_main(int, char **)
     sigprocmask(SIG_BLOCK, &stop, nullptr);
     int signals = signalfd(-1, &stop, SFD_CLOEXEC);
     /* Books that arrive (LocalSend, a copy in Terminal) show up at once. */
-    int library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(library_watch, LIBRARY, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
     int run_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(run_watch, EREADEROS_RUN, IN_MOVED_TO | IN_DELETE);
@@ -2351,7 +2424,9 @@ int ereaderos_home_main(int, char **)
                 close(cover_job);
                 cover_job = -1;
                 books_stale = true;
+                if (pictures_came) pictures_came = false, start_covers();
                 if (lists_books()) { load(); draw(BODY_AREA); }
+                else if (picture_page()) draw(BODY_AREA);
                 continue;
             }
             if (p[6].revents) {
@@ -2392,8 +2467,13 @@ int ereaderos_home_main(int, char **)
                 alignas(struct inotify_event) char events[4096];
                 bool books = false;
                 for (ssize_t n; (n = read(library_watch, events, sizeof events)) > 0;)
-                    for (char *e = events; e < events + n; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len)
-                        books |= ((struct inotify_event *)e)->len && ((struct inotify_event *)e)->name[0] != '.';
+                    for (char *e = events; e < events + n; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len) {
+                        const struct inotify_event *ev = (const struct inotify_event *)e;
+                        if (!ev->len || ev->name[0] == '.') continue;
+                        if (ev->wd == picture_watch) pictures_came = true;
+                        else books = true;
+                    }
+                if (pictures_came && cover_job < 0) { pictures_came = false, start_covers(); if (picture_page()) draw(BODY_AREA); }
                 books_stale |= books;
                 if (books && lists_books()) { load(); draw(BODY_AREA); start_covers(); }
                 continue;
@@ -2402,6 +2482,7 @@ int ereaderos_home_main(int, char **)
                 if (*recovered) continue; /* the recovery screen has no status bar to keep current */
                 char before[sizeof status_text];
                 memcpy(before, status_text, sizeof before);
+                if (ereaderos_dark() != night_shown) { apply_settings(); draw(SCREEN); continue; }
                 draw_status();
                 if (strcmp(before, status_text)) show(STATUS, false);
                 /* Midnight starts a new day of reading. */
@@ -2480,8 +2561,21 @@ int ereaderos_notice(const char *text)
     return result;
 }
 
-/* The sleep screen: the cover of the book being read, or a plain page with the
- * mark, and how to wake; the saved screen returns on wake. */
+/* One of the owner's prepared pictures, a different one each time. */
+static bool draw_picture(uint8_t *pixels, size_t stride)
+{
+    char path[320] = "";
+    (void)pictures_wait(path);
+    int fd = *path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+    bool ok = fd >= 0;
+    for (int y = 0; ok && y < UI_H; ++y) ok = read(fd, pixels + (size_t)y * stride, UI_W) == UI_W;
+    if (fd >= 0) close(fd);
+    return ok;
+}
+
+/* The sleep screen: the cover of the book being read, one of the owner's
+ * pictures, or a plain page with the mark, and how to wake; the saved screen
+ * returns on wake. */
 int ereaderos_sleep_screen(bool show)
 {
     static uint8_t *saved;
@@ -2499,7 +2593,9 @@ int ereaderos_sleep_screen(bool show)
         tab = HOME;
         load(); /* this process never leaves Home: the current book leads */
         ui_fill(SCREEN, 255);
-        bool cover = list.shown && setting("sleep_cover", 1);
+        int choice = setting("sleep_cover", 1);
+        if (choice == 2 && draw_picture(pixels, bytes / UI_H)) goto shown;
+        bool cover = list.shown && choice;
         int y = cover ? 1000 : 480;
         if (cover) {
             struct ui_box c = { UI_W / 2 - 270, 220, 540, 720 };
@@ -2509,6 +2605,7 @@ int ereaderos_sleep_screen(bool show)
             draw_cover(c, at(list.items[lead].path), at(list.items[lead].title));
         }
         draw_note(y, cover ? UI_MOON : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
+    shown:;
     } else {
         memcpy(pixels, saved, bytes);
         free(saved);

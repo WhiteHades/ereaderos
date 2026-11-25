@@ -7,8 +7,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 ssize_t ereaderos_read_file(const char *path, char *buffer, size_t size)
@@ -88,3 +90,19 @@ int ereaderos_config_set(const char *key, const char *value)
     return ok ? 0 : -1;
 }
 
+static int hour_setting(const char *key, int fallback)
+{
+    char value[8];
+    return ereaderos_config_get(key, value, sizeof value) ? fallback : atoi(value);
+}
+
+bool ereaderos_dark(void)
+{
+    int dark = hour_setting("dark", 0);
+    if (dark != 2) return dark == 1;
+    time_t now = time(NULL);
+    struct tm tm;
+    int from = hour_setting("dark_from", 20), to = hour_setting("dark_to", 7);
+    if (!localtime_r(&now, &tm)) return false;
+    return from < to ? tm.tm_hour >= from && tm.tm_hour < to : tm.tm_hour >= from || tm.tm_hour < to;
+}

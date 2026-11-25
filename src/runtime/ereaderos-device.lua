@@ -4,11 +4,15 @@
 -- them. prepare() runs before KOReader picks its device, install() after.
 local M = {}
 local ffi = require("ffi")
+local native
 
 function M.prepare()
     package.loaded["ereaderos"] = true
-    ffi.cdef[[ int ereaderos_light_get(void); int ereaderos_light_set(int level); ]]
-    local native = ffi.load("/usr/lib/ereaderos/libereaderos.so")
+    ffi.cdef[[
+        int ereaderos_light_get(void); int ereaderos_light_set(int level);
+        bool ereaderos_dark(void); int ereaderos_config_set(const char *key, const char *value);
+    ]]
+    native = ffi.load("/usr/lib/ereaderos/libereaderos.so")
     local PowerD = require("device/kindle/powerd")
     PowerD.frontlightIntensityHW = function() return math.max(native.ereaderos_light_get(), 0) end
     PowerD.setIntensityHW = function(self, level)
@@ -38,6 +42,29 @@ local function seed(input)
 end
 
 function M.install(Device)
+    -- Night mode is one setting. The reader starts as the system is, a change
+    -- here changes it there, and a scheduled change arrives with the next touch,
+    -- when the screen draws anyway.
+    local screen = Device.screen
+    local night, looked = screen.toggleNightMode, 0
+    if screen.night_mode ~= native.ereaderos_dark() then night(screen) end
+    if G_reader_settings then G_reader_settings:saveSetting("night_mode", screen.night_mode) end
+    screen.toggleNightMode = function(self)
+        night(self)
+        if self.night_mode ~= native.ereaderos_dark() then
+            native.ereaderos_config_set("dark", self.night_mode and "1" or "0")
+        end
+    end
+    local function follow()
+        local gone = os.time() - looked
+        if gone >= 0 and gone < 10 then return end -- a clock set back is a reason to look
+        looked = os.time()
+        local dark = native.ereaderos_dark()
+        if screen.night_mode == dark then return end
+        local UIManager = require("ui/uimanager")
+        UIManager:nextTick(function() UIManager:broadcastEvent(require("ui/event"):new("SetNightMode", dark)) end)
+    end
+
     local input, C = Device.input, ffi.C
     local reset, touch = input.resetState, input.handleTouchEv
     input.resetState = function(self)
@@ -47,6 +74,7 @@ function M.install(Device)
     input.handleTouchEv = function(self, ev)
         -- After lost events the contacts are unknown.
         if ev.type == C.EV_SYN and ev.code == C.SYN_DROPPED then return self:resetState() end
+        follow()
         return touch(self, ev)
     end
     input:resetState()
