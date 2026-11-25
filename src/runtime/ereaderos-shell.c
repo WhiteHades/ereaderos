@@ -1320,10 +1320,21 @@ static bool pictures_wait(char ready[320])
 }
 static void start_covers(void);
 
+/* How the book's cover fills the sleep screen, and whether the prepared one is this book's, that way. */
+enum { COVER_FULL, COVER_WHOLE, COVER_FRAMED, COVER_STYLES };
+#define SLEEP_COVER "/mnt/us/ereaderos/cover"
+static int cover_style(void) { return setting("sleep_style", COVER_FULL) % COVER_STYLES; }
+static bool cover_ready(const char *book)
+{
+    char mark[4128], want[4128];
+    snprintf(want, sizeof want, "%d %s", cover_style(), book);
+    return ereaderos_read_file(SLEEP_COVER, mark, sizeof mark) > 0 && !strcmp(mark, want);
+}
+
 /* Settings pages are data: sections and rows, each row with what it does. */
 enum act : uint8_t {
     SECTION, INFO, TEXT_SIZE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN,
-    WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
+    WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
     REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, /* the last four are switches */
 };
 struct entry { const char *name; enum act act; uint8_t arg; char value[48]; };
@@ -1477,6 +1488,7 @@ static size_t settings_entries(struct entry e[14])
         sleep_text(text);
         ROW_OF("Sleep after", SLEEP_STEP, "%s", text);
         ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", ((const char *[]){ "Plain", "Book cover", "Own pictures" })[setting("sleep_cover", 1) % 3]);
+        if (setting("sleep_cover", 1) == 1) ROW_OF("Cover style", SLEEP_STYLE, "%s", ((const char *[]){ "Full screen", "Whole cover", "Framed" })[cover_style()]);
         if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
         ROW_OF("Sleep now", SLEEP_NOW_ACT);
         break;
@@ -2225,6 +2237,7 @@ static void on_settings(struct ui_touch t)
             (void)mkdir(PICTURES, 0755);
             start_covers();
             break;
+        case SLEEP_STYLE: set_setting("sleep_style", (cover_style() + 1) % COVER_STYLES); start_covers(); break;
         case SLEEP_NOW_ACT: (void)ereaderos_request("sleep", reply, sizeof reply); return;
         case ZONE_EARLIER:
         case ZONE_LATER:
@@ -2355,12 +2368,24 @@ static void start_covers(void)
 {
     bool own = setting("sleep_cover", 1) == 2;
     if (own) picture_watch = inotify_add_watch(library_watch, PICTURES, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
-    if (cover_job >= 0 || (!coverless && !(own && pictures_wait(nullptr)))) return;
+    /* The book Home leads with, whatever page is open. */
+    char book[4096] = "", style[12];
+    if (setting("sleep_cover", 1) == 1 && cover_style() != COVER_FRAMED && tab != FILES) {
+        enum tab now = tab;
+        uint32_t shelf_books[4], lead;
+        tab = HOME, refine_for_tab();
+        if (list.shown) (void)recent_books(shelf_books, &lead), snprintf(book, sizeof book, "%s", at(list.items[lead].path));
+        tab = now, refine_for_tab();
+        if (*book && cover_ready(book)) *book = '\0';
+    }
+    if (cover_job >= 0 || (!coverless && !*book && !(own && pictures_wait(nullptr)))) return;
+    snprintf(style, sizeof style, "%d", cover_style());
     pid_t pid = fork();
     if (pid == 0) {
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, nullptr);
+        if (*book) setenv("EREADEROS_SLEEP_BOOK", book, 1), setenv("EREADEROS_SLEEP_STYLE", style, 1);
         execl("/usr/bin/ereaderos-reader", "ereaderos-reader", "--covers", (char *)nullptr);
         _exit(127);
     }
@@ -2561,16 +2586,30 @@ int ereaderos_notice(const char *text)
     return result;
 }
 
-/* One of the owner's prepared pictures, a different one each time. */
-static bool draw_picture(uint8_t *pixels, size_t stride)
+/* A prepared image of the whole panel. */
+static bool draw_whole(const char *path, size_t from_w, size_t from_h)
 {
-    char path[320] = "";
-    (void)pictures_wait(path);
+    struct stat st;
+    size_t size = from_w * from_h;
     int fd = *path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
-    bool ok = fd >= 0;
-    for (int y = 0; ok && y < UI_H; ++y) ok = read(fd, pixels + (size_t)y * stride, UI_W) == UI_W;
+    const uint8_t *image = fd >= 0 && !fstat(fd, &st) && st.st_size == (off_t)size ? mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
     if (fd >= 0) close(fd);
-    return ok;
+    if (image == MAP_FAILED) return false;
+    ui_image(SCREEN, image, (int)from_w, (int)from_h);
+    munmap((void *)image, size);
+    return true;
+}
+
+/* The book's cover over the whole screen: the prepared one, or the library's
+ * small one until it is; without any, its title over the sleeping mascot. */
+static void draw_sleeping(const struct item *book)
+{
+    char small[4128];
+    snprintf(small, sizeof small, "%.*s.sdr/ereaderos-cover-fill.gray", (int)(extension(at(book->path)) - at(book->path) - 1), at(book->path));
+    if ((cover_ready(at(book->path)) && draw_whole(SLEEP_COVER ".gray", UI_W, UI_H)) || draw_whole(small, 240, 320)) return;
+    ui_text((struct ui_box){ 2 * M, 480, UI_W - 4 * M, 232 }, UI_MASCOT_ASLEEP, 208, UI_ICON, UI_CENTER, 0x11, 1);
+    ui_text((struct ui_box){ 2 * M, 760, UI_W - 4 * M, 240 }, at(book->title), sz.display, UI_BOLD, UI_CENTER, 0, 3);
+    ui_text((struct ui_box){ 2 * M, 1020, UI_W - 4 * M, 80 }, at(book->detail), sz.title, UI_REGULAR, UI_CENTER, 0x55, 1);
 }
 
 /* The sleep screen: the cover of the book being read, one of the owner's
@@ -2594,14 +2633,17 @@ int ereaderos_sleep_screen(bool show)
         load(); /* this process never leaves Home: the current book leads */
         ui_fill(SCREEN, 255);
         int choice = setting("sleep_cover", 1);
-        if (choice == 2 && draw_picture(pixels, bytes / UI_H)) goto shown;
+        char picture[320] = "";
+        uint32_t shelf_books[4], lead;
+        if (choice == 2) (void)pictures_wait(picture);
+        if (choice == 2 && draw_whole(picture, UI_W, UI_H)) goto shown;
         bool cover = list.shown && choice;
+        if (cover) (void)recent_books(shelf_books, &lead); /* the book Home leads with */
+        if (cover && choice == 1 && cover_style() != COVER_FRAMED) { draw_sleeping(&list.items[lead]); goto shown; }
         int y = cover ? 1000 : 480;
         if (cover) {
             struct ui_box c = { UI_W / 2 - 270, 220, 540, 720 };
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
-            uint32_t shelf_books[4], lead;
-            (void)recent_books(shelf_books, &lead); /* the book Home leads with */
             draw_cover(c, at(list.items[lead].path), at(list.items[lead].title));
         }
         draw_note(y, cover ? UI_MOON : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
