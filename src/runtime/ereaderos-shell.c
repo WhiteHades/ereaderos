@@ -1151,7 +1151,8 @@ static constexpr struct ui_box DOCK = { 24, UI_H - 144, UI_W - 48, 128 };
 constexpr int DOCK_MARK = 12, DOCK_BOOK = CARD_RADIUS - 5;
 /* The book being read may be Home itself: Home drawn as its cover. A tap there goes Home, which
  * opens on the book, and a tap while Home is shown opens the book. Nothing stands at the end. */
-static bool book_home(void) { return setting("book_middle", 1) && *current.path && !page_back; }
+static bool middle_chosen(void) { return setting("book_middle", 1); } /* the default: in Home's place */
+static bool book_home(void) { return middle_chosen() && *current.path && !page_back; }
 static int slot_at(int x)
 {
     int slot = x < SIDE ? SEEK : x >= UI_W - SIDE ? THE_BOOK : FIRST_PLACE + ((x - SIDE) / TAB < TABS ? (x - SIDE) / TAB : TABS - 1);
@@ -1867,7 +1868,7 @@ static size_t settings_entries(struct entry e[18])
     case PERSONAL_PAGE:
         ROW_OF("Bottom bar", SECTION);
         ROW_OF("Style", LINE_OPEN, "%s", line_names[line]);
-        ROW_OF("Book", BOOK_SPOT, "%s", setting("book_middle", 1) ? "In the middle" : "At the end");
+        ROW_OF("Book", BOOK_SPOT, "%s", middle_chosen() ? "In the middle" : "At the end");
         ROW_OF("Home and Library", SECTION);
         ROW_OF("Arrange Home", HOME_BLOCKS);
         ROW_OF("Places and controls", RESET_ORDER, "%s", !strcmp(layouts[TAB_ORDER].now, layouts[TAB_ORDER].own) && !strcmp(layouts[CONTROLS].now, layouts[CONTROLS].own) ? "Hold and drag" : "Reset");
@@ -2140,7 +2141,7 @@ static void draw_line_card(struct ui_box c, enum line style)
     else ui_round((struct ui_box){ x + side, c.y + side, w / 3, w * 4 / 9 }, 6, 0xaa);
     for (int i = 0; i < 3; ++i) ui_round((struct ui_box){ x + side + w / 3 + 14, c.y + side + 8 + i * 26, w / 2 - 20 * i - 20, 8 }, 4, i ? 0xcc : 0x88);
     for (int i = 0; i < 4; ++i) ui_round((struct ui_box){ x + side + i * (w - 2 * side + 8) / 4, c.y + side + w * 4 / 9 + 24, (w - 2 * side) / 4 - 8, w / 3 - 10 }, 5, 0xcc);
-    bool middle = setting("book_middle", 1);
+    bool middle = middle_chosen();
     for (int i = -1; i <= TABS && style < STRIP; ++i) { /* search, five places and the book, where the reader put it: the bar as it is */
         int sw = (w - 2 * side) / (TABS + 2), sx = x + side + (i + 1) * sw;
         if (i < 0) { ui_frame((struct ui_box){ sx + sw / 2 - 11, foot + 3, 22, 22 }, 3, 11, 0x77); continue; } /* a ring for the search mark */
@@ -2809,7 +2810,7 @@ static void on_settings(struct ui_touch t)
         case HOME_BLOCKS: arrange(); return;
         case PERSONAL_OPEN: settings_page = PERSONAL_PAGE; break;
         case LINE_OPEN: panel = LINE_STYLE; break;
-        case BOOK_SPOT: set_setting("book_middle", !setting("book_middle", 1)); draw(SCREEN); return;
+        case BOOK_SPOT: set_setting("book_middle", !middle_chosen()); draw(SCREEN); return;
         case RESET_ORDER:
             for (int o = TAB_ORDER; o <= CONTROLS; ++o) (void)ereaderos_config_set(layouts[o].key, layouts[o].own);
             layouts_read();
