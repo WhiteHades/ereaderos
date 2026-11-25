@@ -89,8 +89,12 @@ bool ui_inside(struct ui_box b, int x, int y)
 static int clip = UI_H;
 void ui_clip(int bottom) { clip = bottom; }
 
+/* What runs past the right edge is not drawn. */
+static int wide(struct ui_box b) { return b.x + b.w > UI_W ? UI_W - b.x : b.w; }
+
 void ui_fill(struct ui_box b, uint8_t gray)
 {
+    b.w = wide(b);
     for (int y = 0; y < b.h && b.y + y < clip; ++y) memset(px + (size_t)(b.y + y) * stride + b.x, gray, (size_t)b.w);
 }
 
@@ -113,11 +117,11 @@ void ui_frame(struct ui_box b, int w, int r, uint8_t gray)
 {
     for (int y = 0; y < b.h && b.y + y < clip; ++y) {
         uint8_t *row = px + (size_t)(b.y + y) * stride + b.x;
-        int out = inset(y, b.h, r);
-        if (y < w || y >= b.h - w) { memset(row + out, gray, (size_t)(b.w - 2 * out)); continue; }
+        int out = inset(y, b.h, r), right = wide(b) == b.w ? b.w - 2 * out : wide(b) - out;
+        if (y < w || y >= b.h - w) { memset(row + out, gray, (size_t)right); continue; }
         int in = w + inset(y - w, b.h - 2 * w, r > w ? r - w : 0), n = in - out;
         memset(row + out, gray, (size_t)n);
-        memset(row + b.w - in, gray, (size_t)n);
+        if (wide(b) == b.w) memset(row + b.w - in, gray, (size_t)n);
     }
 }
 
@@ -126,8 +130,9 @@ void ui_corners(struct ui_box b, int r, uint8_t gray)
     for (int y = 0; y < r; ++y) {
         int in = inset(y, b.h, r);
         uint8_t *top = px + (size_t)(b.y + y) * stride + b.x, *bottom = px + (size_t)(b.y + b.h - 1 - y) * stride + b.x;
-        if (b.y + y < clip) memset(top, gray, (size_t)in), memset(top + b.w - in, gray, (size_t)in);
-        if (b.y + b.h - 1 - y < clip) memset(bottom, gray, (size_t)in), memset(bottom + b.w - in, gray, (size_t)in);
+        bool whole = wide(b) == b.w;
+        if (b.y + y < clip) { memset(top, gray, (size_t)in); if (whole) memset(top + b.w - in, gray, (size_t)in); }
+        if (b.y + b.h - 1 - y < clip) { memset(bottom, gray, (size_t)in); if (whole) memset(bottom + b.w - in, gray, (size_t)in); }
     }
 }
 
@@ -141,7 +146,7 @@ void ui_image(struct ui_box b, const uint8_t *src, int width, int height)
         const uint8_t *r0 = src + (size_t)(fy >> 16) * (size_t)width;
         const uint8_t *r1 = (int)(fy >> 16) + 1 < height ? r0 + width : r0;
         uint8_t *out = px + (size_t)(b.y + y) * stride + b.x;
-        for (uint32_t x = 0, fx = 0; x < (uint32_t)b.w; ++x, fx += sx) {
+        for (uint32_t x = 0, fx = 0; x < (uint32_t)wide(b); ++x, fx += sx) {
             uint32_t i = fx >> 16, j = (int)i + 1 < width ? i + 1 : i, wx = (fx >> 8) & 255;
             uint32_t top = r0[i] * (256 - wx) + r0[j] * wx, bottom = r1[i] * (256 - wx) + r1[j] * wx;
             out[x] = (uint8_t)((top * (256 - wy) + bottom * wy) >> 16);

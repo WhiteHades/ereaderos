@@ -71,6 +71,10 @@ for n in range(11):
     SET[f'BATTERY_{n}'] = (0xf010 + n, [body, 'M21.9 10.75v2.5'], tenths(n))
     SET[f'CHARGING_{n}'] = (0xf01b + n, [body, 'M21.9 10.75v2.5'], tenths(n), bolt, n < 7)
 
+# The ribbon of the book being read: it fills from the top as the book is read.
+ribbon = 'M8.75 3.75h6.5a1.75 1.75 0 0 1 1.75 1.75v14.2a.5.5 0 0 1-.8.4l-3.6-2.75a1 1 0 0 0-1.2 0l-3.6 2.75a.5.5 0 0 1-.8-.4V5.5a1.75 1.75 0 0 1 1.75-1.75z'
+for n in range(11): SET[f'RIBBON_{n}'] = (0xf026 + n, [ribbon], [], ribbon, n)
+
 def main():
     import os
     import pathops
@@ -98,12 +102,17 @@ def main():
             edge, inside = pathops.Path(), pathops.Path()
             draw(cut[0], edge)
             draw(cut[0], inside)
-            if cut[1]:
+            if cut[1] and len(strokes) > 1:
                 edge.stroke(1.5 * F, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
                 edge.convertConicsToQuads(0.1)
                 edge = pathops.op(edge, inside, pathops.PathOp.UNION)
-            shape = pathops.op(shape, edge, pathops.PathOp.DIFFERENCE)
-            if cut[1]: shape = pathops.op(shape, inside, pathops.PathOp.UNION)
+            if len(strokes) > 1:
+                shape = pathops.op(shape, edge, pathops.PathOp.DIFFERENCE)
+                if cut[1]: shape = pathops.op(shape, inside, pathops.PathOp.UNION)
+            elif cut[1]: # as much of it as is read
+                level = pathops.Path()
+                draw(f'M0 0h24v{round(3.75 + 1.64 * cut[1], 2)}h-24z', level)
+                shape = pathops.op(inside, level, pathops.PathOp.INTERSECTION)
         for d in strokes: # a finer one, for a face, brings its width
             d, width = d if isinstance(d, tuple) else (d, 1.5)
             one = pathops.Path()

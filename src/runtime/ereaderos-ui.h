@@ -61,6 +61,8 @@ struct ui_touch { enum ui_gesture gesture; int x, y, to_x, to_y; };
 #define UI_SHIFT "\ue1e4"
 /* A battery's level in tenths, from this one, empty, to the tenth after it, full; then the same while it charges. */
 #define UI_BATTERY_0 "\uf010"
+/* The ribbon of the book being read, filled in tenths. */
+#define UI_RIBBON_0 "\uf026"
 
 int ui_open(void);
 /* No app has the screen: a reader that crashed in night mode left the panel inverting. */

@@ -42,7 +42,7 @@
  * in the Library; the book being read is the one larger cover. Grays are the
  * panel's 16 levels (multiples of 0x11), so nothing dithers. */
 constexpr int M = 48, BAR = 96, NAV = 1344, HEAD = 24, TYPED = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5, EDGE = 64,
-    TAB = UI_W / TABS, LABEL_H = 64, ROW = 120,
+    SIDE = 112, TAB = (UI_W - 2 * SIDE) / TABS, LABEL_H = 64, ROW = 120,
     COVER_W = 180, COVER_H = 240, COLUMN = (UI_W - 2 * M - COVER_W) / 3, CAPTION_H = 56, SHELF_H = COVER_H + CAPTION_H,
     RADIUS = 16, CARD_RADIUS = 24, HERO_W = 360, HERO_H = 480, KEYCAP = 112, KEYS_Y = UI_H - 5 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
 static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, UI_W, BAR },
@@ -50,7 +50,7 @@ static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, U
     BACK = { 0, NAV, 360, UI_H - NAV }, PREVIOUS = { 296, NAV - FOOT, 120, FOOT }, NEXT = { 656, NAV - FOOT, 120, FOOT },
     FIELD = { M, BAR + HEAD, UI_W - 2 * M - 104, FIELD_H - 16 }, VIEW = { UI_W - M - 84, BAR + HEAD - 8, 108, FIELD_H },
     FILTER = { 0, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS }, SORT = { UI_W / 2, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS },
-    DONE = { UI_W - 240, NAV, 240, UI_H - NAV }, TYPED_DONE = { UI_W - 200, BAR, 200, TYPED }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
+    DONE = { UI_W - SIDE - 200, NAV, 200, UI_H - NAV }, TYPED_DONE = { UI_W - 200, BAR, 200, TYPED }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
     SHEET = { 0, BAR, UI_W, 392 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 392 }, HANDLE = { 0, BAR + 324, UI_W, 68 },
     DIMMER = { M - 16, BAR + 216, 96, 120 }, SLIDER = { M + 80, BAR + 216, UI_W - 2 * M - 160, 120 },
     BRIGHTER = { UI_W - M - 80, BAR + 216, 96, 120 },
@@ -532,7 +532,7 @@ static bool night_shown;
  * is its letters, first to last, and a capital one is put away. The shell's own
  * order holds until one is saved, and a new version's things join at the end. */
 static struct layout { const char *key, *own; char now[12]; } layouts[] = {
-    { "home", "crwqnfkA", "" }, { "tabs", "hlfas", "" }, { "controls", "wntzs", "" },
+    { "home", "crwqnfkA", "" }, { "tabs", "lfhas", "" }, { "controls", "wntzs", "" },
 };
 enum { BLOCKS, TAB_ORDER, CONTROLS };
 
@@ -883,7 +883,7 @@ static struct ui_box cell(size_t i) { return cover_box(LIST_Y + 32 + (int)(i / 4
 static const char *const tab_names[] = { "Home", "Library", "Files", "Apps", "Settings" };
 static enum tab tab_at(int i) { return (enum tab)(strchr("hlfas", layouts[TAB_ORDER].now[i]) - "hlfas"); }
 static int tab_place(enum tab t) { int i = 0; while (tab_at(i) != t) ++i; return i; }
-static struct ui_box tab_box(int i) { return (struct ui_box){ i * TAB, NAV, TAB, UI_H - NAV }; }
+static struct ui_box tab_box(int i) { return (struct ui_box){ SIDE + i * TAB, NAV, TAB, UI_H - NAV }; }
 static struct ui_box toggle_box(int i) { return (struct ui_box){ M + i * (UI_W - 2 * M) / 5, BAR + 16, (UI_W - 2 * M) / 5, 184 }; }
 static int control_at(int i) { return (int)(strchr("wntzs", layouts[CONTROLS].now[i]) - "wntzs"); }
 static int control_place(int c) { int i = 0; while (control_at(i) != c) ++i; return i; }
@@ -976,16 +976,28 @@ static void draw_title(const char *title, const char *parent, const char *action
     ui_text((struct ui_box){ 320, BAR, UI_W - 640, TYPED }, title, sz.title, UI_BOLD, UI_CENTER, 0, 1);
 }
 
+/* The book being read, from any page: the ribbon at the end of the line, or a
+ * swipe up from it. It fills as the book is read. */
+static struct { char path[4096]; uint8_t format, tenths; } current;
+static constexpr struct ui_box RIBBON = { UI_W - SIDE, NAV, SIDE, UI_H - NAV }, SEEK = { 0, NAV, SIDE, UI_H - NAV };
+
 static void draw_nav(void)
 {
+    int words = sz.body < 40 ? sz.body : sz.caption; /* five of them, at any text size */
+    char ribbon[] = UI_RIBBON_0;
+    ribbon[2] = (char)(ribbon[2] + current.tenths);
     ui_fill(NAVBAR, 255);
-    for (int i = 0; i < TABS && !page_back; ++i)
-        ui_text(tab_box(i), tab_names[tab_at(i)], sz.body, tab_at(i) == tab ? UI_BOLD : UI_REGULAR, UI_CENTER, tab_at(i) == tab ? 0 : 0x66, 1);
-    if (!page_back) return;
+    if (*current.path) ui_text((struct ui_box){ UI_W - M - 72, NAV, 72, NAVBAR.h }, ribbon, sz.small, UI_ICON, UI_RIGHT, 0, 1);
+    if (!page_back) {
+        ui_text((struct ui_box){ M - 4, NAV, 72, NAVBAR.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
+        for (int i = 0; i < TABS; ++i)
+            ui_text(tab_box(i), tab_names[tab_at(i)], words, tab_at(i) == tab ? UI_BOLD : UI_REGULAR, UI_CENTER, tab_at(i) == tab ? 0 : 0x66, 1);
+        return;
+    }
     ui_text((struct ui_box){ M - 12, NAV, 56, NAVBAR.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
-    ui_text((struct ui_box){ M + 36, NAV, 300, NAVBAR.h }, page_back, sz.body, UI_REGULAR, UI_LEFT, 0x33, 1);
-    ui_text((struct ui_box){ 320, NAV, UI_W - 640, NAVBAR.h }, page_title, sz.body, UI_BOLD, UI_CENTER, 0, 1);
-    if (page_action) ui_text((struct ui_box){ UI_W - M - 240, NAV, 240, NAVBAR.h }, page_action, sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
+    ui_text((struct ui_box){ M + 36, NAV, 300, NAVBAR.h }, page_back, words, UI_REGULAR, UI_LEFT, 0x33, 1);
+    ui_text((struct ui_box){ 320, NAV, UI_W - 640, NAVBAR.h }, page_title, words, UI_BOLD, UI_CENTER, 0, 1);
+    if (page_action) ui_text((struct ui_box){ UI_W - SIDE - 200, NAV, 200, NAVBAR.h }, page_action, words, UI_REGULAR, UI_RIGHT, 0, 1);
 }
 
 /* One list row. Books show their cover; folders, files and apps an outline
@@ -1171,6 +1183,11 @@ static void home_fill(void)
     }
     while (at_n < opened_n && list.items[list.view[at_n]].finished) ++at_n;
     shelves.lead = at_n < opened_n ? list.view[at_n] : fresh_n ? fresh[0] : list.shown ? list.view[0] : 0;
+    if (list.shown) {
+        const struct item *it = &list.items[shelves.lead];
+        snprintf(current.path, sizeof current.path, "%s", at(it->path));
+        current.format = it->format, current.tenths = (uint8_t)(it->finished ? 10 : it->progress > 0 ? it->progress / 1000 : 0);
+    } else *current.path = '\0';
     memset(shelves.n, 0, sizeof shelves.n);
     for (size_t i = 0; i < opened_n; ++i) {
         uint32_t b = list.view[i];
@@ -1235,8 +1252,9 @@ static void draw_stats(void)
     }
 }
 
-/* A shelf's arrows stand at the end of its heading. */
-static struct ui_box shelf_arrow(int y, bool next) { return (struct ui_box){ UI_W - M - (next ? 72 : 168) + 12, y, 72, LABEL_H }; }
+/* Four covers of a shelf, and the edge of the fifth: there are more that way. */
+constexpr int SHELF_STEP = 241;
+static struct ui_box shelf_box(int y, size_t i) { return (struct ui_box){ M + (int)i * SHELF_STEP, y + LABEL_H + 8, COVER_W, SHELF_H }; }
 
 static void draw_heading(int y, const char *title, bool opens)
 {
@@ -1264,15 +1282,19 @@ static void draw_reading(struct ui_box r)
 
 static void draw_shelf(int y, size_t k)
 {
-    size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, now = shelves.page[k];
+    size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, first = shelves.page[k] * SHELF;
+    char of[24];
     draw_heading(y, shelf_titles[k], true);
-    for (size_t i = now * SHELF; i < shelves.n[k] && i < (now + 1) * SHELF; ++i) {
-        struct ui_box b = cover_box(y + LABEL_H + 8, i % SHELF);
-        if (b.y + 48 < NAV) draw_book(b, &list.items[shelves.books[k][i]]);
+    if (y + LABEL_H + 56 >= NAV) return;
+    for (size_t i = 0; i < SHELF && first + i < shelves.n[k]; ++i) draw_book(shelf_box(y, i), &list.items[shelves.books[k][first + i]]);
+    if (first + SHELF < shelves.n[k]) {
+        const struct item *it = &list.items[shelves.books[k][first + SHELF]];
+        struct ui_box b = shelf_box(y, SHELF);
+        draw_cover((struct ui_box){ b.x, b.y, COVER_W, COVER_H }, at(it->path), "");
     }
     if (pages < 2) return;
-    ui_text(shelf_arrow(y, false), UI_BACK, sz.small, UI_ICON, UI_CENTER, now ? 0 : 0xcc, 1);
-    ui_text(shelf_arrow(y, true), UI_NEXT, sz.small, UI_ICON, UI_CENTER, now + 1 < pages ? 0 : 0xcc, 1);
+    snprintf(of, sizeof of, "%zu of %zu", shelves.page[k] + 1, pages);
+    ui_text((struct ui_box){ UI_W - M - 200, y, 200, LABEL_H }, of, sz.caption, UI_REGULAR, UI_RIGHT, 0x55, 1);
 }
 
 /* One highlight a day, from the books that have any: the book, or -1. */
@@ -1944,6 +1966,8 @@ static void draw_recovery(void)
  * panel; a change within a page does not, until the sixth. */
 static void show(struct ui_box area, bool turned)
 {
+    /* The line's words change quietly, beside the page's own refresh. */
+    if (area.y > 0 && area.y + area.h > NAV && !typing()) (void)ui_show(NAVBAR, UI_SETTLE), area.h = NAV - area.y;
     (void)ui_show(area, turned || ++refreshes % 6 == 0 ? UI_FLASH : UI_CLEAN);
 }
 
@@ -2045,18 +2069,19 @@ static void busy(const char *what)
     (void)ui_show(b, UI_FAST);
 }
 
-static void open_book(const struct item *it, const struct app *a)
+static void open_path(const char *path, uint8_t format, const struct app *a)
 {
-    if (!a) a = app_for(formats[it->format].mime);
+    if (!a) a = app_for(formats[format].mime);
     if (!a) return;
     busy("Opening…");
     memset(shelves.page, 0, sizeof shelves.page); /* it leads Home now */
     home_top = home_depth = 0;
-    snprintf(session_book.path, sizeof session_book.path, "%s", at(it->path));
+    snprintf(session_book.path, sizeof session_book.path, "%s", path);
     session_book.started = time(nullptr);
     clock_gettime(CLOCK_MONOTONIC, &session_book.t0);
-    start(a, at(it->path));
+    start(a, session_book.path);
 }
+static void open_book(const struct item *it, const struct app *a) { open_path(at(it->path), it->format, a); }
 
 
 static int forget(const char *path, const struct stat *, int, struct FTW *) { return remove(path); }
@@ -2067,6 +2092,7 @@ static void delete_book(const struct item *it)
     char sidecar[4128];
     snprintf(sidecar, sizeof sidecar, "%.*s.sdr", (int)(extension(at(it->path)) - at(it->path) - 1), at(it->path));
     (void)unlink(at(it->path));
+    if (!strcmp(at(it->path), current.path)) *current.path = '\0';
     (void)nftw(sidecar, forget, 8, FTW_DEPTH | FTW_PHYS);
 }
 
@@ -2527,11 +2553,11 @@ static void on_shelf(struct ui_touch t, int y, size_t k)
     size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, *now = &shelves.page[k];
     struct ui_box label = { M - 16, y - 4, UI_W / 2, LABEL_H + 8 };
     bool more = *now + 1 < pages;
-    if (more && (t.gesture == UI_LEFT_SWIPE || press_icon(t, shelf_arrow(y, true)))) ++*now;
-    else if (*now && (t.gesture == UI_RIGHT_SWIPE || press_icon(t, shelf_arrow(y, false)))) --*now;
+    if (more && (t.gesture == UI_LEFT_SWIPE || press(t, shelf_box(y, SHELF)))) ++*now;
+    else if (*now && t.gesture == UI_RIGHT_SWIPE) --*now;
     else {
         for (size_t i = *now * SHELF; i < shelves.n[k] && i < (*now + 1) * SHELF; ++i) {
-            struct ui_box b = cover_box(y + LABEL_H + 8, i % SHELF);
+            struct ui_box b = shelf_box(y, i % SHELF);
             if (hold_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { show_details(shelves.books[k][i]); return; }
             if (press_cover(t, b, b.x, b.y, COVER_W, COVER_H)) { open_book(&list.items[shelves.books[k][i]], nullptr); return; }
         }
@@ -2674,17 +2700,16 @@ static void on_touch(struct ui_touch t)
         return;
     }
     /* A tap on a place, or a swipe along the line to the one beside it, from any page. */
+    bool line = !typing() && t.y >= NAV;
+    if (line && *current.path && (t.gesture == UI_UP_SWIPE || press_icon(t, RIBBON))) { open_path(current.path, current.format, nullptr); return; }
+    bool seek = line && !page_back && press_icon(t, SEEK);
     bool slide = (t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE) && t.y >= NAV;
-    if (!typing() && (slide || (touch && !page_back && ui_inside(NAVBAR, t.x, t.y)))) {
-        int last = tab_place(tab), next = slide ? last + (t.gesture == UI_LEFT_SWIPE ? 1 : -1) : t.x / TAB;
+    if (!typing() && (seek || slide || (touch && !page_back && ui_inside(NAVBAR, t.x, t.y)))) {
+        int last = tab_place(tab), next = seek ? tab_place(LIBRARY_TAB) : slide ? last + (t.gesture == UI_LEFT_SWIPE ? 1 : -1) : (t.x - SIDE) / TAB;
         if (next < 0 || (slide && next >= TABS)) return;
         next = next < TABS ? next : TABS - 1;
         if (tab_at(next) == LIBRARY_TAB && tab == LIBRARY_TAB) shelf = ALL;
-        /* The highlight answers the tap at once, beside the page's own refresh. */
         tab = tab_at(next);
-        page_back = nullptr;
-        draw_nav();
-        if (next != last) (void)ui_show(NAVBAR, UI_SETTLE);
         page = home_top = home_depth = 0;
         memset(shelves.page, 0, sizeof shelves.page);
         details = -1;
@@ -2695,7 +2720,8 @@ static void on_touch(struct ui_touch t)
         load();
         /* A hold on a tab is its shortcut: Home clears the screen, Library
          * searches, Apps opens the terminal, Settings opens Wi-Fi. */
-        if (t.gesture == UI_HOLD) {
+        if (seek) searching = true, *query = '\0', key_layer = 0, refine();
+        if (t.gesture == UI_HOLD && !seek) {
             char reply[16];
             if (tab == HOME) { draw(SCREEN); return; }
             if (tab == LIBRARY_TAB) searching = true, *query = '\0', key_layer = 0, refine();
