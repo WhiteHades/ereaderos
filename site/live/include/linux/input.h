@@ -8,3 +8,5 @@ enum { EV_SYN = 0, EV_ABS = 3, SYN_REPORT = 0, SYN_DROPPED = 3, ABS_MT_SLOT = 0x
 #define EVIOCGNAME(size) 0
 #define EVIOCGABS(axis) 0
 #define EVIOCGMTSLOTS(size) 0
+#define EVIOCGRAB 0
+#define KEY_F6 64

@@ -64,7 +64,7 @@ struct ui_touch { enum ui_gesture gesture; int x, y, to_x, to_y; };
 
 int ui_open(void);
 /* No app has the screen: a reader that crashed in night mode left the panel inverting. */
-void ui_own(void);
+bool ui_own(void);
 /* Dark mode: the panel inverts every update in hardware, at no drawing cost. */
 void ui_night(bool on);
 /* High contrast: gray text is drawn black. */
@@ -88,6 +88,10 @@ struct ui_box ui_text(struct ui_box box, const char *text, int px, enum ui_font 
 void ui_image(struct ui_box box, const uint8_t *pixels, int width, int height);
 int ui_show(struct ui_box box, enum ui_wave wave);
 uint8_t *ui_pixels(size_t *bytes);
+/* A whole screen shown from the framebuffer's second screen, the first left as it is to be read; false
+ * when the panel cannot pan. ui_show_back returns to the first screen once it holds what is shown. */
+bool ui_show_aside(const uint8_t *image, enum ui_wave wave);
+void ui_show_back(void);
 
 /* The touch panel, opened non-blocking; feed it every event read. */
 int ui_input_open(void);

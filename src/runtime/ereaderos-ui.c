@@ -20,7 +20,7 @@
 
 static int fb = -1;
 static uint8_t *px;
-static size_t stride;
+static size_t stride, mapped;
 static FBInkConfig base;
 static bool night, flipped; /* the panel itself inverts while a reader in night mode has the screen */
 static bool contrast;
@@ -44,24 +44,28 @@ int ui_open(void)
         fbink_add_ot_font(FONTS "noto/NotoSans-Regular.ttf", FNT_REGULAR) < 0 ||
         fbink_add_ot_font(FONTS "noto/NotoSans-Bold.ttf", FNT_BOLD) < 0 ||
         fbink_add_ot_font("/usr/share/ereaderos/ereaderos-icons.ttf", FNT_ITALIC) < 0 ||
-        !(px = fbink_get_fb_pointer(fb, &size)) || size < stride * UI_H) goto fail;
+        !(px = fbink_get_fb_pointer(fb, &size)) || (mapped = size) < stride * UI_H) goto fail;
     return 0;
 fail:
     ui_close();
     return -EIO;
 }
 
-void ui_own(void)
+/* Takes the panel back from an app; true if the app had it inverting (KOReader's night mode). */
+bool ui_own(void)
 {
     struct fb_var_screeninfo var;
+    bool was = false;
     int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
-    if (fd < 0) return;
+    if (fd < 0) return false;
     if (!ioctl(fd, FBIOGET_VSCREENINFO, &var) && var.grayscale == 2) {
+        was = true;
         var.grayscale = 1;
         var.activate = FB_ACTIVATE_NOW;
         (void)ioctl(fd, FBIOPUT_VSCREENINFO, &var);
     }
     close(fd);
+    return was;
 }
 
 void ui_night(bool on)
@@ -229,6 +233,24 @@ int ui_show(struct ui_box b, enum ui_wave wave)
     return r < 0 || wave < UI_CLEAN ? r : fbink_wait_for_complete(fb, LAST_MARKER);
 }
 
+/* The framebuffer holds several screens and the EPDC reads an update at the screen it is panned to. */
+static bool pan(unsigned y)
+{
+    struct fb_var_screeninfo var;
+    if (mapped < stride * (UI_H + y) || ioctl(fb, FBIOGET_VSCREENINFO, &var) || var.yres_virtual < UI_H + y) return false;
+    var.yoffset = y;
+    return !ioctl(fb, FBIOPAN_DISPLAY, &var);
+}
+
+bool ui_show_aside(const uint8_t *image, enum ui_wave wave)
+{
+    if (mapped < 2 * stride * UI_H) return false;
+    memcpy(px + stride * UI_H, image, stride * UI_H);
+    return pan(UI_H) && ui_show((struct ui_box){ 0, 0, UI_W, UI_H }, wave) >= 0;
+}
+
+void ui_show_back(void) { (void)pan(0); }
+
 uint8_t *ui_pixels(size_t *bytes)
 {
     *bytes = stride * UI_H;
@@ -245,18 +267,11 @@ void ui_input_grab(int top, struct ui_box box) { grab = top, grab_box = box; }
  * reader starts from the panel's current slot and coordinates. */
 int ui_input_open(void)
 {
-    for (int i = 0; i < 8; ++i) {
-        char path[24], name[64] = "";
-        snprintf(path, sizeof path, "/dev/input/event%d", i);
-        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        if (fd < 0) continue;
-        if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && strstr(name, ereaderos_device()->touch)) {
-            ui_input_forget(fd);
-            return fd;
-        }
-        close(fd);
-    }
-    return -1;
+    int fd = ereaderos_touch_open(O_RDONLY | O_NONBLOCK);
+    if (fd < 0) return -1;
+    (void)ioctl(fd, EVIOCGRAB, 1); /* the shell's alone while it shows: a warm app hears nothing meant for Home */
+    ui_input_forget(fd);
+    return fd;
 }
 
 /* Drops what the panel queued and starts again from its slots as they are now: after a sleep, a touch

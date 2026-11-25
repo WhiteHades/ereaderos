@@ -94,6 +94,11 @@ static void collections_write(const char *verb, const char *key, const char *fil
     if (n < (int)sizeof text) disk_put(KO_HOME "/settings/collection.lua", text, (size_t)n, 0);
 }
 
+/* No app stays warm on the page. */
+void ereaderos_warm_end(void) {}
+int ereaderos_touch_open(int flags) { (void)flags; return -1; }
+int ereaderos_app_open(char *const argv[], const char *file) { (void)file; return ereaderos_app_run(argv); }
+
 /* KOReader's own code makes these changes on the device. */
 int ereaderos_app_run(char *const argv[])
 {
