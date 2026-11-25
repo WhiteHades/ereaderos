@@ -194,6 +194,7 @@ static int get(const char *id, const char *title, const char *author)
         /* Kept bytes resume only under a strong validator; without one they are no book of a known version. */
         long long have = *tag && !stat(part, &st) ? (long long)st.st_size : 0;
         struct ereaderos_http h;
+        if (have > best) best = have; /* progress counts from what was already held */
         if (ereaderos_https_get(&h, url, have, tag, AGENT)) {
             if (h.status == 416 && !whole_epub(part)) (void)unlink(part), (void)unlink(tag_file), *tag = '\0'; /* asked past its end */
             else if (h.status != 416) { /* a part that cannot resume starts over next time, so the server may send it whole */
@@ -202,15 +203,19 @@ static int get(const char *id, const char *title, const char *author)
                 continue;
             }
         } else {
-            if (h.status == 206 && *h.tag && strcmp(h.tag, tag)) { /* another version's bytes after ours: none of it */
+            if (h.status == 206 && *h.tag && strcmp(h.tag, tag)) { /* another version's bytes (any ETag, weak too) after ours */
                 ereaderos_http_close(&h), (void)unlink(part), (void)unlink(tag_file), *tag = '\0';
                 continue;
             }
-            if (h.status == 200) have = 0; /* the whole book: another version, or the server would not resume */
+            if (h.status == 200) have = 0, best = 0, turns = 0; /* the whole book: another version starts its count again */
             int fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | (have ? O_APPEND : O_TRUNC), 0644);
-            /* A new version's tag goes down only once the old bytes are gone from the storage, never before. */
-            if (fd >= 0 && h.status == 200 && !fsync(fd) && strcmp(h.tag, tag))
-                snprintf(tag, sizeof tag, "%s", *h.tag == '"' ? h.tag : ""), (void)ereaderos_write_file(tag_file, tag);
+            /* A new version's tag goes down only once the old bytes are gone from the storage; if that cannot be
+             * promised, or the version is not strong, the part keeps no tag and never resumes. */
+            if (h.status == 200) {
+                bool gone = fd >= 0 && !fsync(fd);
+                snprintf(tag, sizeof tag, "%s", gone && *h.tag == '"' ? h.tag : "");
+                if (*tag) (void)ereaderos_write_file(tag_file, tag); else (void)unlink(tag_file);
+            }
             long long total = h.total, got = have, expected = h.length;
             bool broken = fd < 0;
             char buffer[65536];
