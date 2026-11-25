@@ -125,6 +125,7 @@ static void watchdog_open(void)
     int timeout = WATCHDOG_TIMEOUT_S;
     (void)ioctl(d.watchdog, WDIOC_SETTIMEOUT, &timeout);
     ping();
+    ereaderos_warm_tick = ping; /* a reader still saving keeps the watchdog fed while it is waited for */
     d.ping = timer();
     arm(d.ping, WATCHDOG_PING_S * 1000ULL, WATCHDOG_PING_S * 1000ULL);
     watch(d.ping, TAG_WATCHDOG);
@@ -480,18 +481,34 @@ static bool cover_closed(void)
     return cover_wanted() && opened && closed;
 }
 
-/* The interface holds still while the sleep screen is up, so nothing draws over it. */
+/* The interface holds still while the sleep screen is up, so nothing draws over it: Home's group, then every
+ * running child of Home in any group (a reader resuming before it rejoins). Only those it stopped go on after. */
 static void hold_ui(bool still)
 {
-    static pid_t held; /* a reader just resumed, before it rejoins Home's group: held by name, only if running */
-    char text[48];
-    unsigned long long since = 0, now = 0;
-    pid_t pid = 0;
-    if (d.child[UI].pid) kill(-d.child[UI].pid, still ? SIGSTOP : SIGCONT);
-    if (!still) { if (held) kill(held, SIGCONT), held = 0; return; }
-    if (ereaderos_read_file(EREADEROS_RUN "/foreground", text, sizeof text) <= 0 || sscanf(text, "%d %llu", &pid, &since) != 2) return;
-    char state = ereaderos_process(pid, &now); /* alive, the same process, and not stopped already (a parked reader stays parked) */
-    if (state && state != 'T' && state != 't' && state != 'Z' && now == since) held = pid, kill(pid, SIGSTOP);
+    static struct { pid_t pid; unsigned long long since; } held[8];
+    static size_t held_n;
+    pid_t home = d.child[UI].pid;
+    if (!still) {
+        if (home) kill(-home, SIGCONT);
+        unsigned long long now;
+        for (size_t i = 0; i < held_n; ++i) if (ereaderos_process(held[i].pid, &now) && now == held[i].since) kill(held[i].pid, SIGCONT);
+        held_n = 0;
+        return;
+    }
+    if (!home) return;
+    kill(-home, SIGSTOP);
+    DIR *proc = opendir("/proc");
+    for (struct dirent *e; proc && (e = readdir(proc)) && held_n < 8;) {
+        char path[64], stat[256], *at;
+        pid_t pid = (pid_t)atoi(e->d_name);
+        snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+        if (pid <= 1 || ereaderos_read_file(path, stat, sizeof stat) <= 0 || !(at = strrchr(stat, ')'))) continue;
+        char state = at[2];
+        if (atoi(at + 4) != home || state == 'T' || state == 't' || state == 'Z') continue; /* a parked reader stays parked */
+        unsigned long long since;
+        if (ereaderos_process(pid, &since) && !kill(pid, SIGSTOP)) held[held_n].pid = pid, held[held_n++].since = since;
+    }
+    if (proc) closedir(proc);
 }
 
 /* Blocks until the device wakes. The e-ink panel keeps the last frame, the
