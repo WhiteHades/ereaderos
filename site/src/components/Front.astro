@@ -75,6 +75,7 @@ const facts = [
           <Image src={home} alt={homeAlt} widths={[400, 700, 1072]} sizes="(max-width: 30rem) 90vw, 23rem" loading="eager" fetchpriority="high" quality={85} />
           <canvas aria-hidden="true"></canvas>
           <i class="hold" aria-hidden="true"></i>
+          <i class="edge" aria-hidden="true"></i>
         </div>
         <button class="power" type="button" aria-label="Power" data-power></button>
       </div></div>
@@ -159,6 +160,7 @@ const facts = [
     pick<HTMLButtonElement>('[data-look]').disabled = true; // it is looked at closely
     pick('.viewer .stage').append(hint, aloud); // the page behind is inert: what is said goes with the look
     kindle.crisp(true);
+    void kindle.start(); // asked for: it runs even where the page waited (Save Data)
     dialog.showModal();
     const m = await made();
     if (!dialog.open) return;

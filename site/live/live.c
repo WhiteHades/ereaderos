@@ -231,6 +231,12 @@ void EXPORT(live_start)(int width, int height, int zone)
                                           "/ebooks/jane-austen/pride-and-prejudice\tPride and Prejudice\tJane Austen\n" },
     };
     for (size_t i = 0; i < sizeof seed / sizeof *seed; ++i) disk_put(seed[i].path, seed[i].text, strlen(seed[i].text), 0);
+    /* KOReader's own logo, made gray on the device by ereaderos-gray, which the page cannot run: older than its gray copy. */
+    static const uint8_t koreader_logo[] = {
+#embed "assets/koreader-logo.gray"
+    };
+    disk_put("/opt/koreader/resources/koreader.png", "png", 3, 1);
+    disk_put("/mnt/us/ereaderos/logos/koreader.desktop.gray", koreader_logo, sizeof koreader_logo, 2);
     panel_size(width, height);
 }
 

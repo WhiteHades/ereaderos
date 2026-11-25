@@ -1,11 +1,13 @@
 ---
 import Default from '@astrojs/starlight/components/Footer.astro';
+// The credit belongs to the front page; the guides end on the legal note alone.
+const front = Astro.locals.starlightRoute.entry.data.template === 'splash';
 ---
 <Default><slot /></Default>
-<p class="made">
+{front && <p class="made">
   <span>Made with <svg viewBox="0 0 24 24" role="img" aria-label="love"><path d="M12 20.4 4.3 12.9a4.9 4.9 0 0 1 0-7 5.1 5.1 0 0 1 7.1 0l.6.6.6-.6a5.1 5.1 0 0 1 7.1 0 4.9 4.9 0 0 1 0 7z" /></svg> by <a href="https://github.com/WhiteHades">Mohammed Efaz</a></span>
   <a href="https://github.com/WhiteHades/ereaderos">Contribute on GitHub</a>
-</p>
+</p>}
 <p class="note">
   ereaderOS is an independent, free and open source project. It is not affiliated with, endorsed by or sponsored by Amazon or any device maker.
   Kindle is a trademark of Amazon.com, Inc. or its affiliates; device names only say which hardware is supported. ereaderOS contains no Amazon

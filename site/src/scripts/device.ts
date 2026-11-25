@@ -2,8 +2,8 @@
 // screen. Turn it by its body to see every side; touch its screen to use it. Drawn only while something
 // moves or the screen changes, and only after the closer look is opened.
 import {
-  NeutralToneMapping, BufferGeometry, CanvasTexture, CapsuleGeometry, Float32BufferAttribute, Group, LinearMipmapLinearFilter, Mesh,
-  MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, PerspectiveCamera, Plane, PMREMGenerator, PlaneGeometry, Raycaster, Scene,
+  NeutralToneMapping, AdditiveBlending, BufferGeometry, DirectionalLight, RepeatWrapping, CanvasTexture, CapsuleGeometry, Float32BufferAttribute, Group, LinearMipmapLinearFilter, Mesh,
+  MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, PerspectiveCamera, Plane, PMREMGenerator, Raycaster, Scene,
   Shape, ShapeGeometry, Spherical, SRGBColorSpace, Vector2, Vector3, WebGLRenderer, BoxGeometry, type WebGLRenderTarget,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -42,9 +42,41 @@ const shell = () => {
     }
   const g = new BufferGeometry();
   g.setAttribute('position', new Float32BufferAttribute(at, 3));
+  g.setAttribute('uv', new Float32BufferAttribute(rings.flatMap((ring) => ring.flatMap(([x, y]) => [x / W + 0.5, y / H + 0.5])), 2));
   g.setIndex(index);
   g.computeVertexNormals();
   return g;
+};
+// A rounded rectangle, centred. The panel's corners round as the page's picture of it rounds them (1.573%
+// of its width); the frame round it keeps the same centres, so its corners stay concentric.
+const PANEL_R = SW * 0.01573;
+const rounded = (w: number, h: number, r: number) => {
+  const x = w / 2 - r, y = h / 2 - r, s = new Shape();
+  s.moveTo(-x, -h / 2).lineTo(x, -h / 2).absarc(x, -y, r, -Math.PI / 2, 0, false).lineTo(w / 2, y).absarc(x, y, r, 0, Math.PI / 2, false)
+    .lineTo(-x, h / 2).absarc(-x, y, r, Math.PI / 2, Math.PI, false).lineTo(-w / 2, -y).absarc(-x, -y, r, Math.PI, Math.PI * 1.5, false);
+  return new ShapeGeometry(s, 6);
+};
+// The panel, its picture spread over it whole.
+const panelShape = () => {
+  const g = rounded(SW, SH, PANEL_R), at = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < at.count; i++) uv.setXY(i, at.getX(i) / SW + 0.5, at.getY(i) / SH + 0.5);
+  return g;
+};
+// The soft-touch finish is not one flat gray: a fine, fixed grain in its roughness catches light unevenly,
+// as the real back does. The same pattern every time, so the model looks the same on every visit.
+const grain = () => {
+  const c = document.createElement('canvas'), x = c.getContext('2d')!, size = 128, image = x.createImageData(size, size);
+  let seed = 0x9e3779b9;
+  c.width = c.height = size;
+  for (let i = 0; i < image.data.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    image.data[i] = image.data[i + 1] = image.data[i + 2] = 205 + (seed >>> 26), image.data[i + 3] = 255;
+  }
+  x.putImageData(image, 0, 0);
+  const t = new CanvasTexture(c);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.repeat.set(24, 34);
+  return t;
 };
 const cap = (inset: number, z: number, back: boolean) => {
   const g = new ShapeGeometry(new Shape(outline(inset)), 4);
@@ -73,28 +105,50 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
   light();
   scene.environmentIntensity = 0.55;
 
-  const body = new MeshStandardMaterial({ color: 0x131315, roughness: 0.82, metalness: 0 }); // soft-touch back
+  const body = new MeshStandardMaterial({ color: 0x1c1c1f, roughness: 0.86, metalness: 0, roughnessMap: grain() }); // soft-touch, dark gray as the real one
   const glass = new MeshPhysicalMaterial({ color: 0x08080a, roughness: 0.5, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.4 }); // the flush, anti-glare front
   const texture = new CanvasTexture(kindle.canvas);
   texture.colorSpace = SRGBColorSpace;
   texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
   texture.minFilter = LinearMipmapLinearFilter;
-  const panel = new MeshBasicMaterial({ map: texture, toneMapped: false });
+  // Until the program draws its first frame, the screen shows the page's own picture of Home, never black.
+  const face = kindle.canvas.closest<HTMLElement>('[data-screen]')!, picture = face.querySelector('img');
+  const copy = document.createElement('canvas'), poster = picture?.naturalWidth ? new CanvasTexture(copy) : null;
+  if (poster && picture) { // through a canvas: three.js left the page's own image black here
+    copy.width = picture.naturalWidth, copy.height = picture.naturalHeight;
+    copy.getContext('2d')!.drawImage(picture, 0, 0);
+    poster.colorSpace = SRGBColorSpace;
+  }
+  const panel = new MeshBasicMaterial({ map: face.classList.contains('on') || !poster ? texture : poster, toneMapped: false });
 
   const kindleModel = new Group();
-  const screen = new Mesh(new PlaneGeometry(SW, SH), panel);
+  const screen = new Mesh(panelShape(), panel);
   screen.position.set(0, SCREEN_Y, T + 0.02);
+  // Under the flush glass the panel's own frame shows as a black a shade off the bezel's, about a millimetre round.
+  const rim = new Mesh(rounded(SW + 2, SH + 2, PANEL_R + 1), new MeshStandardMaterial({ color: 0x111114, roughness: 0.9 }));
+  rim.position.set(0, SCREEN_Y, T + 0.01);
+  // The anti-glare glass over it: only the room's soft reflection, added on top, so the page stays as bright as it is.
+  const sheen = new Mesh(panelShape(), new MeshStandardMaterial({ color: 0, roughness: 0.38, metalness: 1, envMapIntensity: 0.35, transparent: true, blending: AdditiveBlending, depthWrite: false }));
+  sheen.position.set(0, SCREEN_Y, T + 0.04);
+  sheen.raycast = () => {}; // a touch goes through the glass to the screen
   // On the bottom edge, right of the middle as seen from the front: the micro-USB port, then the power button.
   const power = new Mesh(new CapsuleGeometry(1.05, 6.2, 4, 12), new MeshStandardMaterial({ color: 0x222224, roughness: 0.55 }));
   power.rotation.z = Math.PI / 2;
   power.position.set(20, -H / 2 + 0.55, (BACK_Z + T - 0.6) / 2);
   const port = new Mesh(new BoxGeometry(7.4, 0.3, 2.4), new MeshStandardMaterial({ color: 0x050505, roughness: 0.9 }));
   port.position.set(6, -H / 2 + 0.1, power.position.z);
-  kindleModel.add(new Mesh(shell(), body), new Mesh(cap(0.55, T, false), glass), new Mesh(cap(BACK_IN, 0, true), body), screen, power, port);
+  const tongue = new Mesh(new BoxGeometry(5.4, 0.34, 0.5), new MeshStandardMaterial({ color: 0x9a9aa0, metalness: 0.9, roughness: 0.35 })); // the plug's metal tongue, inside
+  tongue.position.set(6, -H / 2 + 0.08, power.position.z);
+  kindleModel.add(new Mesh(shell(), body), new Mesh(cap(0.55, T, false), glass), new Mesh(cap(BACK_IN, 0, true), body), rim, screen, sheen, power, port, tongue);
   kindleModel.position.z = -T / 2;
   scene.add(kindleModel);
 
   const camera = new PerspectiveCamera(26, 1, 10, 3000);
+  // Lights that go round with the eye: whichever side is turned toward you is lit, the back as much as the face.
+  const key = new DirectionalLight(0xffffff, 1.2), fill = new DirectionalLight(0xffffff, 0.45);
+  key.position.set(-0.7, 0.9, 1), fill.position.set(0.9, -0.4, 0.6);
+  camera.add(key, fill);
+  scene.add(camera);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enablePan = false;
   controls.rotateSpeed = 0.85;
@@ -113,7 +167,14 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
   controls.addEventListener('change', ask);
   controls.addEventListener('start', ask);
   // Reduced motion turns the coasting off at once, open or not, and what still coasts stops where it is going.
-  const settle = () => { controls.enableDamping = !still.matches; ask(); };
+  const settle = () => {
+    if (still.matches) { // what still coasts is dropped, so the device stays where it stands
+      const coast = controls as unknown as { _sphericalDelta: Spherical; _panOffset: Vector3; _scale: number };
+      coast._sphericalDelta.set(0, 0, 0), coast._panOffset.set(0, 0, 0), coast._scale = 1;
+    }
+    controls.enableDamping = !still.matches;
+    ask();
+  };
   still.addEventListener('change', settle);
   renderer.domElement.addEventListener('webglcontextrestored', () => { light(); ask(); });
 
@@ -143,8 +204,8 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
     if (size !== uploaded) uploaded = size, texture.dispose();
     texture.needsUpdate = true;
   };
-  const face = kindle.canvas.closest<HTMLElement>('[data-screen]')!;
   face.addEventListener('drawn', () => {
+    if (panel.map !== texture) panel.map = texture, panel.needsUpdate = true; // the program's first frame
     fresh();
     panel.color.setScalar(1 - Number(face.style.getPropertyValue('--dim') || 0));
     ask();
@@ -178,7 +239,7 @@ export function device(host: HTMLElement, kindle: Kindle, still: MediaQueryList)
   // The power button presses under one primary pointer, down and up in place; the pointer says what is under it.
   let pressed: { x: number; y: number; id: number } | null = null;
   const under = (e: PointerEvent) => { aim(e); return ray.intersectObjects(kindleModel.children, false)[0]?.object; };
-  host.addEventListener('pointerdown', (e) => { pressed = e.isPrimary && !e.button ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null; });
+  host.addEventListener('pointerdown', (e) => { pressed = e.isPrimary && !e.button && under(e) === power ? { x: e.clientX, y: e.clientY, id: e.pointerId } : null; }); // pressed on the button, not slid onto it
   host.addEventListener('pointerup', (e) => {
     if (pressed?.id === e.pointerId && !e.button && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < 6 && under(e) === power) kindle.press();
     pressed = null;
