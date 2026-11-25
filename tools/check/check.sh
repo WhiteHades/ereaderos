@@ -11,7 +11,7 @@ stb=$(ls -d "$root"/build/kindle-paperwhite-4/buildroot/build/fbink-*/stb)
 mkdir -p "$root/.tmp"
 key=$( { find . "$root/site/live" "$root/src/runtime" "$stb" -type f -print0 | sort -z | xargs -0 sha256sum
          "$root/build/wasi-sdk/bin/clang" --version; mise x wasmtime@51.0.0 -- wasmtime --version
-         find "$root/build/wasi-sdk/bin" "$root/build/wasi-sdk/share/wasi-sysroot/lib" -printf '%p %s %T@\n' | sort; } | sha256sum)
+         find "$root/build/wasi-sdk/bin" "$root/build/wasi-sdk/share/wasi-sysroot/lib" "$root/build/wasi-sdk/share/wasi-sysroot/include" -printf '%p %s %T@\n' | sort; } | sha256sum)
 pass="$root/.tmp/check.pass"
 if [ "${1:-}" != shots ] && [ -f "$pass" ] && [ "$(head -1 "$pass")" = "$key" ]; then tail -1 "$pass"; exit 0; fi
 "$root/build/wasi-sdk/bin/clang" --target=wasm32-wasip1 -std=c23 -DCHECK -D_GNU_SOURCE -D_WASI_EMULATED_MMAN -D_WASI_EMULATED_SIGNAL \
