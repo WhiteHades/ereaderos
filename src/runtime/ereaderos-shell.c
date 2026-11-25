@@ -56,7 +56,7 @@ static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, U
     BRIGHTER = { UI_W - M - 80, BAR + 216, 96, 120 },
     DIALOG = { 136, 520, 800, 352 }, CANCEL = { 136, 752, 400, 120 }, CONFIRM = { 536, 752, 400, 120 };
 
-/* The line at the bottom is the owner's choice; what stands on it moves with its height. */
+/* The bottom bar is the owner's choice; what stands on it moves with its height. */
 enum line : uint8_t { WORDS, ICONS, STRIP, MASCOT, LINES };
 static const char *const line_names[] = { "Words", "Icons", "Strip", "Mascot" };
 static enum line line;
@@ -1067,7 +1067,7 @@ static void draw_status(void)
 /* The keyboard is up: the search field or a password. */
 static bool typing(void) { return searching || panel == NAME_COLLECTION || (tab == SETTINGS && settings_page == JOIN_PAGE && details < 0); }
 
-/* The line at the bottom, under the thumb, is the page's title and the way on:
+/* The bottom bar, under the thumb, is the page's title and the way on:
  * the five places as words, the one shown in black, or inside a page the way
  * back, its name and what it can do. Nothing else of the screen is spent on either. */
 static const char *page_title, *page_back, *page_action;
@@ -1082,13 +1082,13 @@ static void draw_title(const char *title, const char *parent, const char *action
     ui_text((struct ui_box){ 320, BAR, UI_W - 640, TYPED }, title, sz.title, UI_BOLD, UI_CENTER, 0, 1);
 }
 
-/* The book being read, from any page: its cover at the end of the line, or a
+/* The book being read, from any page: its cover at the end of the bottom bar, or a
  * swipe up from it. */
 static struct { char path[4096]; uint8_t format; } current;
 /* Seven things on it: search, the five places, the book being read. */
 enum { SEEK, FIRST_PLACE, THE_BOOK = FIRST_PLACE + TABS, SLOTS };
 static constexpr struct ui_box DOCK = { 24, UI_H - 144, UI_W - 48, 128 };
-/* The book being read may stand in the middle of the line; the place there moves to its end. */
+/* The book being read may stand in the middle of the bottom bar; the place there moves to its end. */
 enum { MIDDLE = FIRST_PLACE + TABS / 2 };
 static bool book_middle(void) { return setting("book_middle", 0) && *current.path && !page_back; }
 static int swapped(int slot) { return !book_middle() ? slot : slot == MIDDLE ? THE_BOOK : slot == THE_BOOK ? MIDDLE : slot; }
@@ -2019,7 +2019,7 @@ static struct ui_box arrange_row(size_t i)
     if (h > sz.row) h = sz.row;
     return (struct ui_box){ 0, BAR + HEAD + (int)i * h, UI_W, h };
 }
-/* A picture of the screen with each kind of bottom line. */
+/* A picture of the screen with each kind of bottom bar. */
 static struct ui_box line_card(int i) { int w = (UI_W - 2 * M - 40) / 2, h = (NAV - BAR - HEAD - 24) / 2; return (struct ui_box){ M + i % 2 * (w + 40), BAR + HEAD + i / 2 * h, w, h }; }
 static void draw_line_card(struct ui_box c, enum line style)
 {
@@ -2151,7 +2151,7 @@ static void draw_recovery(void)
  * panel; a change within a page does not, until the sixth. */
 static void show(struct ui_box area, bool turned)
 {
-    /* The line's words change quietly, beside the page's own refresh. */
+    /* The bottom bar's words change quietly, beside the page's own refresh. */
     int top = dock ? DOCK.y : NAV;
     if (area.y > 0 && area.y + area.h > NAV && !typing()) (void)ui_show((struct ui_box){ 0, top, UI_W, UI_H - top }, UI_SETTLE), area.h = top - area.y;
     (void)ui_show(area, turned || ++refreshes % 6 == 0 ? UI_FLASH : UI_CLEAN);
@@ -2887,7 +2887,7 @@ static bool on_drag(struct ui_touch t)
 
 /* Takes the reader to a place, to the search, or to the book being read. A hold
  * on a place is its shortcut: Home clears the screen, Apps opens the terminal,
- * Settings opens Wi-Fi. Search is the line's own mark, one way from every page. */
+ * Settings opens Wi-Fi. Search is the bottom bar's own mark, one way from every page. */
 static void go_to(int slot, bool held)
 {
     char reply[16];
@@ -2959,7 +2959,7 @@ static void on_touch(struct ui_touch t)
         draw(OPEN_SHEET);
         return;
     }
-    /* A tap on the line, or a swipe along it to the place beside this one, from any page. */
+    /* A tap on the bottom bar, or a swipe along it to the place beside this one, from any page. */
     bool on_line = !typing() && t.y >= NAV, slide = on_line && (t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE);
     if (dock && touch) {
         dock = false;

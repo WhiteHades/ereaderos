@@ -226,7 +226,7 @@ static void check_page(void)
         for (size_t j = 0; j < i && icon(&on[i]); ++j) /* one mark, one meaning: not twice in a row */
             if (icon(&on[j]) && !strcmp(on[i].text, on[j].text) && abs(on[i].at.y - on[j].at.y) < 24 && on[i].at.y > BAR && on[i].at.y < NAV)
                 fail("twin", "the same mark twice in the row at %d (%s)", on[i].at.y, label(on[i].at.x - 40, on[i].at.y + 16, on[i].in));
-        /* One way to search, wherever it is drawn: the line's own, never a second on the page. */
+        /* One way to search, wherever it is drawn: the bottom bar's own, never a second on the page. */
         if (icon(&on[i]) && !strcmp(on[i].text, UI_SEARCH))
             for (size_t j = 0; j < i; ++j)
                 if (icon(&on[j]) && !strcmp(on[j].text, UI_SEARCH)) fail("twice", "two ways to search, at %d and %d", on[j].at.y, on[i].at.y);
