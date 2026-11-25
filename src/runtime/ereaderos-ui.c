@@ -235,7 +235,7 @@ uint8_t *ui_pixels(size_t *bytes)
     return px;
 }
 
-static struct { int x, y, x0, y0, slot; bool down, started, up, multi, lifted; int64_t since_us; } touch;
+static struct { int x, y, x0, y0, slot; bool down, started, up, multi, lifted; uint16_t others; int64_t since_us; } touch;
 constexpr int64_t HOLD_US = 500000;
 static int grab = UI_H;
 static struct ui_box grab_box;
@@ -251,17 +251,28 @@ int ui_input_open(void)
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
         if (ioctl(fd, EVIOCGNAME(sizeof name - 1), name) >= 0 && strstr(name, ereaderos_device()->touch)) {
-            struct input_absinfo slot;
-            struct { uint32_t code; int32_t value[16]; } x = { .code = ABS_MT_POSITION_X }, y = { .code = ABS_MT_POSITION_Y };
-            touch = (typeof(touch)){};
-            if (!ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &slot) && ioctl(fd, EVIOCGMTSLOTS(sizeof x), &x) >= 0 &&
-                ioctl(fd, EVIOCGMTSLOTS(sizeof y), &y) >= 0)
-                touch.slot = slot.value, touch.x = x.value[0], touch.y = y.value[0];
+            ui_input_forget(fd);
             return fd;
         }
         close(fd);
     }
     return -1;
+}
+
+/* Drops what the panel queued and starts again from its slots as they are now: after a sleep, a touch
+ * that began before it is not continued. */
+void ui_input_forget(int fd)
+{
+    struct input_event old[64];
+    while (read(fd, old, sizeof old) > 0) {}
+    struct input_absinfo slot;
+    struct { uint32_t code; int32_t value[16]; } x = { .code = ABS_MT_POSITION_X }, y = { .code = ABS_MT_POSITION_Y },
+        id = { .code = ABS_MT_TRACKING_ID };
+    touch = (typeof(touch)){};
+    if (ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &slot) || ioctl(fd, EVIOCGMTSLOTS(sizeof x), &x) < 0 || ioctl(fd, EVIOCGMTSLOTS(sizeof y), &y) < 0) return;
+    touch.slot = slot.value, touch.x = x.value[0], touch.y = y.value[0];
+    if (ioctl(fd, EVIOCGMTSLOTS(sizeof id), &id) >= 0) /* only the slots the panel has */
+        for (int i = 1; i <= slot.maximum && i < 16; ++i) if (id.value[i] >= 0) touch.others |= (uint16_t)(1u << i);
 }
 
 /* Slot 0 is the gesture; any second contact cancels it. The kernel drops a
@@ -272,9 +283,12 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
 {
     if (e->type == EV_ABS) {
         if (e->code == ABS_MT_SLOT) touch.slot = e->value;
-        else if (touch.slot) touch.multi |= e->code == ABS_MT_TRACKING_ID && e->value >= 0;
-        else if (e->code == ABS_MT_TRACKING_ID) {
-            if (e->value >= 0) touch.down = true, touch.started = touch.up = touch.multi = touch.lifted = false;
+        else if (touch.slot) { /* other fingers, kept until each lifts */
+            uint16_t bit = (uint16_t)(1u << (touch.slot & 15));
+            if (e->code == ABS_MT_TRACKING_ID && e->value >= 0) touch.others |= bit, touch.multi = true;
+            else if (e->code == ABS_MT_TRACKING_ID) touch.others &= (uint16_t)~bit;
+        } else if (e->code == ABS_MT_TRACKING_ID) {
+            if (e->value >= 0) touch.down = true, touch.started = touch.up = touch.lifted = false, touch.multi = touch.others;
             else touch.up = touch.down;
         } else if (e->code == ABS_MT_POSITION_X) touch.x = e->value;
         else if (e->code == ABS_MT_POSITION_Y) touch.y = e->value;
@@ -291,7 +305,7 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
     int64_t now_us = (int64_t)e->time.tv_sec * 1000000 + e->time.tv_usec;
     if (!touch.started) {
         touch.started = true, touch.x0 = touch.x, touch.y0 = touch.y, touch.since_us = now_us;
-        touch.lifted = touch.y0 >= grab || ui_inside(grab_box, touch.x0, touch.y0);
+        touch.lifted = (touch.y0 >= grab || ui_inside(grab_box, touch.x0, touch.y0)) && !touch.multi; /* two fingers lift nothing */
         if (touch.lifted && !touch.up) { *out = (struct ui_touch){ UI_LIFT, touch.x0, touch.y0, touch.x, touch.y }; return true; }
     }
     if (!touch.up) {

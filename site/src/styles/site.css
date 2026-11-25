@@ -39,7 +39,10 @@
 .frame:active { background: oklch(1 0 none / 0.04); }
 .viewer .frame { cursor: default; }
 .screen { position: relative; aspect-ratio: 1072 / 1448; border-radius: 1.573% / 1.165%; overflow: clip; background: var(--bezel); cursor: pointer; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.viewer .screen, .screen.sheet { touch-action: none; }
+.viewer .screen { touch-action: none; }
+/* While quick controls show, their part of the screen (the top 488 of 1448 rows) keeps its slides from the page; the rest still scrolls. */
+.screen .hold { display: none; }
+.screen.sheet .hold { display: block; block-size: 33.7%; pointer-events: auto; touch-action: none; }
 .screen > * { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; pointer-events: none; }
 .screen canvas { visibility: hidden; }
 .screen.on canvas { visibility: visible; }

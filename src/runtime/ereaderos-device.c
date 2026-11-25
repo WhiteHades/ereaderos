@@ -61,9 +61,10 @@ int ereaderos_light_show(int level)
 int ereaderos_light_set(int level)
 {
     char text[8];
-    if (ereaderos_light_show(level)) return -1;
+    if (level < 0 || level > EREADEROS_LIGHT_MAX) return -1;
     snprintf(text, sizeof text, "%d", level);
-    return ereaderos_config_set("frontlight", text);
+    /* Remembered first: a sleep that stops this between the two writes still wakes to the new level. */
+    return ereaderos_config_set("frontlight", text) || ereaderos_light_show(level) ? -1 : 0;
 }
 
 bool ereaderos_battery(struct ereaderos_battery *b)

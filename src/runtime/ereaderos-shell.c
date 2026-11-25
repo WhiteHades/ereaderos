@@ -2057,6 +2057,16 @@ static int slider_level(int x)
     return level < 0 ? 0 : level > EREADEROS_LIGHT_MAX ? EREADEROS_LIGHT_MAX : level;
 }
 
+/* A finger on the light's slider owns it from the moment it lands: the light follows at once and is
+ * remembered when the finger lifts. A slide that goes up or down first is the sheet's own; it, a second
+ * finger, a lost touch or the sheet closing meanwhile put the remembered level back. */
+static struct { bool on, decided, upright; int kept, shown; } glide;
+/* A slide that will not end as it began (a prompt over quick controls, a sleep, the shell stopping) leaves the light as kept. */
+static void glide_stop(void)
+{
+    if (glide.on) glide.on = false, (void)ereaderos_light_show(setting("frontlight", glide.kept));
+}
+
 /* Quick controls hang from the status bar, as on a Kindle: round toggles for
  * night mode, the sleep timer, sleep now and settings, then the light. */
 static void draw_sheet(void)
@@ -2419,7 +2429,7 @@ static bool go_back(bool right)
     (void)ui_show(cue, UI_FAST);
     if (dialog == ASK_RECEIVE) answer_receive(false);
     if (dialog) dialog = NO_DIALOG;
-    else if (sheet) sheet = false;
+    else if (sheet) glide_stop(), sheet = false;
     else if (panel) panel = panel == NAME_COLLECTION ? (details >= 0 ? PICK_COLLECTIONS : PICK_SHELF) : NO_PANEL;
     else if (searching) searching = false, page = 0, refine();
     else if (stats_open) stats_open = false;
@@ -2440,6 +2450,7 @@ static void read_receive(void)
     int n = atoi(count);
     if (n == 1) snprintf(receive_note, sizeof receive_note, "%s wants to send %s.", sender, first);
     else snprintf(receive_note, sizeof receive_note, "%s wants to send %d files, starting with %s.", sender, n, first);
+    glide_stop();
     sheet = false;
     dialog = ASK_RECEIVE;
 }
@@ -3014,35 +3025,36 @@ static void raise_dock(void)
     (void)ui_show(DOCK, UI_CLEAN);
 }
 
-/* The strip: press, slide to a place and let go. */
+/* The strip: press, slide to a place and let go. It owns a contact from the first report, so the place is
+ * where the finger lifts inside the raised bar, whatever was reported on the way. */
+static struct { bool owned; int under; } strip = { .under = -1 };
 static bool on_slide(struct ui_touch t)
 {
-    static int under = -1;
-    if (line < STRIP || typing() || t.y < NAV || dialog || sheet || (page_back && !dock)) return false;
-    if (t.gesture == UI_LIFT) { under = -1; return true; }
+    if (t.gesture == UI_LIFT) {
+        if (line < STRIP || typing() || t.y < NAV || dialog || sheet || (page_back && !dock)) return false;
+        strip = (typeof(strip)){ true, -1 };
+        return true;
+    }
+    if (!strip.owned) return false;
     if (t.gesture == UI_DRAG) {
         if (!dock && t.y - t.to_y > 24) raise_dock();
         int slot = dock && t.to_y >= DOCK.y - 24 && t.to_y < DOCK.y + DOCK.h + 24 ? slot_at(t.to_x) : -1;
-        if (slot == under || !dock) return true;
-        under = slot;
+        if (slot == strip.under || !dock) return true;
+        strip.under = slot;
         draw_dock();
         if (slot >= 0) ui_frame(shrink(slot_box(slot, DOCK), 4, 16), 4, RADIUS, 0);
         (void)ui_show(DOCK, UI_FAST);
         return true;
     }
-    /* Where the finger lifts, inside the raised bar, is the place; a second finger or a lost touch picks none. */
-    int slot = under >= 0 && t.gesture != UI_NONE && ui_inside(DOCK, t.to_x, t.to_y) ? slot_at(t.to_x) : -1;
-    bool slid = under >= 0;
-    under = -1;
+    /* A second finger or a lost touch picks nothing, and its coordinates may be none. */
+    int slot = t.gesture != UI_NONE && dock && ui_inside(DOCK, t.to_x, t.to_y) ? slot_at(t.to_x) : -1;
+    bool marked = strip.under >= 0;
+    strip = (typeof(strip)){ false, -1 };
     if (slot >= 0 && (slot != THE_BOOK || *current.path)) { go_to(slot, false); return true; }
-    if (slid && dock) draw_dock(), (void)ui_show(DOCK, UI_FAST);
-    return slid;
+    if (marked && dock) draw_dock(), (void)ui_show(DOCK, UI_FAST);
+    return marked || t.gesture == UI_NONE; /* a plain tap or swipe on the strip is the bar's own */
 }
 
-/* A finger on the light's slider owns it from the moment it lands: the light follows at once and is
- * remembered when the finger lifts. A slide that goes up or down first is the sheet's own; it, a second
- * finger, a lost touch or the sheet closing meanwhile put the remembered level back. */
-static struct { bool on, decided, upright; int kept, shown; } glide;
 static void glide_show(int level)
 {
     if (level == glide.shown || ereaderos_light_show(level)) return;
@@ -3052,10 +3064,10 @@ static void glide_show(int level)
 }
 static bool on_glide(struct ui_touch t)
 {
-    if (glide.on && t.gesture == UI_LIFT) glide.on = false, (void)ereaderos_light_show(glide.kept); /* the last contact never ended, as across a sleep */
     if (!glide.on) {
         if (!sheet || t.gesture != UI_LIFT || !ui_inside(GLIDE, t.x, t.y)) return false;
         glide = (typeof(glide)){ .on = true, .kept = ereaderos_light_get(), .shown = -1 };
+        if (setting("frontlight", -1) < 0 && glide.kept >= 0) (void)ereaderos_light_set(glide.kept); /* what a sleep wakes to, before the first slide */
         glide_show(slider_level(t.x));
         return true;
     }
@@ -3073,6 +3085,15 @@ static bool on_glide(struct ui_touch t)
     if (glide.upright && t.gesture == UI_UP_SWIPE) { sheet = false; draw(tab == SETTINGS ? SCREEN : OPEN_SHEET); return true; }
     draw(SHEET);
     return true;
+}
+
+/* Back from a sleep: a touch that began before it is forgotten, with what it had started. */
+static void woke(int input)
+{
+    glide_stop();
+    strip = (typeof(strip)){ false, -1 };
+    if (drag.over) drag.over = nullptr, draw(sheet ? OPEN_SHEET : SCREEN);
+    ui_input_forget(input);
 }
 
 /* What the touch panel holds for one finger from its first report: the strip, and the light's slider while it shows. */
@@ -3180,6 +3201,7 @@ int ereaderos_home_main(int, char **)
     sigaddset(&stop, SIGTERM);
     sigaddset(&stop, SIGINT);
     sigaddset(&stop, SIGHUP);
+    sigaddset(&stop, SIGCONT); /* a wake: the daemon held the shell still while the Kindle slept */
     sigprocmask(SIG_BLOCK, &stop, nullptr);
     int signals = signalfd(-1, &stop, SFD_CLOEXEC);
     /* Books that arrive (LocalSend, a copy in Terminal) show up at once. */
@@ -3216,7 +3238,13 @@ int ereaderos_home_main(int, char **)
             if (still > 0 && still < wait) wait = still;
             int ready = poll(p, 7, wait);
             if (ready < 0) continue;
-            if (p[1].revents) { ui_close(); return 0; }
+            if (p[1].revents) {
+                struct signalfd_siginfo got;
+                if (read(signals, &got, sizeof got) == (ssize_t)sizeof got && got.ssi_signo == SIGCONT) { woke(input); continue; }
+                glide_stop();
+                ui_close();
+                return 0;
+            }
             if (cover_job >= 0 && p[2].revents) {
                 (void)waitid((idtype_t)3 /* P_PIDFD */, (id_t)cover_job, &(siginfo_t){}, WEXITED);
                 close(cover_job);

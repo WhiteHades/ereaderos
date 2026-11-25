@@ -122,7 +122,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   const say = () => {
     const now = os && !off ? (reading ? (reading.book < 0 ? 'Terminal' : `Page ${reading.page + 1} of ${titles[reading.book]}`) : words(os.live_says())) : 'Off';
     if (said !== now) said = now, screen.dispatchEvent(new CustomEvent('says', { detail: now }));
-    screen.classList.toggle('sheet', now.startsWith('Quick controls')); // its slides are the device's, not the page's
+    screen.classList.toggle('sheet', now.startsWith('Quick controls')); // the slides on quick controls are the device's, not the page's
   };
   const words = (at: number) => { const m = new Uint8Array(os!.memory.buffer, at); return new TextDecoder().decode(m.subarray(0, m.indexOf(0))); };
   const after = () => {
@@ -232,6 +232,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     try { tap(to.x, to.y, to.t, from, from.t); } catch { again(); } // a program that failed starts over
   });
   screen.addEventListener('pointercancel', (e) => { if (e.pointerId === id) cancel(); });
+  screen.addEventListener('lostpointercapture', (e) => { if (e.pointerId === id) cancel(); }); // the screen moved, as a closer look closing does
   screen.addEventListener('keydown', async (e) => {
     const n = Number(e.key);
     const keys: Record<string, () => void> = {
