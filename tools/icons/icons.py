@@ -32,6 +32,7 @@ SET = {
  'RECEIVE': (0xe0b2, ['M12 3.75v10.5M7.75 10.25 12 14.5l4.25-4.25', 'M4.25 15.25v2.25a2.5 2.5 0 0 0 2.5 2.5h10.5a2.5 2.5 0 0 0 2.5-2.5v-2.25'], []),
  'UPDATE': (0xe145, ['M20 12a8 8 0 1 1-2.35-5.65L20 8.7', 'M20 3.9v4.8h-4.8'], []),
  'CLOCK': (0xe087, [c(12, 12, 8), 'M12 7.4V12l3.1 1.8'], []),
+ 'INK': (0xe0b4, ['M12 3.6c3.8 4.1 6 7.2 6 10.4a6 6 0 0 1-12 0c0-3.2 2.2-6.3 6-10.4z', 'M9.25 14.25A2.9 2.9 0 0 0 12 17'], []),
  'GRIP': (0xe0eb, ['M5.5 9.25h13M5.5 14.75h13'], []),
  'NEXT': (0xe06f, ['M9.25 5.25 16 12l-6.75 6.75'], []),
  'BACK': (0xe06e, ['M14.75 5.25 8 12l6.75 6.75'], []),
@@ -71,10 +72,6 @@ for n in range(11):
     SET[f'BATTERY_{n}'] = (0xf010 + n, [body, 'M21.9 10.75v2.5'], tenths(n))
     SET[f'CHARGING_{n}'] = (0xf01b + n, [body, 'M21.9 10.75v2.5'], tenths(n), bolt, n < 7)
 
-# The ribbon of the book being read: it fills from the top as the book is read.
-ribbon = 'M8.75 3.75h6.5a1.75 1.75 0 0 1 1.75 1.75v14.2a.5.5 0 0 1-.8.4l-3.6-2.75a1 1 0 0 0-1.2 0l-3.6 2.75a.5.5 0 0 1-.8-.4V5.5a1.75 1.75 0 0 1 1.75-1.75z'
-for n in range(11): SET[f'RIBBON_{n}'] = (0xf026 + n, [ribbon], [], ribbon, n)
-
 def main():
     import os
     import pathops
@@ -102,17 +99,12 @@ def main():
             edge, inside = pathops.Path(), pathops.Path()
             draw(cut[0], edge)
             draw(cut[0], inside)
-            if cut[1] and len(strokes) > 1:
+            if cut[1]:
                 edge.stroke(1.5 * F, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
                 edge.convertConicsToQuads(0.1)
                 edge = pathops.op(edge, inside, pathops.PathOp.UNION)
-            if len(strokes) > 1:
-                shape = pathops.op(shape, edge, pathops.PathOp.DIFFERENCE)
-                if cut[1]: shape = pathops.op(shape, inside, pathops.PathOp.UNION)
-            elif cut[1]: # as much of it as is read
-                level = pathops.Path()
-                draw(f'M0 0h24v{round(3.75 + 1.64 * cut[1], 2)}h-24z', level)
-                shape = pathops.op(inside, level, pathops.PathOp.INTERSECTION)
+            shape = pathops.op(shape, edge, pathops.PathOp.DIFFERENCE)
+            if cut[1]: shape = pathops.op(shape, inside, pathops.PathOp.UNION)
         for d in strokes: # a finer one, for a face, brings its width
             d, width = d if isinstance(d, tuple) else (d, 1.5)
             one = pathops.Path()
