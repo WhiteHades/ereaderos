@@ -1427,6 +1427,8 @@ static void draw_reading(struct ui_box r)
     ui_text((struct ui_box){ x, bottom - 124 - sz.caption * 3 / 2, w, sz.caption * 3 / 2 }, done, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1);
 }
 
+/* A shelf turns four at a time by its arrows beside "2 of 4", or by a swipe. */
+static struct ui_box shelf_turn(int y, bool next) { return (struct ui_box){ next ? UI_W - M - 64 : UI_W - M - 304, y - 4, 80, LABEL_H + 8 }; }
 static void draw_shelf(int y, size_t k)
 {
     size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, first = shelves.page[k] * SHELF;
@@ -1441,7 +1443,10 @@ static void draw_shelf(int y, size_t k)
     }
     if (pages < 2) return;
     snprintf(of, sizeof of, "%zu of %zu", shelves.page[k] + 1, pages);
-    ui_text((struct ui_box){ UI_W - M - 200, y, 200, LABEL_H }, of, sz.caption, UI_REGULAR, UI_RIGHT, 0x55, 1);
+    struct ui_box back = shelf_turn(y, false), on = shelf_turn(y, true);
+    ui_text(back, UI_BACK, sz.small, UI_ICON, UI_CENTER, shelves.page[k] ? 0 : 0xcc, 1);
+    ui_text((struct ui_box){ back.x + back.w, y, on.x - back.x - back.w, LABEL_H }, of, sz.caption, UI_REGULAR, UI_CENTER, 0x55, 1);
+    ui_text(on, UI_NEXT, sz.small, UI_ICON, UI_CENTER, shelves.page[k] + 1 < pages ? 0 : 0xcc, 1);
 }
 
 /* One highlight a day, from the books that have any: the book, or -1. */
@@ -2771,8 +2776,8 @@ static void on_shelf(struct ui_touch t, int y, size_t k)
     size_t pages = (shelves.n[k] + SHELF - 1) / SHELF, *now = &shelves.page[k];
     struct ui_box label = { M - 16, y - 4, UI_W / 2, LABEL_H + 8 };
     bool more = *now + 1 < pages;
-    if (more && (t.gesture == UI_LEFT_SWIPE || press(t, shelf_box(y, SHELF)))) ++*now;
-    else if (*now && t.gesture == UI_RIGHT_SWIPE) --*now;
+    if (more && (t.gesture == UI_LEFT_SWIPE || (pages > 1 && press_icon(t, shelf_turn(y, true))))) ++*now;
+    else if (*now && (t.gesture == UI_RIGHT_SWIPE || (pages > 1 && press_icon(t, shelf_turn(y, false))))) --*now;
     else {
         for (size_t i = *now * SHELF; i < shelves.n[k] && i < (*now + 1) * SHELF; ++i) {
             struct ui_box b = shelf_box(y, i % SHELF);
