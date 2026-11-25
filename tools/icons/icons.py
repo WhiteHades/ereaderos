@@ -30,7 +30,6 @@ SET = {
  'SUN': (0xe178, [c(12, 12, 4)] + [ray(i, 7.4, 9.4) for i in range(8)], []),
  'SUN_DIM': (0xe299, [c(12, 12, 4)], [c(round(12+8*math.cos(i*math.pi/4), 2), round(12+8*math.sin(i*math.pi/4), 2), .95) for i in range(8)]),
  'TIMER': (0xe1e0, [c(12, 13.25, 7.25), 'M12 9.5v3.75l2.5 1.5', 'M9.75 2.9h4.5'], []),
- 'BOLT': (0xe1b4, [], ['M13.35 2.9 5.2 13.2a.75.75 0 0 0 .6 1.2h4.9l-.85 6.2c-.1.75.85 1.15 1.3.55L18.9 10.8a.75.75 0 0 0-.6-1.2h-4.5l.85-6.15c.1-.75-.85-1.15-1.3-.55z']),
  'TRASH': (0xe18e, ['M4.5 7h15', 'M9 7V5.75a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2V7', 'M6.25 7l.75 10.9a2.5 2.5 0 0 0 2.5 2.35h5a2.5 2.5 0 0 0 2.5-2.35L17.75 7'], []),
  'TERMINAL': (0xe20a, ['M4.75 7 9.75 12l-5 5', 'M12.5 17.25h6.75'], []),
  'ERASE': (0xe0ae, ['M9.3 5.5h8.7a2.5 2.5 0 0 1 2.5 2.5v8a2.5 2.5 0 0 1-2.5 2.5H9.3a2.5 2.5 0 0 1-1.95-.95L3.7 13a1.6 1.6 0 0 1 0-2l3.65-4.55a2.5 2.5 0 0 1 1.95-.95z', 'M11.5 9.5l5 5M16.5 9.5l-5 5'], []),
@@ -54,7 +53,12 @@ def tenths(n):
         over = w - (full - r); dy = round(r - math.sqrt(max(0, r * r - over * over)), 3)
         return [f'M{x + r} {y}H{x + full - r}A{r} {r} 0 0 1 {x + w} {y + dy}V{y + h - dy}A{r} {r} 0 0 1 {x + full - r} {y + h}H{x + r}A{r} {r} 0 0 1 {x} {y + h - r}v{-(h - 2 * r)}A{r} {r} 0 0 1 {x + r} {y}z']
     return [f'M{x + r} {y}H{x + w}V{y + h}H{x + r}A{r} {r} 0 0 1 {x} {y + h - r}v{-(h - 2 * r)}A{r} {r} 0 0 1 {x + r} {y}z']
-for n in range(11): SET[f'BATTERY_{n}'] = (0xf010 + n, [body, 'M21.9 10.75v2.5'], tenths(n))
+# Charging, the bolt sits inside and stays one whole shape: dark with a clear
+# edge where the level is behind it, cut out of the level once that surrounds it.
+bolt = 'M11.5 8.45 7.8 12.2a.35.35 0 0 0 .24.6h2.16l-.55 2.75c-.08.38.38.62.65.35L13.8 11.8a.35.35 0 0 0-.25-.6h-2l.55-2.4c.1-.38-.32-.63-.6-.35z'
+for n in range(11):
+    SET[f'BATTERY_{n}'] = (0xf010 + n, [body, 'M21.9 10.75v2.5'], tenths(n))
+    SET[f'CHARGING_{n}'] = (0xf01b + n, [body, 'M21.9 10.75v2.5'], tenths(n), bolt, n < 7)
 
 def main():
     import os
@@ -73,8 +77,20 @@ def main():
     cmap = {cp: g for cp, g in font.getBestCmap().items() if cp in keep}
     order = ['.notdef'] + [cmap[cp] for cp in sorted(keep)]
     glyphs, widths = {g: glyf[g] for g in order}, {g: hmtx[g] for g in order}
-    for cp, strokes, fills in SET.values():
+    for cp, strokes, fills, *cut in SET.values():
         shape = pathops.Path()
+        for d in fills: parse_path(d, shape.getPen())
+        shape.simplify(fix_winding=True) # filled whichever way it was drawn
+        if cut:
+            edge, inside = pathops.Path(), pathops.Path()
+            parse_path(cut[0], edge.getPen())
+            parse_path(cut[0], inside.getPen())
+            if cut[1]:
+                edge.stroke(1.5, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+                edge.convertConicsToQuads(0.005)
+                edge = pathops.op(edge, inside, pathops.PathOp.UNION)
+            shape = pathops.op(shape, edge, pathops.PathOp.DIFFERENCE)
+            if cut[1]: shape = pathops.op(shape, inside, pathops.PathOp.UNION)
         for d in strokes: # a finer one, for a face, brings its width
             d, width = d if isinstance(d, tuple) else (d, 1.5)
             one = pathops.Path()
@@ -82,7 +98,6 @@ def main():
             one.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
             one.convertConicsToQuads(0.005)
             pathops.union([one], shape.getPen())
-        for d in fills: parse_path(d, shape.getPen())
         shape.simplify(fix_winding=True, keep_starting_points=False)
         shape.convertConicsToQuads(0.005)
         pen = TTGlyphPen(None)

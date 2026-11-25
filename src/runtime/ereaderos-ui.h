@@ -47,7 +47,6 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 #define UI_SUN "\ue178"
 #define UI_SUN_DIM "\ue299"
 #define UI_TIMER "\ue1e0"
-#define UI_BOLT "\ue1b4"
 #define UI_TRASH "\ue18e"
 #define UI_TERMINAL "\ue20a"
 #define UI_ERASE "\ue0ae"
@@ -55,7 +54,7 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 #define UI_WIFI "\ue1ae"
 #define UI_LOCK "\ue10b"
 #define UI_SHIFT "\ue1e4"
-/* A battery's level in tenths, from this one, empty, to the tenth after it, full. */
+/* A battery's level in tenths, from this one, empty, to the tenth after it, full; then the same while it charges. */
 #define UI_BATTERY_0 "\uf010"
 
 int ui_open(void);
