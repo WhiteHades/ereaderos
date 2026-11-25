@@ -115,6 +115,13 @@ function M.home(Menu)
         if not ui or ui.ereaderos_home then return end
         local edge, gesture, leaving = require("device").screen:getHeight() * 15 / 16, ui.onGesture, false
         ui.ereaderos_home = true
+        -- Said once, then out of the way: the first three books opened tell how to leave in one move.
+        local told = G_reader_settings and G_reader_settings:readSetting("ereaderos_home_hint", 0) or 3
+        if ui.document and told < 3 then
+            G_reader_settings:saveSetting("ereaderos_home_hint", told + 1)
+            local Notification = require("ui/widget/notification")
+            require("ui/uimanager"):show(Notification:new{ text = "Swipe up from the bottom edge for Home", timeout = 4 })
+        end
         ui.onGesture = function(widget, ev, ...)
             local from = ev.ges == "pan" and ev.start_pos or ev.pos
             if (ev.ges == "swipe" or ev.ges == "pan") and ev.direction == "north" and from and from.y >= edge then

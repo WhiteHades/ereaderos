@@ -11,7 +11,7 @@ The bottom bar opens **Home**, **Library**, **Files**, **Apps** and **Settings**
 | See a book's page | Hold its cover |
 | Set the light, night mode or Wi-Fi | Tap the top bar, or swipe down from it |
 | Go back | Tap the name at the bottom left, or swipe in from either side |
-| Return from a book | Swipe up from the bottom edge, or open the reader's menu at the top and choose **ereaderOS Home** |
+| Return from a book | **Swipe up from the bottom edge**, or open the reader's menu at the top and choose **ereaderOS Home** |
 | Sleep or wake | Press the power button |
 
 A hold on a tab is a shortcut: **Home** clears the screen, **Apps** opens the terminal and **Settings** opens Wi-Fi.
