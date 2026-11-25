@@ -1115,8 +1115,10 @@ static void draw_status(void)
     }
     if (known && setting("show_percent", 1)) snprintf(battery, sizeof battery, "%d%%", b.percent);
     cell[2] = (char)(cell[2] + (known ? (b.percent + 5) / 10 : 0) + 11 * power);
-    const char *const marks[] = { *wifi_ssid ? UI_WIFI : nullptr, night_shown ? UI_MOON : nullptr, update.ready || *update.found ? UI_UPDATE : nullptr };
-    snprintf(status_text, sizeof status_text, "%s %s %d %d%d%d", clock, battery, power, !!marks[0], !!marks[1], !!marks[2]);
+    /* Wi-Fi on shows its mark: black when joined, pale while it has no network yet. */
+    const char *const marks[] = { wifi_on() ? UI_WIFI : nullptr, night_shown ? UI_MOON : nullptr, update.ready || *update.found ? UI_UPDATE : nullptr };
+    const uint8_t inks[] = { *wifi_ssid ? 0 : 0xaa, 0, 0 };
+    snprintf(status_text, sizeof status_text, "%s %s %d %d%d%d%d", clock, battery, power, !!marks[0], !!*wifi_ssid, !!marks[1], !!marks[2]);
     ui_fill(STATUS, 255);
     struct ui_box c = ui_text((struct ui_box){ M, 0, 200, BAR }, clock, sz.caption, UI_BOLD, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ c.x + c.w + 20, 0, 260, BAR }, day, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
@@ -1124,7 +1126,7 @@ static void draw_status(void)
     int x = ui_text((struct ui_box){ UI_W - M - 72, 0, 72, BAR }, cell, sz.small + 6, UI_ICON, UI_RIGHT, 0, 1).x;
     x = ui_text((struct ui_box){ x - 150, 0, 142, BAR }, battery, sz.caption, UI_REGULAR, UI_RIGHT, 0, 1).x;
     for (size_t i = 0; i < sizeof marks / sizeof *marks; ++i)
-        if (marks[i]) x = ui_text((struct ui_box){ x - 92, 0, 72, BAR }, marks[i], sz.small, UI_ICON, UI_RIGHT, 0, 1).x;
+        if (marks[i]) x = ui_text((struct ui_box){ x - 92, 0, 72, BAR }, marks[i], sz.small, UI_ICON, UI_RIGHT, inks[i], 1).x;
 }
 
 /* The keyboard is up: the search field or a password. */
