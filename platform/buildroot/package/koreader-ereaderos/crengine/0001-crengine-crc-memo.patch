@@ -1,5 +1,5 @@
 crengine: remember the CRC32 of each opened book by the file's identity (path, size,
-mtime with nanoseconds, inode, device) in crc32.memo in the cache directory, so a book
+mtime with nanoseconds, creation time or inode, device, and a sample of its bytes) in crc32.memo in the cache directory, so a book
 that was opened before is not read whole again before its cache is found. Cache
 names and validation use the same CRC as before.
 
@@ -8,7 +8,7 @@ new file mode 100644
 index 0000000..03519a6
 --- /dev/null
 +++ b/thirdparty/kpvcrlib/crengine/crengine/include/crcmemo.h
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,217 @@
 +/** \file crcmemo.h
 +    \brief The CRC32 of a whole file, remembered by the file's identity.
 +
@@ -16,8 +16,16 @@ index 0000000..03519a6
 +    is looked up, which reads the whole file. The memo keeps that CRC in a small
 +    file in the cache directory, one line per file, newest first:
 +
-+        crc dev ino mtime_sec mtime_nsec size path
++        crc dev id mtime_sec mtime_nsec size sample path
 +
++    id is the file's creation time in nanoseconds where the file system keeps
++    one, else its inode: FAT, the Kindle's book storage, makes inode numbers up
++    each time it loads a file, so they change across a boot or memory pressure.
++    sample is the CRC32 of the first and last 64 KiB and 14 blocks of 4 KiB
++    spread between, read again on every lookup (about 190 KiB, as KOReader's
++    own document identity samples a file): a file rewritten in place keeps its
++    size, creation time and, on FAT, its mtime to the 2 s, but a zipped book's
++    directory sits in its last bytes, so any rewrite of one shows there.
 +    A line is used only when every field matches the open file, so a changed,
 +    moved or replaced file is read again. The memo holds at most CRC_MEMO_LINES
 +    lines in CRC_MEMO_BYTES bytes, and is replaced whole by a rename, so a torn
@@ -33,7 +41,19 @@ index 0000000..03519a6
 +#include <stdlib.h>
 +#include <string.h>
 +#include <sys/stat.h>
++#include <sys/syscall.h>
 +#include <unistd.h>
++#include <zlib.h>
++
++#ifndef SYS_statx /* older C libraries name it not */
++#if defined(__arm__)
++#define SYS_statx 397
++#elif defined(__aarch64__)
++#define SYS_statx 291
++#elif defined(__x86_64__)
++#define SYS_statx 332
++#endif
++#endif
 +
 +#define CRC_MEMO_NAME "crc32.memo"
 +#define CRC_MEMO_LINES 64
@@ -42,11 +62,43 @@ index 0000000..03519a6
 +
 +struct crc_memo {
 +    unsigned crc;
-+    unsigned long long dev, ino, size;
++    unsigned long long dev, id, size;
++    unsigned sample;
 +    long long sec;
 +    long nsec;
 +    char path[CRC_MEMO_PATH];
 +};
++
++/* The creation time of the file open as fd in nanoseconds; 0 when it is not kept. */
++static unsigned long long crc_memo_born(int fd)
++{
++#ifdef SYS_statx
++    struct { unsigned mask, blksize; unsigned long long attributes; unsigned nlink, uid, gid; unsigned short mode, pad;
++        unsigned long long ino, size, blocks, attributes_mask;
++        struct { long long sec; unsigned nsec; int reserved; } atime, btime, ctime, mtime;
++        unsigned long long spare[16]; } sx; /* the kernel's struct statx, 256 bytes */
++    if (!syscall(SYS_statx, fd, "", 0x1000 /* AT_EMPTY_PATH */, 0x800 /* STATX_BTIME */, &sx) && (sx.mask & 0x800))
++        return (unsigned long long)sx.btime.sec * 1000000000ull + sx.btime.nsec;
++#endif
++    (void)fd;
++    return 0;
++}
++
++/* The CRC32 of the sampled bytes of the file open as fd, of the given size; 1 with it in *sample. */
++static int crc_memo_sample(int fd, unsigned long long size, unsigned * sample)
++{
++    unsigned char block[65536];
++    uLong crc = crc32(0, Z_NULL, 0);
++    for (int i = 0; i < 16; ++i) {
++        unsigned long long at = i == 0 ? 0 : i == 15 ? (size > sizeof block ? size - sizeof block : 0) : size / 15 * (unsigned long long)i;
++        ssize_t got = pread(fd, block, i == 0 || i == 15 ? sizeof block : 4096, (off_t)at);
++        if (got < 0)
++            return 0;
++        crc = crc32(crc, block, (uInt)got);
++    }
++    *sample = (unsigned)crc;
++    return 1;
++}
 +
 +/* The identity of the file open as fd at path; 0 when it cannot be had. */
 +static int crc_memo_identity(int fd, const char * path, struct crc_memo * m)
@@ -57,12 +109,14 @@ index 0000000..03519a6
 +        return 0;
 +    m->crc = 0;
 +    m->dev = (unsigned long long)st.st_dev;
-+    m->ino = (unsigned long long)st.st_ino;
++    m->id = crc_memo_born(fd);
++    if (!m->id)
++        m->id = (unsigned long long)st.st_ino;
 +    m->size = (unsigned long long)st.st_size;
 +    m->sec = (long long)st.st_mtim.tv_sec;
 +    m->nsec = (long)st.st_mtim.tv_nsec;
 +    memcpy(m->path, path, n + 1);
-+    return 1;
++    return crc_memo_sample(fd, m->size, &m->sample);
 +}
 +
 +/* The memo's lines, read whole into buf (CRC_MEMO_BYTES + 1 bytes); their length. */
@@ -94,7 +148,7 @@ index 0000000..03519a6
 +        if (!end)
 +            return 0; /* a torn last line */
 +        *at = end + 1;
-+        if (sscanf(start, "%8x %llu %llu %lld %ld %llu %n", &m->crc, &m->dev, &m->ino, &m->sec, &m->nsec, &m->size, &used) < 6
++        if (sscanf(start, "%8x %llu %llu %lld %ld %llu %8x %n", &m->crc, &m->dev, &m->id, &m->sec, &m->nsec, &m->size, &m->sample, &used) < 7
 +                || used < 0 || start + used >= end || (n = (size_t)(end - start - used)) >= CRC_MEMO_PATH)
 +            continue;
 +        memcpy(m->path, start + used, n);
@@ -108,7 +162,7 @@ index 0000000..03519a6
 +
 +static int crc_memo_same(const struct crc_memo * a, const struct crc_memo * b)
 +{
-+    return a->dev == b->dev && a->ino == b->ino && a->size == b->size && a->sec == b->sec && a->nsec == b->nsec
++    return a->dev == b->dev && a->id == b->id && a->size == b->size && a->sample == b->sample && a->sec == b->sec && a->nsec == b->nsec
 +        && !strcmp(a->path, b->path);
 +}
 +
@@ -139,7 +193,7 @@ index 0000000..03519a6
 +    int lines = 1, fd, n;
 +    if (!old || !out)
 +        goto done;
-+    n = snprintf(out, CRC_MEMO_BYTES, "%08x %llu %llu %lld %ld %llu %s\n", m->crc, m->dev, m->ino, m->sec, m->nsec, m->size, m->path);
++    n = snprintf(out, CRC_MEMO_BYTES, "%08x %llu %llu %lld %ld %llu %08x %s\n", m->crc, m->dev, m->id, m->sec, m->nsec, m->size, m->sample, m->path);
 +    if (n <= 0 || n >= CRC_MEMO_BYTES)
 +        goto done;
 +    used = (size_t)n;

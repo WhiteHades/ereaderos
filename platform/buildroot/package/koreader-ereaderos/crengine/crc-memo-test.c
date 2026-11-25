@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The CRC memo of 0001-crengine-crc-memo.patch on the build host: a hit for the same
-// file, a miss once it changes, one line per path, a bounded memo, and torn lines skipped.
+// file, a miss once it changes, is replaced or is rewritten in place, one line per path, a bounded memo, and torn lines skipped.
 //   crc-memo-test NEW-DIRECTORY
 #include "crcmemo.h"
 #include <assert.h>
@@ -39,6 +39,23 @@ int main(int argc, char ** argv)
     assert(!crc_memo_find(dir, &m));
     m.crc = 0xbeef;
     crc_memo_store(dir, &m); // replaces its line
+
+    snprintf(other, sizeof other, "%s/new", dir); // replaced by a file of the same size and time: read again
+    put(other, "2wo!");
+    struct stat st;
+    assert(!stat(book, &st) && !utimensat(AT_FDCWD, other, (struct timespec[]){ st.st_atim, st.st_mtim }, 0) && !rename(other, book));
+    struct crc_memo r = identity(book);
+    assert(r.size == m.size && r.sec == m.sec && r.nsec == m.nsec && !crc_memo_find(dir, &r));
+    m = identity(book);
+    m.crc = 0xbeef;
+    crc_memo_store(dir, &m);
+
+    int fd = open(book, O_WRONLY); /* rewritten in place, same size, its time put back: read again */
+    assert(fd >= 0 && pwrite(fd, "TWO!", 4, 0) == 4 && !futimens(fd, (struct timespec[]){ st.st_atim, st.st_mtim }) && !close(fd));
+    r = identity(book);
+    assert(r.size == m.size && r.sec == m.sec && r.nsec == m.nsec && r.id == m.id && !crc_memo_find(dir, &r));
+    m = r, m.crc = 0xbeef;
+    crc_memo_store(dir, &m);
 
     for (int i = 0; i < CRC_MEMO_LINES + 6; i++) { // the newest lines stay
         snprintf(other, sizeof other, "%s/%d", dir, i);

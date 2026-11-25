@@ -64,7 +64,7 @@ $(OBJ)/cre.o: $(B)/cre.cpp $(W)/.ready
 # The CRC memo's own test, on the build host.
 $(W)/crc-memo-tested: $(HERE)crc-memo-test.c $(W)/.ready
 	rm -rf $(W)/crc-memo $(W)/crc-memo-test
-	$(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -Werror -I$(E)/crengine/include $< -o $(W)/crc-memo-test
+	$(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -Werror -I$(E)/crengine/include $< -o $(W)/crc-memo-test -lz
 	$(W)/crc-memo-test $(W)/crc-memo && rm -rf $(W)/crc-memo && touch $@
 
 $(E)/%: $(W)/.ready ;
