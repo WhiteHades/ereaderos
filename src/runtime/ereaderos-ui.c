@@ -196,6 +196,7 @@ struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font 
     }
     if (align == UI_RIGHT) ot.margins.left = (short)(b.x + b.w - fit.bbox.width);
     ot.compute_only = false;
+    fbink_update_pen_colors(&c);
     fbink_print_ot(fb, s, &ot, &c, &fit);
     int w = fit.bbox.width, h = fit.bbox.height;
     return (struct ui_box){ align == UI_RIGHT ? ot.margins.left : align == UI_CENTER ? b.x + (b.w - w) / 2 : b.x,
