@@ -1208,7 +1208,7 @@ static void draw_status(void)
 }
 
 /* The keyboard is up: the search field or a password. */
-static struct { char query[48], state[700]; struct { char id[200], title[200], author[200]; } found[24]; size_t n, page, getting; int job, shown; bool typing; } discover = { .job = -1, .getting = SIZE_MAX, .shown = -1 };
+static struct { char query[48], state[700]; struct { char id[200], title[200], author[200]; } found[24]; size_t n, page, getting; int job, shown, pid; bool typing; } discover = { .job = -1, .getting = SIZE_MAX, .shown = -1 };
 static bool typing(void) { return searching || panel == NAME_COLLECTION || (panel == DISCOVER && discover.typing) || (tab == SETTINGS && settings_page == JOIN_PAGE && details < 0); }
 
 /* The bottom bar, under the thumb, is the page's title and the way on:
@@ -2794,11 +2794,22 @@ static bool discover_run(char *const argv[])
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, nullptr);
+        (void)setpgid(0, 0); /* a group of its own: stopping it stops the cover fetches it started too */
         execv("/usr/bin/ereaderos-discover", argv);
         _exit(127);
     }
+    if (pid > 0) (void)setpgid(pid, pid), discover.pid = pid; /* set from both sides, so a stop never misses it */
     if (pid > 0 && (discover.job = (int)syscall(434 /* pidfd_open */, pid, 0)) < 0) (void)waitpid(pid, nullptr, 0);
     return pid > 0;
+}
+
+/* A search's worker still fetching covers gives way to a new search; the covers it had stay. */
+static void discover_stop(void)
+{
+    if (discover.job < 0) return;
+    (void)kill(-discover.pid, SIGTERM); /* the worker and every cover fetch it started */
+    (void)waitid((idtype_t)3 /* P_PIDFD */, (id_t)discover.job, &(siginfo_t){}, WEXITED);
+    close(discover.job), discover.job = -1;
 }
 
 /* The worker's state line, and its results once a search has found them. */
@@ -2829,7 +2840,8 @@ static void draw_discover(void)
         ui_round(field, RADIUS, 0xee), typed_bottom = field.y + field.h;
         ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *discover.query ? discover.query : "Title or author",
                 sz.body, UI_REGULAR, UI_LEFT, *discover.query ? 0 : 0x77, 1);
-        ui_text((struct ui_box){ M, field.y + field.h + 24, UI_W - 2 * M, 56 }, "Free books from Standard Ebooks", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+        ui_text((struct ui_box){ M, field.y + field.h + 24, UI_W - 2 * M, 56 }, discover.getting != SIZE_MAX && discover.job >= 0 ? "A book is on its way. Search once it arrives."
+                : "Free books from Standard Ebooks", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
         draw_keys("Search");
         return;
     }
@@ -2852,7 +2864,7 @@ static void draw_discover(void)
             if (sscanf(discover.state, "%lld %lld", &got, &total) == 2 && total > 0) snprintf(status, sizeof status, "%lld%%", got * 100 / total);
             else snprintf(status, sizeof status, "%s", !strncmp(discover.state, "failed", 6) ? "Try again" : "Getting…");
             ui_text((struct ui_box){ UI_W - M - 140, y, 140, FOUND_ROW }, status, sz.caption, UI_BOLD, UI_RIGHT, 0, 1);
-        } else ui_text((struct ui_box){ UI_W - M - 72, y, 72, FOUND_ROW }, UI_RECEIVE, sz.small, UI_ICON, UI_RIGHT, 0x55, 1);
+        } else ui_text((struct ui_box){ UI_W - M - 72, y, 72, FOUND_ROW }, UI_RECEIVE, sz.small, UI_ICON, UI_RIGHT, discover.job >= 0 ? 0xbb : 0x55, 1); /* pale while busy */
     }
     if (found_pages() > 1) draw_pages(discover.page, found_pages());
     else ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, "Free books from Standard Ebooks", sz.caption, UI_REGULAR, UI_CENTER, 0x77, 1);
@@ -2865,8 +2877,9 @@ static void on_discover(struct ui_touch t)
     if (discover.typing) {
         if (press_back(t)) { if (discover.n) discover.typing = false; else panel = NO_PANEL; draw(BELOW); return; }
         int k = key_hit(t, discover.query, sizeof discover.query);
-        if (k == 2 && *discover.query) {
+        if (k == 2 && *discover.query && !(discover.getting != SIZE_MAX && discover.job >= 0)) { /* a book on its way finishes first: the page says so */
             char *argv[] = { "ereaderos-discover", "search", discover.query, nullptr };
+            discover_stop();
             snprintf(discover.state, sizeof discover.state, "searching");
             discover.typing = false, discover.n = 0, discover.page = 0, discover.getting = SIZE_MAX;
             if (!discover_run(argv)) discover_read(); /* no worker (the site's demo): what is there already */
@@ -2879,7 +2892,7 @@ static void on_discover(struct ui_touch t)
     if (turn(t, &discover.page, found_pages())) return;
     size_t first = discover.page * found_rows();
     for (size_t i = first; i < discover.n && i < first + found_rows(); ++i)
-        if (press(t, (struct ui_box){ 0, BAR + HEAD + (int)(i - first) * FOUND_ROW, UI_W, FOUND_ROW }) && discover.job < 0) {
+        if (discover.job < 0 && press(t, (struct ui_box){ 0, BAR + HEAD + (int)(i - first) * FOUND_ROW, UI_W, FOUND_ROW })) { /* busy: no press shows */
             char *argv[] = { "ereaderos-discover", "get", discover.found[i].id, discover.found[i].title, discover.found[i].author, nullptr };
             discover.getting = i, discover.shown = -1;
             snprintf(discover.state, sizeof discover.state, "0 0");
@@ -2898,7 +2911,10 @@ static void discover_ended(void)
     if (!strncmp(discover.state, "done ", 5)) {
         char path[640];
         snprintf(path, sizeof path, "%s", discover.state + 5);
-        discover.getting = SIZE_MAX, panel = NO_PANEL, books_stale = true;
+        bool here = panel == DISCOVER && !discover.typing && !sheet && !dialog; /* opened only where it was asked for */
+        discover.getting = SIZE_MAX, books_stale = true;
+        if (!here) { if (tab == LIBRARY_TAB || tab == HOME) update_quietly(); return; }
+        panel = NO_PANEL;
         load();
         open_path(path, format_of(path), nullptr);
         return;

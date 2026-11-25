@@ -22,6 +22,7 @@ static inline int execv(const char *path, char *const argv[]) { (void)path, (voi
 static inline pid_t waitpid(pid_t pid, int *status, int options) { (void)pid, (void)options; if (status) *status = 1; return -1; }
 static inline int waitid(idtype_t type, int id, siginfo_t *info, int options) { (void)type, (void)id, (void)info, (void)options; return -1; }
 static inline int kill(pid_t pid, int signal) { (void)pid, (void)signal; return -1; }
+static inline int setpgid(pid_t pid, pid_t group) { (void)pid, (void)group; return -1; }
 static inline int pipe2(int fd[2], int flags) { (void)fd, (void)flags; return -1; }
 static inline int dup2(int from, int to) { (void)from, (void)to; return -1; }
 static inline long syscall(long number, ...) { (void)number; return -1; }
