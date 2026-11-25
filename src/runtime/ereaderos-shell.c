@@ -1343,8 +1343,11 @@ static void draw_key(struct ui_box k, const char *label, enum ui_font font, bool
     ui_text(k, label, font == UI_ICON ? sz.icon : sz.body, font, UI_CENTER, dark ? 255 : 0, 1);
 }
 
+static const char *keys_enter = "Done"; /* the action key's word on this page */
+static int typed_bottom = KEYS_Y; /* the foot of the field being typed into: above it, words change fast */
 static void draw_keys(const char *enter)
 {
+    keys_enter = enter;
     ui_fill((struct ui_box){ 0, KEYS_Y, UI_W, UI_H - KEYS_Y }, 0xdd);
     for (int r = 0; r < 4; ++r)
         for (int i = 0; key_layers[key_layer][r][i]; ++i)
@@ -1371,7 +1374,7 @@ static void draw_library(void)
         /* Back closes the search; the results follow each letter, and Open opens the best. */
         struct ui_box field = { SEARCH_BACK.x + SEARCH_BACK.w, BAR + 24, UI_W - M - SEARCH_BACK.x - SEARCH_BACK.w, TYPED - 48 };
         ui_text((struct ui_box){ M, BAR, 56, TYPED }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
-        ui_round(field, RADIUS, 0xee);
+        ui_round(field, RADIUS, 0xee), typed_bottom = field.y + field.h;
         ui_text((struct ui_box){ field.x + 24, field.y, 56, field.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
         ui_text((struct ui_box){ field.x + 88, field.y, field.w - 112, field.h }, *query ? query : "Search books",
                 sz.body, UI_REGULAR, UI_LEFT, *query ? 0 : 0x77, 1);
@@ -2087,6 +2090,7 @@ static void draw_join(void)
     ui_text(SHOW, show_password ? "Hide" : "Show", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
     if (*wifi_note) ui_text((struct ui_box){ M, SECRET.y + SECRET.h + 16, UI_W - 2 * M, 56 }, wifi_note, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1);
     draw_keys("Join");
+    typed_bottom = SECRET.y + SECRET.h + 88; /* the field and the note under it */
 }
 
 static void draw_settings(void)
@@ -2230,7 +2234,7 @@ static void draw_panel(void)
         /* Back leaves it unsaved; Create makes it. One control each. */
         draw_title("New collection", details >= 0 ? "Collections" : "Show", nullptr);
         struct ui_box field = { M, BAR + TYPED, UI_W - 2 * M, TYPED - 32 };
-        ui_round(field, RADIUS, 0xee);
+        ui_round(field, RADIUS, 0xee), typed_bottom = field.y + field.h;
         ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *new_name ? new_name : "Collection name", sz.body, UI_REGULAR, UI_LEFT, *new_name ? 0 : 0x77, 1);
         draw_keys("Create");
         return;
@@ -2657,7 +2661,7 @@ static void draw_discover(void)
     if (discover.typing) {
         draw_title("Discover", "Apps", nullptr);
         struct ui_box field = { M, BAR + TYPED, UI_W - 2 * M, TYPED - 32 };
-        ui_round(field, RADIUS, 0xee);
+        ui_round(field, RADIUS, 0xee), typed_bottom = field.y + field.h;
         ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *discover.query ? discover.query : "Title or author",
                 sz.body, UI_REGULAR, UI_LEFT, *discover.query ? 0 : 0x77, 1);
         ui_text((struct ui_box){ M, field.y + field.h + 24, UI_W - 2 * M, 56 }, "Free books from Standard Ebooks", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
@@ -2849,6 +2853,7 @@ static int key_hit(struct ui_touch t, char *text, size_t size)
     if (t.gesture != UI_KEY) return 0;
     size_t n = strlen(text);
     char c = key_at(t.x, t.y, &key_down);
+    draw_keys(keys_enter), (void)ui_show(key_down, UI_FAST); /* the press shows before anything else is drawn */
     if (c == '\n') return 2;
     if (c == '\b') { if (n) text[n - 1] = '\0'; return 1; }
     if (c == '\x0e') { key_layer ^= 1; return 1; }
@@ -2858,13 +2863,25 @@ static int key_hit(struct ui_touch t, char *text, size_t size)
     return 1;
 }
 
-/* After a key: the page is drawn again; the keyboard shows at once in the fast mode and the rest settles
- * behind it, nothing waited on, so typing never stalls. */
+/* After a key: the page is drawn again. The words typed show in the fast black and white mode, what they
+ * change below settles behind, and nothing is waited on, so typing never stalls. Once the keys rest, the
+ * field and keyboard settle to their true grays. */
+static int64_t typing_rests_at;
+static int64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 static void typed(void)
 {
     hushed = true, draw(BELOW), hushed = false;
-    (void)ui_show((struct ui_box){ 0, BAR, UI_W, KEYS_Y - BAR }, UI_SETTLE);
+    (void)ui_show((struct ui_box){ 0, BAR, UI_W, typed_bottom - BAR }, UI_FAST);
+    if (typed_bottom < KEYS_Y) (void)ui_show((struct ui_box){ 0, typed_bottom, UI_W, KEYS_Y - typed_bottom }, UI_SETTLE);
     (void)ui_show((struct ui_box){ 0, KEYS_Y, UI_W, UI_H - KEYS_Y }, UI_FAST);
+    typing_rests_at = now_ms() + 600;
+}
+static void typing_rest(void)
+{
+    typing_rests_at = 0;
+    if (!typing() || key_down.w) return;
+    (void)ui_show((struct ui_box){ 0, BAR, UI_W, typed_bottom - BAR }, UI_SETTLE);
+    (void)ui_show((struct ui_box){ 0, KEYS_Y, UI_W, UI_H - KEYS_Y }, UI_SETTLE);
 }
 
 /* The finger is off the key: it is drawn as it rests. */
@@ -2873,7 +2890,7 @@ static void key_lifted(void)
     if (!key_down.w) return;
     struct ui_box b = key_down;
     key_down = (struct ui_box){};
-    if (typing()) hushed = true, draw(BELOW), hushed = false, (void)ui_show(b, UI_FAST);
+    if (typing()) hushed = true, draw(BELOW), hushed = false, (void)ui_show(b, UI_FAST), typing_rests_at = now_ms() + 600;
 }
 
 static void on_keys(struct ui_touch t)
@@ -3686,6 +3703,7 @@ int ereaderos_home_main(int, char **)
             int still = ui_input_lift((int64_t)at_now.tv_sec * 1000000 + at_now.tv_nsec / 1000, &lift);
             if (!still) { on_touch(lift); continue; }
             if (still > 0 && still < wait) wait = still;
+            if (typing_rests_at) { int64_t rest = typing_rests_at - now_ms(); if (rest <= 0) { typing_rest(); continue; } if (rest < wait) wait = (int)rest; }
             int ready = poll(p, 8, wait);
             if (ready < 0) continue;
             if (p[1].revents) {
