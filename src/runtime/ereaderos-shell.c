@@ -889,15 +889,15 @@ static void draw_line(int y) { if (y < NAV - 32) ui_fill((struct ui_box){ M, y, 
 static void draw_status(void)
 {
     struct ereaderos_battery b = {};
-    bool known = ereaderos_battery(&b);
+    bool known = ereaderos_battery(&b), power = known && !b.draining; /* the bolt says the cable feeds it */
     char clock[8] = "", battery[8] = "";
     time_t now = time(nullptr);
     struct tm tm;
     if (localtime_r(&now, &tm) && tm.tm_year >= 124) strftime(clock, sizeof clock, setting("clock_12", 0) ? "%-I:%M" : "%H:%M", &tm);
     if (known) snprintf(battery, sizeof battery, "%d%%", b.percent);
     char cell[] = UI_BATTERY_0;
-    cell[2] = (char)(cell[2] + (known ? (b.percent + 5) / 10 : 0) + 11 * b.charging);
-    snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, b.charging, *wifi_ssid != '\0');
+    cell[2] = (char)(cell[2] + (known ? (b.percent + 5) / 10 : 0) + 11 * power);
+    snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, power, *wifi_ssid != '\0');
     ui_fill(STATUS, 255);
     ui_text((struct ui_box){ M, 0, 240, BAR }, clock, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, sheet ? UI_UP : UI_DOWN, sz.caption, UI_ICON, UI_CENTER, 0x88, 1);
