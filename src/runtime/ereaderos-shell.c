@@ -2110,7 +2110,11 @@ static struct ui_box arrange_row(size_t i)
     return (struct ui_box){ 0, BAR + HEAD + (int)i * h, UI_W, h };
 }
 /* A picture of the screen with each kind of bottom bar. */
-static struct ui_box line_card(int i) { int w = (UI_W - 2 * M - 64) / LINES; return (struct ui_box){ M + i * (w + 32), BAR + HEAD + 24, w, w * 4 / 3 + 88 }; }
+static struct ui_box line_card(int i) /* two above, the third centered below; one size whatever the bar */
+{
+    int w = (UI_W - 2 * M - 40) / 2, h = (UI_H - 128 - BAR - HEAD - 24) / 2;
+    return (struct ui_box){ i < 2 ? M + i * (w + 40) : (UI_W - w) / 2, BAR + HEAD + i / 2 * h, w, h };
+}
 static void draw_line_card(struct ui_box c, enum line style)
 {
     int h = c.h - 88, w = h * 3 / 4, x = c.x + (c.w - w) / 2, foot = c.y + h - (style < STRIP ? 44 : 28), side = 20;
