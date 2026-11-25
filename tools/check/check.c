@@ -326,9 +326,9 @@ static void every_page(void)
         probing = false;
         if (probe_block >= 0) probe_block = -1, follow(&p);
         check_targets();
-        /* A page with the keyboard up still has a way back, at its top left. */
+        /* A page with the keyboard up still has its way back, on the bottom bar sitting on the keys. */
         bool back = !keys;
-        for (size_t i = 0; i < target_n && !back; ++i) back = target[i].box.y < BAR + TYPED && target[i].box.x < UI_W / 3;
+        for (size_t i = 0; i < target_n && !back; ++i) back = target[i].box.y >= KEYS_Y - NAVBAR.h && target[i].box.y < KEYS_Y && target[i].box.x < UI_W / 3;
         if (!back) fail("back", "no way back from the keyboard on %s", where);
         struct ui_box reach[128];
         size_t n = 0;
