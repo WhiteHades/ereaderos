@@ -2461,14 +2461,15 @@ static void open_book(const struct item *it, const struct app *a) { open_path(at
 static int forget(const char *path, const struct stat *, int, struct FTW *) { return remove(path); }
 
 /* Deletes the book and what KOReader keeps for it alone. Two books of one name in one
- * folder (Book.epub, Book.pdf) share Book.sdr: the folder, with the cover, goes with the last. */
-static void delete_book(const struct item *it)
+ * folder (Book.epub, Book.pdf) share Book.sdr: the folder, with the cover, goes with the last.
+ * The book goes first: if it cannot, its place and notes stay with it, and false says so. */
+static bool delete_book(const struct item *it)
 {
     const char *path = at(it->path), *ext = extension(path);
     char sidecar[4128], own[4200];
     snprintf(sidecar, sizeof sidecar, "%.*s.sdr", (int)(ext - path - 1), path);
     ereaderos_warm_end(); /* a warm reader closes first: it would write the book's notes back on closing */
-    (void)unlink(path);
+    if (unlink(path) && errno != ENOENT) return false;
     if (!strcmp(path, current.path)) *current.path = '\0';
     const char *name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
     for (int old = 0; old < 2; ++old) { /* KOReader's name, and the one it used before: Book.sdr/Book.pdf.lua */
@@ -2479,12 +2480,16 @@ static void delete_book(const struct item *it)
     char folder_path[4096];
     size_t stem = (size_t)(ext - name - 1);
     snprintf(folder_path, sizeof folder_path, "%.*s", (int)(name - path), path);
-    bool others = false;
     DIR *d = opendir(*folder_path ? folder_path : ".");
+    bool others = !d; /* a folder that cannot be read may hold another: its notes stay */
+    /* The book storage ignores case: book.pdf shares Book.sdr with Book.epub. */
+    errno = 0;
     for (struct dirent *e; d && (e = readdir(d));)
-        others |= !strncmp(e->d_name, name, stem) && e->d_name[stem] == '.' && strcmp(e->d_name, name) && format_of(e->d_name) != FORMATS;
+        others |= !strncasecmp(e->d_name, name, stem) && e->d_name[stem] == '.' && strcasecmp(e->d_name, name) && format_of(e->d_name) != FORMATS;
+    others |= errno != 0; /* a scan cut short may have missed one */
     if (d) closedir(d);
     if (!others) (void)nftw(sidecar, forget, 8, FTW_DEPTH | FTW_PHYS);
+    return true;
 }
 
 /* Leaving a book's page: its list shows what changed there. */
@@ -2566,7 +2571,8 @@ static void on_dialog(struct ui_touch t)
         return;
     }
     if (press_icon(t, CONFIRM)) {
-        if (dialog == ASK_DELETE) { delete_book(&list.items[details]); details = -1; books_stale = true; load(); }
+        if (dialog == ASK_DELETE && !delete_book(&list.items[details])) { dialog = NO_DIALOG; draw(BELOW); busy("Could not delete"); return; }
+        if (dialog == ASK_DELETE) { details = -1; books_stale = true; load(); }
         else if (dialog == ASK_COLLECTION) {
             if (collections_remove(asked_collection)) unsaved();
             if (panel_page >= panel_pages(collections_count() + 1 + (panel == PICK_SHELF ? COLLECTION : 0))) --panel_page;
