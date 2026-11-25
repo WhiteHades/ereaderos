@@ -8,7 +8,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'ereaderOS',
-      description: 'A quiet, fast, open reading system for e-readers.',
+      description: 'A small and fast, open system for e-readers that starts on your books, runs your apps, and answers to nobody else.',
       favicon: '/favicon.svg',
       logo: { light: './src/assets/logo-light.svg', dark: './src/assets/logo-dark.svg', alt: '' },
       customCss: ['./src/styles/tokens.css', './src/styles/site.css'],

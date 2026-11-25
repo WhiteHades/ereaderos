@@ -16,7 +16,7 @@ import settings from '../assets/screens/settings.png';
 import localsend from '../assets/screens/localsend.png';
 import sleep from '../assets/screens/sleep.png';
 const homeAlt = 'ereaderOS Home: the current book, its progress and recent books';
-const headline = 'A quiet system for the books you already own.'.split(' ');
+const headline = 'Your e‑reader, finally yours.'.split(' ');
 const screens = [
   { src: library, name: 'Library', text: 'Every book as a cover, with its progress. Sort by recent, title or author.' },
   { src: list, name: 'List', text: 'The same library as a list, with author and progress.' },
@@ -55,7 +55,7 @@ const facts = [
     <div class="flow">
       <p class="greet"><Mascot size="3.5rem" label="The ereaderOS mascot" /></p>
       <h1 id="_top" class="arrive">{headline.map((w, i) => <><span style={`--i: ${i}`}>{w}</span>{i < headline.length - 1 && ' '}</>)}</h1>
-      <p class="lead">ereaderOS is a small, fast, open reading system for e‑readers. It starts on your books and keeps everything on your device.</p>
+      <p class="lead">A small and fast, open system that starts on your books, runs your apps, and answers to nobody else.</p>
       <p class="actions">
         <a class="action main" href="/start/install/">Install</a>
         <a class="action" href="/start/devices/">Check your device</a>
