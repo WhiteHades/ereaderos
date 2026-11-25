@@ -833,7 +833,7 @@ static void wifi_listen(void)
 {
     if (wpa_events >= 0 || !wifi_on()) return;
     char reply[8];
-    int fd = ereaderos_wpa_open("ui");
+    int fd = ereaderos_wpa_open();
     struct timeval limit = { 1, 0 };
     if (fd >= 0) (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     if (fd >= 0 && send(fd, "ATTACH", 6, 0) == 6 && recv(fd, reply, sizeof reply, 0) >= 2) {

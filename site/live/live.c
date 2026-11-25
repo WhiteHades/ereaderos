@@ -159,7 +159,7 @@ ssize_t ereaderos_wpa(const char *command, char *reply, size_t size)
     else if (!strcmp(command, "ADD_NETWORK")) answer = "2\n";
     return snprintf(reply, size, "%s", answer);
 }
-int ereaderos_wpa_open(const char *) { return -1; }
+int ereaderos_wpa_open(void) { return -1; }
 void ereaderos_random(void *out, size_t size) { arc4random_buf(out, size); }
 bool ereaderos_boot_is_trial(void) { return false; }
 uint64_t ereaderos_device_id(void) { return 0x657265616465724f; }
