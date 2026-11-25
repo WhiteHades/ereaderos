@@ -5,6 +5,7 @@ CC ?= cc
 CFLAGS ?= -O2
 C23 = -std=c23 -Wall -Wextra -Werror -pedantic -D_GNU_SOURCE $(CFLAGS)
 FBINK ?= /usr
+STB ?= $(FBINK)/include/stb
 
 APPLETS = ereaderosd ereaderosctl ereaderos-home ereaderos-localsend
 SOURCES = ereaderos-main.c ereaderos-daemon.c ereaderos-ctl.c ereaderos-system.c \
@@ -16,9 +17,9 @@ all: ereaderos libereaderos.so ereaderos-update
 ereaderos: $(SOURCES) $(wildcard *.h)
 	$(CC) $(C23) -I$(FBINK)/include/fbink $(LDFLAGS) -o $@ $(SOURCES) $(FBINK)/lib/libfbink.a -lm
 
-# On its own, so only an update loads OpenSSL.
-ereaderos-update: ereaderos-update.c ereaderos-system.c $(LIBRARY_SOURCES) $(wildcard *.h)
-	$(CC) $(C23) -idirafter $(FBINK)/include $(LDFLAGS) -o $@ ereaderos-update.c ereaderos-system.c $(LIBRARY_SOURCES) -L$(FBINK)/lib -lssl -lcrypto
+# On its own, so only updates and Discover load OpenSSL: one program, two names.
+ereaderos-update: ereaderos-update.c ereaderos-discover.c ereaderos-net.c ereaderos-system.c $(LIBRARY_SOURCES) $(wildcard *.h)
+	$(CC) $(C23) -idirafter $(FBINK)/include -idirafter $(STB) $(LDFLAGS) -o $@ ereaderos-update.c ereaderos-discover.c ereaderos-net.c ereaderos-system.c $(LIBRARY_SOURCES) -L$(FBINK)/lib -lssl -lcrypto -lm
 
 libereaderos.so: $(LIBRARY_SOURCES) $(wildcard *.h)
 	$(CC) $(C23) -fPIC -shared -Wl,-soname,$@ $(LDFLAGS) -o $@ $(LIBRARY_SOURCES)
@@ -28,6 +29,7 @@ install: all
 	for applet in $(APPLETS); do ln -sf ereaderos $(DESTDIR)/usr/bin/$$applet; done
 	install -D -m 0755 libereaderos.so $(DESTDIR)/usr/lib/ereaderos/libereaderos.so
 	install -D -m 0755 ereaderos-update $(DESTDIR)/usr/bin/ereaderos-update
+	ln -sf ereaderos-update $(DESTDIR)/usr/bin/ereaderos-discover
 	install -D -m 0755 ereaderos-reader $(DESTDIR)/usr/bin/ereaderos-reader
 	install -D -m 0755 ereaderos-terminal $(DESTDIR)/usr/bin/ereaderos-terminal
 	for app in koreader terminal; do install -D -m 0644 $$app.desktop $(DESTDIR)/usr/share/applications/$$app.desktop; done

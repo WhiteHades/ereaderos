@@ -1,0 +1,208 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Discover's worker, its own process so Home never waits on the network. Free books from Standard Ebooks
+ * (standardebooks.org: their editions are CC0, the texts public domain in the United States).
+ *   ereaderos-discover search WORDS             results to /run/ereaderos/discover/list, covers beside it
+ *   ereaderos-discover get ID TITLE AUTHOR       the book into /mnt/us/documents/Books, resumed and checked
+ * Progress and the end are one line in /run/ereaderos/discover/state: "searching", "N found",
+ * "GOT TOTAL", "done PATH" or "failed WHY". */
+#include "ereaderos.h"
+#include "ereaderos-net.h"
+
+#include <errno.h>
+#include <stdarg.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_RESIZE_IMPLEMENTATION
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wall"
+#pragma GCC diagnostic ignored "-Wextra"
+#pragma GCC diagnostic ignored "-Wpedantic"
+#include "stb_image.h"
+#pragma GCC diagnostic pop
+
+#ifndef HERE
+#define HERE "/run/ereaderos/discover/"
+#define BOOKS "/mnt/us/documents/Books"
+#endif
+#define SITE "https://standardebooks.org"
+#define AGENT "ereaderos-discover (+https://ereaderos.org)"
+enum { COVER_W = 240, COVER_H = 320, RESULTS = 24 };
+
+static void state(const char *format, ...)
+{
+    char text[600];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    (void)ereaderos_write_file(HERE "state", text);
+}
+
+/* The whole answer, at most `max` bytes, or nullptr. */
+static char *fetch(const char *url, size_t max, size_t *size)
+{
+    struct ereaderos_http h;
+    if (ereaderos_https_get(&h, url, 0, AGENT)) return nullptr;
+    char *text = malloc(max + 1);
+    ssize_t n = text ? ereaderos_http_read(&h, text, max) : -1;
+    ereaderos_http_close(&h);
+    if (n <= 0) { free(text); return nullptr; }
+    text[n] = '\0', *size = (size_t)n;
+    return text;
+}
+
+/* Text between `from` and the next '<', with the entities a title carries decoded. */
+static void text_at(const char *from, char *out, size_t size)
+{
+    size_t n = 0;
+    for (const char *p = from; *p && *p != '<' && n + 4 < size; ++p) {
+        if (*p != '&') { out[n++] = *p; continue; }
+        unsigned code = 0;
+        int used = 0;
+        if (!strncmp(p, "&amp;", 5)) code = '&', used = 5;
+        else if (!strncmp(p, "&quot;", 6)) code = '"', used = 6;
+        else if (!strncmp(p, "&lt;", 4)) code = '<', used = 4;
+        else if (!strncmp(p, "&gt;", 4)) code = '>', used = 4;
+        else if (p[1] == '#') { char *end; code = (unsigned)strtoul(p + 2 + (p[2] == 'x'), &end, p[2] == 'x' ? 16 : 10); used = *end == ';' ? (int)(end - p) + 1 : 0; }
+        if (!used || !code) { out[n++] = *p; continue; }
+        if (code < 0x80) out[n++] = (char)code; /* UTF-8, as the page is */
+        else if (code < 0x800) out[n++] = (char)(0xc0 | code >> 6), out[n++] = (char)(0x80 | (code & 63));
+        else out[n++] = (char)(0xe0 | code >> 12), out[n++] = (char)(0x80 | (code >> 6 & 63)), out[n++] = (char)(0x80 | (code & 63));
+        p += used - 1;
+    }
+    out[n] = '\0';
+    for (char *c = out; *c; ++c) if (*c == '\t' || *c == '\n') *c = ' ';
+}
+
+/* A cover as Home draws one: 240 x 320 gray, filled and cropped evenly. */
+static bool cover(const char *url, const char *path)
+{
+    size_t size;
+    char *jpeg = fetch(url, 1 << 20, &size);
+    int w, h, channels;
+    uint8_t *image = jpeg ? stbi_load_from_memory((const uint8_t *)jpeg, (int)size, &w, &h, &channels, 1) : nullptr;
+    free(jpeg);
+    if (!image) return false;
+    static uint8_t out[COVER_W * COVER_H];
+    double scale = (double)COVER_W / w > (double)COVER_H / h ? (double)COVER_W / w : (double)COVER_H / h;
+    int dx = (int)(w * scale - COVER_W) / 2, dy = (int)(h * scale - COVER_H) / 2;
+    for (int y = 0; y < COVER_H; ++y)
+        for (int x = 0; x < COVER_W; ++x) {
+            int sx = (int)((x + dx) / scale), sy = (int)((y + dy) / scale);
+            out[y * COVER_W + x] = image[(sy < h ? sy : h - 1) * w + (sx < w ? sx : w - 1)];
+        }
+    stbi_image_free(image);
+    char temp[256];
+    snprintf(temp, sizeof temp, "%s.part", path);
+    int fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    bool ok = fd >= 0 && write(fd, out, sizeof out) == (ssize_t)sizeof out;
+    if (fd >= 0) close(fd);
+    return ok && !rename(temp, path);
+}
+
+static int search(const char *words)
+{
+    char url[512], query[200];
+    size_t n = 0, size;
+    for (const unsigned char *w = (const unsigned char *)words; *w && n + 4 < sizeof query; ++w) /* the words as a URL takes them */
+        n += (size_t)(*w == ' ' ? snprintf(query + n, 4, "+") : strchr("-_.~", *w) || (*w >= '0' && *w <= '9') || ((*w | 32) >= 'a' && (*w | 32) <= 'z')
+            ? snprintf(query + n, 4, "%c", *w) : snprintf(query + n, 4, "%%%02X", *w));
+    snprintf(url, sizeof url, SITE "/ebooks?query=%s&per-page=%d", query, RESULTS);
+    state("searching");
+    char *page = fetch(url, 1 << 21, &size);
+    if (!page) { state("failed %s", "Standard Ebooks could not be reached"); return 1; }
+    char list[RESULTS * 700] = "";
+    size_t used = 0, found = 0;
+    for (char *p = page; found < RESULTS && (p = strstr(p, "typeof=\"schema:Book\" about=\""));) {
+        char id[200], title[200] = "", author[200] = "", jpg[400] = "", path[64];
+        p += 28;
+        snprintf(id, sizeof id, "%.*s", (int)strcspn(p, "\""), p);
+        char *end = strstr(p, "typeof=\"schema:Book\" about=\"");
+        char *name = strstr(p, "property=\"schema:name\">"), *person = strstr(p, "typeof=\"schema:Person\""), *img = strstr(p, "src=\"/images/covers/");
+        if (name && (!end || name < end)) text_at(name + 23, title, sizeof title);
+        if (person && (!end || person < end) && (name = strstr(person, "property=\"schema:name\">"))) text_at(name + 23, author, sizeof author);
+        if (img && (!end || img < end)) { img += 5; snprintf(jpg, sizeof jpg, SITE "%.*s", (int)strcspn(img, "\""), img); }
+        char *two = strstr(jpg, "cover@2x.jpg");
+        if (two) memmove(two + 5, two + 8, strlen(two + 8) + 1); /* the small cover: Home draws 240 pixels wide */
+        if (!*title || strncmp(id, "/ebooks/", 8)) continue;
+        snprintf(path, sizeof path, HERE "%zu.gray", found);
+        if (*jpg) (void)cover(jpg, path);
+        used += (size_t)snprintf(list + used, sizeof list - used, "%s\t%s\t%s\n", id, title, author);
+        ++found;
+    }
+    free(page);
+    (void)ereaderos_write_file(HERE "list", list);
+    state("%zu found", found);
+    return 0;
+}
+
+/* An EPUB is a zip whose first entry is "mimetype" and whose end record is there: a cut file fails. */
+static bool whole_epub(const char *path)
+{
+    uint8_t head[38], tail[22];
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    bool ok = fd >= 0 && !fstat(fd, &st) && st.st_size > 60 && pread(fd, head, sizeof head, 0) == (ssize_t)sizeof head &&
+              !memcmp(head, "PK\3\4", 4) && !memcmp(head + 30, "mimetype", 8) &&
+              pread(fd, tail, sizeof tail, st.st_size - 22) == (ssize_t)sizeof tail && !memcmp(tail, "PK\5\6", 4);
+    if (fd >= 0) close(fd);
+    return ok;
+}
+
+static int get(const char *id, const char *title, const char *author)
+{
+    char url[600], slug[300], name[300], path[600], part[620];
+    snprintf(slug, sizeof slug, "%s", id + 8);
+    for (char *c = slug; *c; ++c) if (*c == '/') *c = '_';
+    snprintf(url, sizeof url, SITE "%s/downloads/%s.epub?source=download", id, slug);
+    snprintf(name, sizeof name, "%s - %s", title, author);
+    for (char *c = name; *c; ++c) if (strchr(":/\\?*\"<>|", *c)) *c = c[1] == ' ' || !c[1] ? ' ' : '-'; /* names the card can hold */
+    (void)mkdir(BOOKS, 0755);
+    snprintf(path, sizeof path, BOOKS "/%s.epub", name);
+    snprintf(part, sizeof part, "%s.part", path);
+    /* Self healing: a cut answer resumes from the bytes kept; five tries, waiting longer each time. */
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        if (attempt) sleep(1u << attempt);
+        struct stat st;
+        long long have = stat(part, &st) ? 0 : (long long)st.st_size;
+        struct ereaderos_http h;
+        if (ereaderos_https_get(&h, url, have, AGENT)) { state("failed %s", h.error); continue; }
+        if (h.status == 200) have = 0; /* the server sent it whole: start over */
+        int fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | (have ? O_APPEND : O_TRUNC), 0644);
+        long long total = h.length >= 0 ? have + h.length : -1, got = have;
+        char buffer[65536];
+        ssize_t n;
+        while (fd >= 0 && (n = ereaderos_http_read(&h, buffer, sizeof buffer)) > 0) {
+            if (write(fd, buffer, (size_t)n) != n) break;
+            got += n;
+            state("%lld %lld", got, total);
+        }
+        ereaderos_http_close(&h);
+        bool complete = fd >= 0 && (total < 0 || got == total) && !fsync(fd);
+        if (fd >= 0) close(fd);
+        if (!complete) continue;
+        if (!whole_epub(part)) { (void)unlink(part); state("failed %s", "the book arrived damaged"); continue; }
+        if (rename(part, path)) { state("failed %s", strerror(errno)); return 1; }
+        state("done %s", path);
+        return 0;
+    }
+    return 1;
+}
+
+int ereaderos_discover(int argc, char **argv)
+{
+    (void)mkdir("/run/ereaderos", 0755), (void)mkdir(HERE, 0755); /* /run is memory: nothing kept across a start */
+    if (argc == 3 && !strcmp(argv[1], "search")) return search(argv[2]);
+    if (argc == 5 && !strcmp(argv[1], "get") && !strncmp(argv[2], "/ebooks/", 8)) return get(argv[2], argv[3], argv[4]);
+    fputs("usage: ereaderos-discover search WORDS | get ID TITLE AUTHOR\n", stderr);
+    return 2;
+}
