@@ -11,7 +11,11 @@
 enum { FILES = 256, OPEN = 32, ROOT = 3 };
 static struct file { char *path; uint8_t *data; size_t size, room; uint64_t time; bool dir; } files[FILES];
 static struct { struct file *file; size_t at; bool append; } fds[OPEN];
+#ifdef CHECK
+double live_now(void); /* the checker keeps its own time */
+#else
 extern double live_now(void) __attribute__((import_module("live"), import_name("now")));
+#endif
 
 static uint64_t now(void) { return (uint64_t)(live_now() * 1e6); }
 
