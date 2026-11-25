@@ -89,6 +89,7 @@ struct ui_box ui_text(struct ui_box box, const char *text, int px, enum ui_font 
 /* Bilinear scale of a row-major grayscale image into the box. */
 void ui_image(struct ui_box box, const uint8_t *pixels, int width, int height);
 int ui_show(struct ui_box box, enum ui_wave wave);
+void ui_record(const char *path); /* every refresh kept in this file, or none when null */
 uint8_t *ui_pixels(size_t *bytes);
 /* A whole screen shown from the framebuffer's second screen, the first left as it is to be read; false
  * when the panel cannot pan. ui_show_back returns to the first screen once it holds what is shown. */

@@ -286,6 +286,14 @@ int ereaderos_ctl_main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "panel")) return panel();
     if (argc == 2 && !strcmp(argv[1], "probe")) return probe();
     if (argc == 2 && !strcmp(argv[1], "screenshot")) return screenshot();
+    if (argc == 3 && !strcmp(argv[1], "record") && !strcmp(argv[2], "on")) { /* Home keeps each refresh from now */
+        int fd = open(EREADEROS_RUN "/record.new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        return fd < 0 || close(fd) || rename(EREADEROS_RUN "/record.new", EREADEROS_RUN "/record");
+    }
+    if (argc == 3 && !strcmp(argv[1], "record") && !strcmp(argv[2], "off")) { /* Home stops; what it kept stays as record.kept */
+        (void)unlink(EREADEROS_RUN "/record.kept");
+        return link(EREADEROS_RUN "/record", EREADEROS_RUN "/record.kept") || unlink(EREADEROS_RUN "/record");
+    }
     if (argc == 4 && !strcmp(argv[1], "tap")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 60000, 0);
     if (argc == 4 && !strcmp(argv[1], "hold")) return gesture(atoi(argv[2]), atoi(argv[3]), atoi(argv[2]), atoi(argv[3]), 800000, 0);
     if (argc == 6 && (!strcmp(argv[1], "swipe") || !strcmp(argv[1], "drag")))
@@ -306,7 +314,7 @@ int ereaderos_ctl_main(int argc, char **argv)
         return 0;
     }
     if (argc < 2) {
-        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot|time-sync [SERVER]|panel|probe|waveform FILE\n", stderr);
+        fputs("usage: ereaderosctl status|sleep [S]|idle M|wifi on|off|localsend on|off|restart-ui|boot-confirm|kindle-software|reboot|poweroff|tap X Y|hold X Y|swipe X Y X2 Y2|light [L]|idme NAME|boot-env [--create] FILE|screenshot|record on|off|time-sync [SERVER]|panel|probe|waveform FILE\n", stderr);
         return 2;
     }
     char request[256] = "";
