@@ -51,7 +51,7 @@ static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, U
     FIELD = { M, BAR + HEAD + 8, UI_W - 2 * M, FIELD_H - 16 }, VIEW = { UI_W - M - 96, BAR, 120, HEAD },
     FILTER = { 0, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS }, SORT = { UI_W / 2, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS },
     DONE = { UI_W - 200, BAR, 200, HEAD }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
-    SHEET = { 0, BAR, UI_W, 392 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 392 }, HANDLE = { 0, BAR + 344, UI_W, 48 },
+    SHEET = { 0, BAR, UI_W, 392 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 392 }, HANDLE = { 0, BAR + 324, UI_W, 68 },
     DIMMER = { M - 16, BAR + 216, 96, 120 }, SLIDER = { M + 80, BAR + 216, UI_W - 2 * M - 160, 120 },
     BRIGHTER = { UI_W - M - 80, BAR + 216, 96, 120 },
     DIALOG = { 136, 520, 800, 352 }, CANCEL = { 136, 752, 400, 120 }, CONFIRM = { 536, 752, 400, 120 };
@@ -930,8 +930,8 @@ static void draw_book(struct ui_box b, const struct item *it)
 }
 
 /* Time and day on the left, charge on the right, and before it a mark for each
- * thing that is on and worth knowing. The small arrow says the bar pulls down,
- * or up while Quick controls are open. Letters and marks are equally tall. */
+ * thing that is on and worth knowing. The small arrow says the bar pulls down;
+ * Quick controls have the one that closes them. Letters and marks are equally tall. */
 static void draw_status(void)
 {
     struct ereaderos_battery b = {};
@@ -950,7 +950,7 @@ static void draw_status(void)
     ui_fill(STATUS, 255);
     struct ui_box c = ui_text((struct ui_box){ M, 0, 200, BAR }, clock, sz.caption, UI_BOLD, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ c.x + c.w + 20, 0, 260, BAR }, day, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
-    ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, sheet ? UI_UP : UI_DOWN, sz.small, UI_ICON, UI_CENTER, 0x88, 1);
+    if (!sheet) ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, UI_DOWN, sz.small, UI_ICON, UI_CENTER, 0x88, 1);
     int x = ui_text((struct ui_box){ UI_W - M - 72, 0, 72, BAR }, cell, sz.small + 6, UI_ICON, UI_RIGHT, 0, 1).x;
     x = ui_text((struct ui_box){ x - 150, 0, 142, BAR }, battery, sz.caption, UI_REGULAR, UI_RIGHT, 0, 1).x;
     for (size_t i = 0; i < sizeof marks / sizeof *marks; ++i)
@@ -987,7 +987,7 @@ static void draw_row(struct ui_box r, const char *icon, const char *book, const 
 {
     int thumb = sz.row - 32, line = sz.body * 3 / 2, small = sz.caption * 3 / 2;
     int x = M, right = r.w - M - (more ? 56 : 0);
-    if (icon) { ui_text((struct ui_box){ M, r.y, 64, r.h }, icon, sz.icon, UI_ICON, UI_CENTER, 0x22, 1); x += 96; }
+    if (icon) { ui_text((struct ui_box){ M - 10, r.y, 64, r.h }, icon, sz.icon, UI_ICON, UI_CENTER, 0x22, 1); x += 96; }
     else if (book) { draw_cover((struct ui_box){ M, r.y + 16, thumb * 3 / 4, thumb }, book, ""); x += thumb * 3 / 4 + 32; }
     if (more) ui_text((struct ui_box){ UI_W - M - 56, r.y, 56, r.h }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x77, 1);
     if (value && *value) right = ui_text((struct ui_box){ x + 200, r.y, right - x - 200, r.h }, value, sz.body, UI_REGULAR, UI_RIGHT, 0x55, 1).x - 24;
@@ -1830,7 +1830,7 @@ static void draw_sheet(void)
         ui_text(f, icons[c], sz.icon, UI_ICON, UI_CENTER, on ? 255 : 0, 1);
         ui_text((struct ui_box){ b.x, f.y + f.h + 8, b.w, 48 }, names[c], sz.caption, UI_REGULAR, UI_CENTER, 0x22, 1);
     }
-    ui_round((struct ui_box){ UI_W / 2 - 40, HANDLE.y + 20, 80, 8 }, 4, 0xaa);
+    ui_text(HANDLE, UI_UP, sz.small, UI_ICON, UI_CENTER, 0x88, 1);
 }
 
 constexpr size_t NOTES_SHOWN = 4;
