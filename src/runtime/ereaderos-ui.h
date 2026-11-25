@@ -43,6 +43,7 @@ struct ui_touch { enum ui_gesture gesture; int x, y, to_x, to_y; };
 #define UI_RECEIVE "\ue0b2"
 #define UI_UPDATE "\ue145"
 #define UI_CLOCK "\ue087"
+#define UI_INK "\ue0b4"
 #define UI_GRIP "\ue0eb"
 #define UI_NEXT "\ue06f"
 #define UI_BACK "\ue06e"
@@ -61,8 +62,6 @@ struct ui_touch { enum ui_gesture gesture; int x, y, to_x, to_y; };
 #define UI_SHIFT "\ue1e4"
 /* A battery's level in tenths, from this one, empty, to the tenth after it, full; then the same while it charges. */
 #define UI_BATTERY_0 "\uf010"
-/* The ribbon of the book being read, filled in tenths. */
-#define UI_RIBBON_0 "\uf026"
 
 int ui_open(void);
 /* No app has the screen: a reader that crashed in night mode left the panel inverting. */
@@ -94,6 +93,8 @@ uint8_t *ui_pixels(size_t *bytes);
 /* The touch panel, opened non-blocking; feed it every event read. */
 int ui_input_open(void);
 bool ui_input_feed(const struct input_event *event, struct ui_touch *touch);
+/* A contact that starts from this row down lifts at once: it may slide to a choice. */
+void ui_input_grab(int top);
 /* A still contact lifts what is under it: the milliseconds until then, 0 when it does now, -1 without one. */
 int ui_input_lift(int64_t now_us, struct ui_touch *touch);
 #endif

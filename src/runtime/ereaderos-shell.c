@@ -41,20 +41,37 @@
  * about 1.2. Every cover is one 3:4 size in the same four columns on Home and
  * in the Library; the book being read is the one larger cover. Grays are the
  * panel's 16 levels (multiples of 0x11), so nothing dithers. */
-constexpr int M = 48, BAR = 96, NAV = 1344, HEAD = 24, TYPED = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5, EDGE = 64,
+constexpr int M = 48, BAR = 96, HEAD = 24, TYPED = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5, EDGE = 64,
     SIDE = 112, TAB = (UI_W - 2 * SIDE) / TABS, LABEL_H = 64, ROW = 120,
     COVER_W = 180, COVER_H = 240, COLUMN = (UI_W - 2 * M - COVER_W) / 3, CAPTION_H = 56, SHELF_H = COVER_H + CAPTION_H,
     RADIUS = 16, CARD_RADIUS = 24, HERO_W = 360, HERO_H = 480, KEYCAP = 112, KEYS_Y = UI_H - 5 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
 static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, UI_W, BAR },
-    BELOW = { 0, BAR, UI_W, UI_H - BAR }, NAVBAR = { 0, NAV, UI_W, UI_H - NAV },
-    BACK = { 0, NAV, 360, UI_H - NAV }, PREVIOUS = { 296, NAV - FOOT, 120, FOOT }, NEXT = { 656, NAV - FOOT, 120, FOOT },
+    BELOW = { 0, BAR, UI_W, UI_H - BAR },
     FIELD = { M, BAR + HEAD, UI_W - 2 * M - 104, FIELD_H - 16 }, VIEW = { UI_W - M - 84, BAR + HEAD - 8, 108, FIELD_H },
     FILTER = { 0, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS }, SORT = { UI_W / 2, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS },
-    DONE = { UI_W - SIDE - 200, NAV, 200, UI_H - NAV }, TYPED_DONE = { UI_W - 200, BAR, 200, TYPED }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
+    TYPED_DONE = { UI_W - 200, BAR, 200, TYPED }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
     SHEET = { 0, BAR, UI_W, 392 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 392 }, HANDLE = { 0, BAR + 324, UI_W, 68 },
     DIMMER = { M - 16, BAR + 216, 96, 120 }, SLIDER = { M + 80, BAR + 216, UI_W - 2 * M - 160, 120 },
     BRIGHTER = { UI_W - M - 80, BAR + 216, 96, 120 },
     DIALOG = { 136, 520, 800, 352 }, CANCEL = { 136, 752, 400, 120 }, CONFIRM = { 536, 752, 400, 120 };
+
+/* The line at the bottom is the owner's choice; what stands on it moves with its height. */
+enum line : uint8_t { WORDS, ICONS, STRIP, MASCOT, LINES };
+static const char *const line_names[] = { "Words", "Icons", "Strip", "Mascot" };
+static enum line line;
+static bool dock; /* the strip's places, raised over the page */
+static int NAV;
+static struct ui_box NAVBAR, BACK, PREVIOUS, NEXT, DONE;
+static void line_layout(enum line style)
+{
+    line = style;
+    NAV = UI_H - (style < STRIP ? 104 : 64);
+    NAVBAR = (struct ui_box){ 0, NAV, UI_W, UI_H - NAV };
+    BACK = (struct ui_box){ 0, NAV, 360, UI_H - NAV };
+    PREVIOUS = (struct ui_box){ 296, NAV - FOOT, 120, FOOT }, NEXT = (struct ui_box){ 656, NAV - FOOT, 120, FOOT };
+    DONE = (struct ui_box){ UI_W - SIDE - 200, NAV, 200, UI_H - NAV };
+    ui_input_grab(style < STRIP ? UI_H : NAV);
+}
 
 /* The interface size scales type and rows together; covers and bars keep
  * their place so the layout stays where the reader expects it. */
@@ -77,10 +94,10 @@ enum tab : uint8_t { HOME, LIBRARY_TAB, FILES, APPS, SETTINGS };
 enum kind : uint8_t { FOLDER, BOOK, OTHER };
 enum shelf : uint8_t { ALL, READING, NEW, FINISHED, NOTED, COLLECTION };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
-enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE };
+enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE };
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
-enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE };
+enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE };
 struct item { uint32_t path, title, detail, series; float part; int16_t progress; uint16_t notes; enum kind kind; uint8_t format; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
 
@@ -571,6 +588,7 @@ static void apply_settings(void)
                        56 * scale[i] / 100, ROW * scale[i] / 100, 36 * icons[i] / 100, 46 * icons[i] / 100, 62 * icons[i] / 100 };
     ui_contrast(setting("contrast", 0));
     layouts_read();
+    line_layout((enum line)((unsigned)setting("line", WORDS) % LINES));
     int offset = zone_minutes();
     char tz[24];
     if (offset) snprintf(tz, sizeof tz, "<%+03d%02d>%s%d:%02d", offset / 60, abs(offset % 60), offset > 0 ? "-" : "", abs(offset) / 60, abs(offset) % 60);
@@ -881,6 +899,7 @@ static struct ui_box cover_box(int y, size_t i) { return (struct ui_box){ M + (i
 static struct ui_box cell(size_t i) { return cover_box(LIST_Y + 32 + (int)(i / 4) * (SHELF_H + 56), i); }
 /* Quick controls: four round toggles under the light slider. */
 static const char *const tab_names[] = { "Home", "Library", "Files", "Apps", "Settings" };
+static const char *const tab_icons[] = { UI_HOME, UI_BOOKS, UI_FOLDER, UI_APPS, UI_GEAR };
 static enum tab tab_at(int i) { return (enum tab)(strchr("hlfas", layouts[TAB_ORDER].now[i]) - "hlfas"); }
 static int tab_place(enum tab t) { int i = 0; while (tab_at(i) != t) ++i; return i; }
 static struct ui_box tab_box(int i) { return (struct ui_box){ SIDE + i * TAB, NAV, TAB, UI_H - NAV }; }
@@ -905,8 +924,9 @@ static void draw_cover(struct ui_box b, const char *path, const char *title)
     if (cover != MAP_FAILED) ui_image(b, cover, 240, 320), munmap((void *)cover, 240 * 320);
     else ui_fill(b, 0xee);
     /* A full-bleed cover with rounded corners, as a book is. */
-    ui_frame(b, 2, 8, 0xaa);
-    ui_corners(b, 8, 255);
+    int round = b.w < 80 ? 5 : 8;
+    ui_frame(b, b.w < 80 ? 1 : 2, round, 0xaa);
+    ui_corners(b, round, 255);
     if (cover != MAP_FAILED) return;
     if (b.w < 160) ui_text(b, UI_BOOK, b.w / 3, UI_ICON, UI_CENTER, 0x99, 1);
     else
@@ -942,9 +962,9 @@ static void draw_status(void)
     struct tm tm;
     if (localtime_r(&now, &tm) && tm.tm_year >= 124) {
         strftime(clock, sizeof clock, setting("clock_12", 0) ? "%-I:%M" : "%H:%M", &tm);
-        strftime(day, sizeof day, "%a %-d %b", &tm);
+        if (setting("show_date", 1)) strftime(day, sizeof day, "%a %-d %b", &tm);
     }
-    if (known) snprintf(battery, sizeof battery, "%d%%", b.percent);
+    if (known && setting("show_percent", 1)) snprintf(battery, sizeof battery, "%d%%", b.percent);
     cell[2] = (char)(cell[2] + (known ? (b.percent + 5) / 10 : 0) + 11 * power);
     const char *const marks[] = { *wifi_ssid ? UI_WIFI : nullptr, night_shown ? UI_MOON : nullptr, update.ready || *update.found ? UI_UPDATE : nullptr };
     snprintf(status_text, sizeof status_text, "%s %s %d %d%d%d", clock, battery, power, !!marks[0], !!marks[1], !!marks[2]);
@@ -976,28 +996,60 @@ static void draw_title(const char *title, const char *parent, const char *action
     ui_text((struct ui_box){ 320, BAR, UI_W - 640, TYPED }, title, sz.title, UI_BOLD, UI_CENTER, 0, 1);
 }
 
-/* The book being read, from any page: the ribbon at the end of the line, or a
- * swipe up from it. It fills as the book is read. */
-static struct { char path[4096]; uint8_t format, tenths; } current;
-static constexpr struct ui_box RIBBON = { UI_W - SIDE, NAV, SIDE, UI_H - NAV }, SEEK = { 0, NAV, SIDE, UI_H - NAV };
+/* The book being read, from any page: its cover at the end of the line, or a
+ * swipe up from it. */
+static struct { char path[4096]; uint8_t format; } current;
+/* Seven things on it: search, the five places, the book being read. */
+enum { SEEK, FIRST_PLACE, THE_BOOK = FIRST_PLACE + TABS, SLOTS };
+static constexpr struct ui_box DOCK = { 24, UI_H - 144, UI_W - 48, 128 };
+static int slot_at(int x) { return x < SIDE ? SEEK : x >= UI_W - SIDE ? THE_BOOK : FIRST_PLACE + ((x - SIDE) / TAB < TABS ? (x - SIDE) / TAB : TABS - 1); }
+static struct ui_box slot_box(int slot, struct ui_box in)
+{
+    if (slot == SEEK) return (struct ui_box){ in.x, in.y, SIDE - in.x, in.h };
+    if (slot == THE_BOOK) return (struct ui_box){ UI_W - SIDE, in.y, SIDE - in.x, in.h };
+    return (struct ui_box){ SIDE + (slot - FIRST_PLACE) * TAB, in.y, TAB, in.h };
+}
+
+static void draw_current(struct ui_box in)
+{
+    int h = in.h > 80 ? 72 : 52, w = h * 3 / 4;
+    if (*current.path) draw_cover((struct ui_box){ UI_W - M - w, in.y + (in.h - h) / 2, w, h }, current.path, "");
+}
+
+static void draw_slots(struct ui_box in, bool words)
+{
+    int px = sz.body < 40 ? sz.body : sz.caption; /* five words, at any text size */
+    draw_current(in);
+    ui_text((struct ui_box){ M - 4, in.y, 72, in.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
+    for (int i = 0; i < TABS; ++i) {
+        bool here = tab_at(i) == tab;
+        if (words) ui_text(slot_box(FIRST_PLACE + i, in), tab_names[tab_at(i)], px, here ? UI_BOLD : UI_REGULAR, UI_CENTER, here ? 0 : 0x66, 1);
+        else ui_text(slot_box(FIRST_PLACE + i, in), tab_icons[tab_at(i)], sz.icon, UI_ICON, UI_CENTER, here ? 0 : 0x77, 1);
+    }
+}
+
+static void draw_dock(void)
+{
+    ui_round(DOCK, CARD_RADIUS + 8, 0x88);
+    ui_round((struct ui_box){ DOCK.x + 2, DOCK.y + 2, DOCK.w - 4, DOCK.h - 4 }, CARD_RADIUS + 6, 255);
+    draw_slots(DOCK, true);
+}
 
 static void draw_nav(void)
 {
-    int words = sz.body < 40 ? sz.body : sz.caption; /* five of them, at any text size */
-    char ribbon[] = UI_RIBBON_0;
-    ribbon[2] = (char)(ribbon[2] + current.tenths);
+    bool tall = line < STRIP;
+    int px = tall && sz.body < 40 ? sz.body : sz.caption;
     ui_fill(NAVBAR, 255);
-    if (*current.path) ui_text((struct ui_box){ UI_W - M - 72, NAV, 72, NAVBAR.h }, ribbon, sz.small, UI_ICON, UI_RIGHT, 0, 1);
-    if (!page_back) {
-        ui_text((struct ui_box){ M - 4, NAV, 72, NAVBAR.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
-        for (int i = 0; i < TABS; ++i)
-            ui_text(tab_box(i), tab_names[tab_at(i)], words, tab_at(i) == tab ? UI_BOLD : UI_REGULAR, UI_CENTER, tab_at(i) == tab ? 0 : 0x66, 1);
-        return;
-    }
-    ui_text((struct ui_box){ M - 12, NAV, 56, NAVBAR.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
-    ui_text((struct ui_box){ M + 36, NAV, 300, NAVBAR.h }, page_back, words, UI_REGULAR, UI_LEFT, 0x33, 1);
-    ui_text((struct ui_box){ 320, NAV, UI_W - 640, NAVBAR.h }, page_title, words, UI_BOLD, UI_CENTER, 0, 1);
-    if (page_action) ui_text((struct ui_box){ UI_W - SIDE - 200, NAV, 200, NAVBAR.h }, page_action, words, UI_REGULAR, UI_RIGHT, 0, 1);
+    if (page_back) {
+        ui_text((struct ui_box){ M - 12, NAV, 56, NAVBAR.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
+        ui_text((struct ui_box){ M + 36, NAV, 300, NAVBAR.h }, page_back, px, UI_REGULAR, UI_LEFT, 0x33, 1);
+        ui_text((struct ui_box){ 320, NAV, UI_W - 640, NAVBAR.h }, page_title, px, UI_BOLD, UI_CENTER, 0, 1);
+        if (page_action) ui_text((struct ui_box){ UI_W - SIDE - 200, NAV, 200, NAVBAR.h }, page_action, px, UI_REGULAR, UI_RIGHT, 0, 1);
+        draw_current(NAVBAR);
+    } else if (tall) draw_slots(NAVBAR, line == WORDS);
+    else if (line == STRIP) ui_round((struct ui_box){ UI_W / 2 - 80, UI_H - 28, 160, 6 }, 3, 0x77);
+    else ui_text(NAVBAR, UI_MASCOT, sz.icon, UI_ICON, UI_CENTER, 0, 1);
+    if (dock) draw_dock();
 }
 
 /* One list row. Books show their cover; folders, files and apps an outline
@@ -1185,7 +1237,7 @@ static void home_fill(void)
     if (list.shown) {
         const struct item *it = &list.items[shelves.lead];
         snprintf(current.path, sizeof current.path, "%s", at(it->path));
-        current.format = it->format, current.tenths = (uint8_t)(it->finished ? 10 : it->progress > 0 ? it->progress / 1000 : 0);
+        current.format = it->format;
     } else *current.path = '\0';
     memset(shelves.n, 0, sizeof shelves.n);
     for (size_t i = 0; i < opened_n; ++i) {
@@ -1532,7 +1584,7 @@ static bool cover_ready(const char *book)
 enum act : uint8_t {
     SECTION, INFO, TEXT_SIZE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN,
     WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
-    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, HOME_BLOCKS, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, /* the last five are switches */
+    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN, RESET_ORDER, LIBRARY_VIEW, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, /* switches, from Wi-Fi's on */
 };
 struct entry { const char *name, *icon; enum act act; uint8_t arg; char value[48]; };
 static bool is_switch(enum act a) { return a >= WIFI_SWITCH; }
@@ -1604,7 +1656,7 @@ static bool update_file(void)
     return *update.file;
 }
 
-static size_t settings_entries(struct entry e[14])
+static size_t settings_entries(struct entry e[18])
 {
     size_t n = 0;
     char text[48];
@@ -1615,7 +1667,9 @@ static size_t settings_entries(struct entry e[14])
         ROW_OF("Wi-Fi", WIFI_OPEN, "%s", !wifi_on() ? "Off" : *wifi_ssid ? wifi_ssid : "Not connected");
         ROW_OF("LocalSend", LOCALSEND_OPEN, "%s", setting("localsend", 1) ? "On" : "Off");
         ROW_OF("Device", SECTION);
-        ROW_OF("Display", DISPLAY_OPEN, "%s", size_names[setting("interface_size", 0) % 3]);
+        light_text(ereaderos_light_get(), text);
+        ROW_OF("Display", DISPLAY_OPEN, "%s", text);
+        ROW_OF("Personalize", PERSONAL_OPEN);
         sleep_text(text);
         ROW_OF("Sleep", SLEEP_PAGE, "%s", text);
         zone_text(text);
@@ -1624,20 +1678,34 @@ static size_t settings_entries(struct entry e[14])
         ROW_OF("Software update", UPDATE_OPEN, "%s", update.ready ? "Restart to finish" : *update.found ? "Available" : "");
         ROW_OF("About ereaderOS", ABOUT_PAGE, "0.0.1");
         ROW_OF("Advanced", ADVANCED_PAGE);
-        static const char *const icons[] = { nullptr, UI_WIFI, UI_RECEIVE, nullptr, UI_SUN, UI_ASLEEP, UI_CLOCK, nullptr, UI_UPDATE, UI_LOGO, UI_TERMINAL };
+        static const char *const icons[] = { nullptr, UI_WIFI, UI_RECEIVE, nullptr, UI_SUN, UI_INK, UI_ASLEEP, UI_CLOCK, nullptr, UI_UPDATE, UI_LOGO, UI_TERMINAL };
         for (size_t i = 0; i < n; ++i) e[i].icon = icons[i];
         break;
     case DISPLAY_PAGE:
         light_text(ereaderos_light_get(), text);
-        ROW_OF("Text size", TEXT_SIZE, "%s", size_names[setting("interface_size", 0) % 3]);
-        ROW_OF("High contrast", CONTRAST, "%s", setting("contrast", 0) ? "On" : "Off");
         ROW_OF("Night mode", NIGHT_MODE, "%s", ((const char *[]){ "Off", "On", "Scheduled" })[setting("dark", 0) % 3]);
         if (setting("dark", 0) == 2) {
             ROW_OF("Starts", NIGHT_FROM, "%d:00", setting("dark_from", 20));
             ROW_OF("Ends", NIGHT_TO, "%d:00", setting("dark_to", 7));
         }
         ROW_OF("Front light", LIGHT, "%s", text);
+        break;
+    case PERSONAL_PAGE:
+        ROW_OF("Look", SECTION);
+        ROW_OF("Text size", TEXT_SIZE, "%s", size_names[setting("interface_size", 0) % 3]);
+        ROW_OF("High contrast", CONTRAST, "%s", setting("contrast", 0) ? "On" : "Off");
+        ROW_OF("Bottom line", LINE_OPEN, "%s", line_names[line]);
+        ROW_OF("Library", LIBRARY_VIEW, "%s", grid ? "Covers" : "List");
+        ROW_OF("Order", SECTION);
         ROW_OF("Arrange Home", HOME_BLOCKS);
+        ROW_OF("Places and controls", RESET_ORDER, "%s", !strcmp(layouts[TAB_ORDER].now, layouts[TAB_ORDER].own) && !strcmp(layouts[CONTROLS].now, layouts[CONTROLS].own) ? "Hold and drag" : "Reset");
+        ROW_OF("Status bar", SECTION);
+        ROW_OF("Date", SHOW_DATE, "%s", setting("show_date", 1) ? "On" : "Off");
+        ROW_OF("Battery percentage", SHOW_PERCENT, "%s", setting("show_percent", 1) ? "On" : "Off");
+        ROW_OF("Asleep", SECTION);
+        ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", ((const char *[]){ "Plain", "Book cover", "Own pictures" })[setting("sleep_cover", 1) % 3]);
+        if (setting("sleep_cover", 1) == 1) ROW_OF("Cover style", SLEEP_STYLE, "%s", ((const char *[]){ "Full screen", "Whole cover", "Framed" })[cover_style()]);
+        if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
         break;
     case WIFI_PAGE:
         ROW_OF("Wi-Fi", WIFI_SWITCH, "%s", wifi_on() ? "On" : "Off");
@@ -1680,9 +1748,6 @@ static size_t settings_entries(struct entry e[14])
     case SLEEP:
         sleep_text(text);
         ROW_OF("Sleep after", SLEEP_STEP, "%s", text);
-        ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", ((const char *[]){ "Plain", "Book cover", "Own pictures" })[setting("sleep_cover", 1) % 3]);
-        if (setting("sleep_cover", 1) == 1) ROW_OF("Cover style", SLEEP_STYLE, "%s", ((const char *[]){ "Full screen", "Whole cover", "Framed" })[cover_style()]);
-        if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
         ROW_OF("Magnetic cover", COVER_SWITCH, "%s", setting("cover", 1) ? "On" : "Off");
         ROW_OF("Sleep now", SLEEP_NOW_ACT);
         break;
@@ -1797,8 +1862,8 @@ static void draw_join(void)
 static void draw_settings(void)
 {
     static const char *const titles[] = { "Settings", "Sleep", "Date and time", "About ereaderOS", "Advanced", "Device status",
-                                          "Display", "Wi-Fi", "LocalSend", "Join network", "Software update" };
-    struct entry e[14];
+                                          "Display", "Wi-Fi", "LocalSend", "Join network", "Software update", "Personalize" };
+    struct entry e[18];
     size_t n = settings_entries(e);
     draw_title(titles[settings_page], page_parent(), nullptr);
     if (settings_page == JOIN_PAGE) { draw_join(); return; }
@@ -1863,6 +1928,27 @@ static struct ui_box arrange_row(size_t i)
     if (h > sz.row) h = sz.row;
     return (struct ui_box){ 0, BAR + HEAD + (int)i * h, UI_W, h };
 }
+/* A picture of the screen with each kind of bottom line. */
+static struct ui_box line_card(int i) { int w = (UI_W - 2 * M - 40) / 2, h = (NAV - BAR - HEAD - 24) / 2; return (struct ui_box){ M + i % 2 * (w + 40), BAR + HEAD + i / 2 * h, w, h }; }
+static void draw_line_card(struct ui_box c, enum line style)
+{
+    int h = c.h - 88, w = h * 3 / 4, x = c.x + (c.w - w) / 2, foot = c.y + h - (style < STRIP ? 44 : 28), side = 20;
+    ui_round((struct ui_box){ x, c.y, w, h }, CARD_RADIUS, style == line ? 0 : 0xaa);
+    int edge = style == line ? 5 : 2;
+    ui_round((struct ui_box){ x + edge, c.y + edge, w - 2 * edge, h - 2 * edge }, CARD_RADIUS - edge, 255);
+    ui_round((struct ui_box){ x + side, c.y + side, w / 3, w * 4 / 9 }, 6, 0xaa);
+    for (int i = 0; i < 3; ++i) ui_round((struct ui_box){ x + side + w / 3 + 14, c.y + side + 8 + i * 26, w / 2 - 20 * i - 20, 8 }, 4, i ? 0xcc : 0x88);
+    for (int i = 0; i < 4; ++i) ui_round((struct ui_box){ x + side + i * (w - 2 * side + 8) / 4, c.y + side + w * 4 / 9 + 24, (w - 2 * side) / 4 - 8, w / 3 - 10 }, 5, 0xcc);
+    for (int i = 0; i < TABS && style < STRIP; ++i) {
+        int sx = x + side + i * (w - 2 * side) / TABS, sw = (w - 2 * side) / TABS;
+        if (style == WORDS) ui_round((struct ui_box){ sx + 8, foot + 12, sw - 16, 8 }, 4, i == 2 ? 0 : 0xaa);
+        else ui_frame((struct ui_box){ sx + sw / 2 - 12, foot + 4, 24, 24 }, 3, 7, i == 2 ? 0 : 0xaa);
+    }
+    if (style == STRIP) ui_round((struct ui_box){ x + w / 2 - 34, foot + 14, 68, 6 }, 3, 0x77);
+    if (style == MASCOT) ui_text((struct ui_box){ x, foot - 20, w, 44 }, UI_MASCOT, sz.small, UI_ICON, UI_CENTER, 0, 1);
+    ui_text((struct ui_box){ c.x, c.y + h + 8, c.w, 64 }, line_names[style], sz.body, style == line ? UI_BOLD : UI_REGULAR, UI_CENTER, style == line ? 0 : 0x55, 1);
+}
+
 static size_t panel_pages(size_t n) { return (n + panel_rows(n) - 1) / panel_rows(n); }
 static struct ui_box panel_row(size_t i) { return (struct ui_box){ 0, BAR + HEAD + (int)i * sz.row, UI_W, sz.row }; }
 
@@ -1894,8 +1980,13 @@ static void draw_panel(void)
         draw_pages(panel_page, all);
         return;
     }
+    if (panel == LINE_STYLE) {
+        draw_title("Bottom line", "Personalize", nullptr);
+        for (int i = 0; i < LINES; ++i) draw_line_card(line_card(i), (enum line)i);
+        return;
+    }
     if (panel == ARRANGE) {
-        draw_title("Arrange Home", tab == HOME ? "Home" : "Display", "Reset");
+        draw_title("Arrange Home", tab == HOME ? "Home" : "Personalize", "Reset");
         for (size_t i = 0; layouts[BLOCKS].now[i]; ++i) {
             struct ui_box b = arrange_row(i);
             draw_row(b, UI_GRIP, nullptr, block_names[strchr(block_ids, tolower(layouts[BLOCKS].now[i])) - block_ids], nullptr, nullptr, false);
@@ -1966,7 +2057,8 @@ static void draw_recovery(void)
 static void show(struct ui_box area, bool turned)
 {
     /* The line's words change quietly, beside the page's own refresh. */
-    if (area.y > 0 && area.y + area.h > NAV && !typing()) (void)ui_show(NAVBAR, UI_SETTLE), area.h = NAV - area.y;
+    int top = dock ? DOCK.y : NAV;
+    if (area.y > 0 && area.y + area.h > NAV && !typing()) (void)ui_show((struct ui_box){ 0, top, UI_W, UI_H - top }, UI_SETTLE), area.h = top - area.y;
     (void)ui_show(area, turned || ++refreshes % 6 == 0 ? UI_FLASH : UI_CLEAN);
 }
 
@@ -2234,6 +2326,11 @@ static void on_panel(struct ui_touch t)
         return;
     }
     if (press_back(t)) { panel = NO_PANEL; draw(BELOW); return; }
+    if (panel == LINE_STYLE) {
+        for (int i = 0; i < LINES; ++i)
+            if (press(t, line_card(i))) { set_setting("line", i); apply_settings(); draw(SCREEN); return; }
+        return;
+    }
     if (panel == ARRANGE) {
         struct layout *o = &layouts[BLOCKS];
         bool reset = press_icon(t, DONE);
@@ -2405,7 +2502,7 @@ static void arrange(void) { panel = ARRANGE; panel_page = 0; draw(BELOW); }
 static void on_settings(struct ui_touch t)
 {
     char reply[64];
-    struct entry e[14];
+    struct entry e[18];
     size_t n = settings_entries(e);
     if (settings_page != TOP && press_back(t)) { settings_page = page_up(); draw(BELOW); return; }
     if (settings_page == JOIN_PAGE) { on_join(t); return; }
@@ -2475,6 +2572,15 @@ static void on_settings(struct ui_touch t)
             return;
         case TERMINAL: open_terminal(); if (launching) return; break;
         case HOME_BLOCKS: arrange(); return;
+        case PERSONAL_OPEN: settings_page = PERSONAL_PAGE; break;
+        case LINE_OPEN: panel = LINE_STYLE; break;
+        case RESET_ORDER:
+            for (int o = TAB_ORDER; o <= CONTROLS; ++o) (void)ereaderos_config_set(layouts[o].key, layouts[o].own);
+            layouts_read();
+            break;
+        case LIBRARY_VIEW: grid = !grid; set_setting("library_grid", grid); break;
+        case SHOW_DATE: flip("show_date", 1); draw(SCREEN); return;
+        case SHOW_PERCENT: flip("show_percent", 1); draw(SCREEN); return;
         case REFRESH: draw(SCREEN); return;
         case RESTART: dialog = ASK_RESTART; break;
         case POWER_OFF: dialog = ASK_POWER_OFF; break;
@@ -2626,7 +2732,7 @@ static void drag_sources(struct ui_touch t)
     if (sheet) {
         drag_over(&layouts[CONTROLS], 5, true);
         for (size_t i = 0; i < 5; ++i) drag.box[i] = toggle_box((int)i), drag.place[i] = (uint8_t)i;
-    } else if (!page_back && ui_inside(NAVBAR, t.x, t.y)) {
+    } else if (!page_back && line < STRIP && ui_inside(NAVBAR, t.x, t.y)) {
         drag_over(&layouts[TAB_ORDER], TABS, true);
         for (size_t i = 0; i < TABS; ++i) drag.box[i] = shrink(tab_box((int)i), 24, 12), drag.place[i] = (uint8_t)i;
     } else if (panel == ARRANGE) {
@@ -2680,8 +2786,64 @@ static bool on_drag(struct ui_touch t)
     return true;
 }
 
+/* Takes the reader to a place, to the search, or to the book being read. A hold
+ * on a place is its shortcut: Home clears the screen, Library searches, Apps
+ * opens the terminal, Settings opens Wi-Fi. */
+static void go_to(int slot, bool held)
+{
+    char reply[16];
+    if (slot == THE_BOOK) { if (*current.path) open_path(current.path, current.format, nullptr); return; }
+    enum tab next = slot == SEEK ? LIBRARY_TAB : tab_at(slot - FIRST_PLACE);
+    if (next == LIBRARY_TAB && tab == LIBRARY_TAB) shelf = ALL;
+    tab = next;
+    page = home_top = home_depth = 0;
+    memset(shelves.page, 0, sizeof shelves.page);
+    details = -1;
+    stats_open = dock = false;
+    panel = NO_PANEL;
+    settings_page = TOP;
+    snprintf(folder, sizeof folder, LIBRARY);
+    load();
+    if (held && tab == HOME) { draw(SCREEN); return; }
+    if (slot == SEEK || (held && tab == LIBRARY_TAB)) searching = true, *query = '\0', key_layer = 0, refine();
+    if (held && tab == APPS) { open_terminal(); if (launching) return; }
+    if (held && tab == SETTINGS) settings_page = WIFI_PAGE, wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
+    draw(BELOW);
+}
+
+static void raise_dock(void)
+{
+    dock = true;
+    draw_dock();
+    (void)ui_show(DOCK, UI_CLEAN);
+}
+
+/* The strip and the mascot: press, slide to a place and let go. */
+static bool on_slide(struct ui_touch t)
+{
+    static int under = -1;
+    if (line < STRIP || typing() || t.y < NAV || dialog || sheet || (page_back && !dock)) return false;
+    if (t.gesture == UI_LIFT) { under = -1; return true; }
+    if (t.gesture == UI_DRAG) {
+        if (!dock && t.y - t.to_y > 24) raise_dock();
+        int slot = dock && t.to_y >= DOCK.y - 24 && t.to_y < DOCK.y + DOCK.h + 24 ? slot_at(t.to_x) : -1;
+        if (slot == under || !dock) return true;
+        under = slot;
+        draw_dock();
+        if (slot >= 0) ui_frame(shrink(slot_box(slot, DOCK), 4, 16), 4, RADIUS, 0);
+        (void)ui_show(DOCK, UI_FAST);
+        return true;
+    }
+    if (under < 0) return false;
+    int slot = under;
+    under = -1;
+    go_to(slot, false);
+    return true;
+}
+
 static void on_touch(struct ui_touch t)
 {
+    if (!*recovered && on_slide(t)) return;
     if (on_drag(t)) return;
     if (*recovered) {
         if (press(t, GO_HOME)) { (void)unlink(EREADEROS_RECOVERED); *recovered = '\0'; draw(SCREEN); }
@@ -2698,36 +2860,25 @@ static void on_touch(struct ui_touch t)
         draw(OPEN_SHEET);
         return;
     }
-    /* A tap on a place, or a swipe along the line to the one beside it, from any page. */
-    bool line = !typing() && t.y >= NAV;
-    if (line && *current.path && (t.gesture == UI_UP_SWIPE || press_icon(t, RIBBON))) { open_path(current.path, current.format, nullptr); return; }
-    bool seek = line && !page_back && press_icon(t, SEEK);
-    bool slide = (t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE) && t.y >= NAV;
-    if (!typing() && (seek || slide || (touch && !page_back && ui_inside(NAVBAR, t.x, t.y)))) {
-        int last = tab_place(tab), next = seek ? tab_place(LIBRARY_TAB) : slide ? last + (t.gesture == UI_LEFT_SWIPE ? 1 : -1) : (t.x - SIDE) / TAB;
-        if (next < 0 || (slide && next >= TABS)) return;
-        next = next < TABS ? next : TABS - 1;
-        if (tab_at(next) == LIBRARY_TAB && tab == LIBRARY_TAB) shelf = ALL;
-        tab = tab_at(next);
-        page = home_top = home_depth = 0;
-        memset(shelves.page, 0, sizeof shelves.page);
-        details = -1;
-        stats_open = false;
-        panel = NO_PANEL;
-        settings_page = TOP;
-        snprintf(folder, sizeof folder, LIBRARY);
-        load();
-        /* A hold on a tab is its shortcut: Home clears the screen, Library
-         * searches, Apps opens the terminal, Settings opens Wi-Fi. */
-        if (seek) searching = true, *query = '\0', key_layer = 0, refine();
-        if (t.gesture == UI_HOLD && !seek) {
-            char reply[16];
-            if (tab == HOME) { draw(SCREEN); return; }
-            if (tab == LIBRARY_TAB) searching = true, *query = '\0', key_layer = 0, refine();
-            if (tab == APPS) { open_terminal(); if (launching) return; }
-            if (tab == SETTINGS) settings_page = WIFI_PAGE, wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
-        }
+    /* A tap on the line, or a swipe along it to the place beside this one, from any page. */
+    bool on_line = !typing() && t.y >= NAV, slide = on_line && (t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE);
+    if (dock && touch) {
+        dock = false;
+        if (ui_inside(DOCK, t.x, t.y)) { go_to(slot_at(t.x), false); return; }
         draw(BELOW);
+        return;
+    }
+    if (on_line && t.gesture == UI_UP_SWIPE) { if (line < STRIP) go_to(THE_BOOK, false); else raise_dock(); return; }
+    if (slide) {
+        int next = tab_place(tab) + (t.gesture == UI_LEFT_SWIPE ? 1 : -1);
+        if (next >= 0 && next < TABS) go_to(FIRST_PLACE + next, false);
+        return;
+    }
+    if (on_line && touch && !page_back && line >= STRIP) { raise_dock(); return; }
+    if (on_line && touch && (!page_back || slot_at(t.x) == THE_BOOK)) {
+        int slot = slot_at(t.x);
+        if (slot == SEEK || slot == THE_BOOK) (void)press_icon(t, slot_box(slot, NAVBAR));
+        go_to(slot, t.gesture == UI_HOLD);
         return;
     }
     if (panel) { on_panel(t); return; }
@@ -2778,7 +2929,7 @@ static int next_minute(void)
 }
 
 /* The page that says whether the owner's pictures are ready. */
-static bool picture_page(void) { return tab == SETTINGS && settings_page == SLEEP && !sheet && !panel && !dialog; }
+static bool picture_page(void) { return tab == SETTINGS && settings_page == PERSONAL_PAGE && !sheet && !panel && !dialog; }
 
 /* A list that a new book changes, while nothing covers it. */
 static bool lists_books(void) { return !sheet && !panel && !dialog && details < 0 && !searching && tab != SETTINGS && tab != APPS; }
