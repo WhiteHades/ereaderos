@@ -20,6 +20,8 @@ static const struct ereaderos_device devices[] = {
         .light = "/sys/class/backlight/bl/brightness", .battery = "/sys/class/power_supply/bd71827_bat/",
         .rtc = "bd71827", .udc = "ci_hdrc.0", .wifi_driver = "/sys/bus/platform/drivers/sdhci-esdhc-imx/",
         .wifi_host = "2190000.mmc", .wifi_module = "brcmfmac",
+        /* The handshake in wpa_supplicant, not the chip: its firmware reports a wrong password as a timeout. */
+        .wifi_options = "feature_disable=0x2000",
         /* The stock system's 25 day levels, in the backlight driver's units. */
         .levels = { 0, 20, 45, 95, 177, 250, 395, 496, 572, 756, 873, 944, 1014,
                     1084, 1155, 1225, 1295, 1368, 1441, 1515, 1588, 1662, 1735, 1809, 1882 },

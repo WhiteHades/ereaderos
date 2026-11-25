@@ -135,6 +135,8 @@ static struct network nets[8];
 static size_t net_count;
 static char wifi_ssid[33], wifi_note[80], join_ssid[33], password[64];
 static int wpa_events = -1, forget_id = -1;
+static time_t join_at; /* when a join began, so one that hears nothing says so */
+static bool join_typed; /* the join is of a password just typed, not a saved one */
 static bool join_secured, show_password;
 /* ereaderos-update does the work; its lines arrive through a pipe. */
 static struct {
@@ -921,6 +923,7 @@ static void wifi_join(const char *ssid, const char *pass, bool secured)
     (void)ereaderos_wpa(value, reply, sizeof reply);
     (void)ereaderos_wpa("SAVE_CONFIG", reply, sizeof reply);
     snprintf(wifi_note, sizeof wifi_note, "Joining %s…", ssid);
+    join_at = time(nullptr), join_typed = true;
 }
 
 static void light_text(int level, char out[8])
@@ -2971,7 +2974,9 @@ static void on_settings(struct ui_touch t)
             if (w->id >= 0) {
                 snprintf(command, sizeof command, "SELECT_NETWORK %d", w->id);
                 (void)ereaderos_wpa(command, reply, sizeof reply);
+                snprintf(join_ssid, sizeof join_ssid, "%s", w->ssid);
                 snprintf(wifi_note, sizeof wifi_note, "Joining %s…", w->ssid);
+                join_at = time(nullptr), join_typed = false;
                 break;
             }
             snprintf(join_ssid, sizeof join_ssid, "%s", w->ssid);
@@ -3694,14 +3699,32 @@ int ereaderos_home_main(int, char **)
                 while ((got = recv(wpa_events, event, sizeof event - 1, MSG_DONTWAIT)) > 0) {
                     event[got] = '\0';
                     changed |= strstr(event, "CTRL-EVENT-") != nullptr;
-                    if (strstr(event, "WRONG_KEY")) snprintf(wifi_note, sizeof wifi_note, "Wrong password for %s.", join_ssid);
-                    else if (strstr(event, "CTRL-EVENT-CONNECTED")) *wifi_note = '\0';
+                    /* A join ends in a note that says what happened and what to do; never "Joining" for ever. */
+                    bool joining = !strncmp(wifi_note, "Joining", 7);
+                    const char *id = strstr(event, " id=");
+                    if (strstr(event, "WRONG_KEY")) {
+                        char command[32], reply[16];
+                        if (joining && join_typed && id) { /* a password just typed and wrong is not kept: a tap asks again */
+                            snprintf(command, sizeof command, "REMOVE_NETWORK %d", atoi(id + 4));
+                            (void)ereaderos_wpa(command, reply, sizeof reply), (void)ereaderos_wpa("SAVE_CONFIG", reply, sizeof reply);
+                        }
+                        snprintf(wifi_note, sizeof wifi_note, "Wrong password for %s. Tap it to type it again.", join_ssid);
+                    }
+                    else if (strstr(event, "CTRL-EVENT-CONNECTED")) *wifi_note = '\0', join_at = 0;
+                    else if (joining && strstr(event, "CTRL-EVENT-ASSOC-REJECT"))
+                        snprintf(wifi_note, sizeof wifi_note, "%s turned the Kindle away. Restart the router and try again.", join_ssid);
+                    else if (joining && join_at && time(nullptr) - join_at > 30)
+                        snprintf(wifi_note, sizeof wifi_note, "%s did not answer. Move closer to it and try again.", join_ssid);
+                    changed |= joining && strncmp(wifi_note, "Joining", 7);
                 }
                 if (got == 0 || (got < 0 && errno != EAGAIN)) wifi_forget_events();
                 if (changed) {
                     wifi_refresh();
+                    char was[sizeof status_text];
+                    memcpy(was, status_text, sizeof was);
                     if (tab == SETTINGS && (settings_page == WIFI_PAGE || settings_page == TOP) && !sheet && !dialog && details < 0) draw(BELOW);
-                    else if (!*recovered) draw_status(), show(STATUS, false);
+                    if (!*recovered) draw_status(); /* the top bar's mark follows the network, on every page */
+                    if (!*recovered && strcmp(was, status_text)) show(STATUS, false);
                 }
                 continue;
             }

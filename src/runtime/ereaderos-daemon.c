@@ -305,7 +305,7 @@ static void wifi_power(bool on)
     d.child[WPA].off = d.child[DHCPC].off = !on;
     if (on) {
         if (!powered) (void)ereaderos_write_file(path, device->wifi_host);
-        run((const char *const[]){ "/sbin/modprobe", device->wifi_module, NULL });
+        run((const char *const[]){ "/sbin/modprobe", device->wifi_module, device->wifi_options, NULL }); /* options may be none */
         if (access(WIFI_CONFIG, F_OK))
             (void)ereaderos_write_file(WIFI_CONFIG, "ctrl_interface=/run/wpa_supplicant\nupdate_config=1\n"
                                        "preassoc_mac_addr=1\npmf=1\nsae_pwe=2\n");
