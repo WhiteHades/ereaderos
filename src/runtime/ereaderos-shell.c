@@ -40,7 +40,7 @@
  * about 1.2. Every cover is one 3:4 size in the same four columns on Home and
  * in the Library; the book being read is the one larger cover. Grays are the
  * panel's 16 levels (multiples of 0x11), so nothing dithers. */
-constexpr int M = 48, BAR = 96, NAV = 1280, HEAD = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5, TILE = 144, EDGE = 64,
+constexpr int M = 48, BAR = 96, NAV = 1320, HEAD = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5, TILE = 144, EDGE = 64,
     TAB = UI_W / TABS, LABEL_H = 64, ROW = 120,
     COVER_W = 180, COVER_H = 240, COLUMN = (UI_W - 2 * M - COVER_W) / 3, CAPTION_H = 56, SHELF_H = COVER_H + CAPTION_H,
     RADIUS = 16, CARD_RADIUS = 24, HERO_W = 360, HERO_H = 480, KEYCAP = 112, KEYS_Y = UI_H - 5 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
@@ -57,7 +57,8 @@ static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, U
 
 /* The interface size scales type and rows together; covers and bars keep
  * their place so the layout stays where the reader expects it. */
-static struct { int caption, body, title, headline, display, row; } sz;
+/* Icons come in three sizes: beside words, on their own, and in the bottom bar. */
+static struct { int caption, body, title, headline, display, row, small, icon, large; } sz;
 static const char *const size_names[] = { "Standard", "Large", "Larger" };
 
 /* Book formats as freedesktop MIME types: the shell lists these files and
@@ -522,10 +523,10 @@ static bool night_shown;
 /* Interface size, night mode and the time zone, read from the shared config. */
 static void apply_settings(void)
 {
-    static const int scale[] = { 100, 120, 140 };
+    static const int scale[] = { 100, 120, 140 }, icons[] = { 100, 115, 130 };
     unsigned i = (unsigned)setting("interface_size", 0) % 3;
     sz = (typeof(sz)){ 26 * scale[i] / 100, 32 * scale[i] / 100, 38 * scale[i] / 100, 46 * scale[i] / 100,
-                       56 * scale[i] / 100, ROW * scale[i] / 100 };
+                       56 * scale[i] / 100, ROW * scale[i] / 100, 36 * icons[i] / 100, 46 * icons[i] / 100, 62 * icons[i] / 100 };
     ui_contrast(setting("contrast", 0));
     int offset = zone_minutes();
     char tz[24];
@@ -900,10 +901,10 @@ static void draw_status(void)
     snprintf(status_text, sizeof status_text, "%s %s %d %d", clock, battery, power, *wifi_ssid != '\0');
     ui_fill(STATUS, 255);
     ui_text((struct ui_box){ M, 0, 240, BAR }, clock, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
-    ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, sheet ? UI_UP : UI_DOWN, sz.caption, UI_ICON, UI_CENTER, 0x88, 1);
-    int x = ui_text((struct ui_box){ UI_W - M - 64, 0, 64, BAR }, cell, 56, UI_ICON, UI_RIGHT, 0, 1).x;
+    ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, sheet ? UI_UP : UI_DOWN, sz.small, UI_ICON, UI_CENTER, 0x88, 1);
+    int x = ui_text((struct ui_box){ UI_W - M - 80, 0, 80, BAR }, cell, sz.icon, UI_ICON, UI_RIGHT, 0, 1).x;
     x = ui_text((struct ui_box){ x - 160, 0, 148, BAR }, battery, sz.body, UI_REGULAR, UI_RIGHT, 0, 1).x;
-    if (*wifi_ssid) ui_text((struct ui_box){ x - 72, 0, 56, BAR }, UI_WIFI, sz.body, UI_ICON, UI_RIGHT, 0, 1);
+    if (*wifi_ssid) ui_text((struct ui_box){ x - 96, 0, 80, BAR }, UI_WIFI, sz.icon, UI_ICON, UI_RIGHT, 0, 1);
 }
 
 /* One hairline sets the bar apart, and is dark over the current tab. */
@@ -913,9 +914,9 @@ static void draw_nav(void)
     ui_fill(NAVBAR, 255);
     ui_fill((struct ui_box){ M, NAV, UI_W - 2 * M, 2 }, 0xcc);
     for (int i = 0; i < TABS; ++i) {
-        struct ui_box b = { M + i * (UI_W - 2 * M - TILE) / (TABS - 1), NAV + 28, TILE, 112 };
+        struct ui_box b = { M + i * (UI_W - 2 * M - TILE) / (TABS - 1), NAV + 4, TILE, UI_H - NAV - 4 };
         if (i == tab) ui_fill((struct ui_box){ b.x, NAV, b.w, 4 }, 0);
-        ui_text(b, icons[i], 56, UI_ICON, UI_CENTER, 0, 1);
+        ui_text(b, icons[i], sz.large, UI_ICON, UI_CENTER, 0, 1);
     }
 }
 
@@ -923,7 +924,7 @@ static void draw_nav(void)
 static void draw_title(const char *title, const char *parent)
 {
     if (!parent) { ui_text((struct ui_box){ M, BAR, 560, HEAD }, title, sz.display, UI_REGULAR, UI_LEFT, 0, 1); return; }
-    ui_text((struct ui_box){ M - 12, BAR, 48, HEAD }, UI_BACK, sz.title, UI_ICON, UI_LEFT, 0, 1);
+    ui_text((struct ui_box){ M - 12, BAR, 56, HEAD }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ M + 36, BAR, 300, HEAD }, parent, sz.body, UI_REGULAR, UI_LEFT, 0x33, 1);
     ui_text((struct ui_box){ 320, BAR, UI_W - 640, HEAD }, title, sz.title, UI_BOLD, UI_CENTER, 0, 1);
 }
@@ -936,9 +937,9 @@ static void draw_row(struct ui_box r, const char *icon, const char *book, const 
 {
     int thumb = sz.row - 32, line = sz.body * 3 / 2, small = sz.caption * 3 / 2;
     int x = M, right = r.w - M - (more ? 56 : 0);
-    if (icon) { ui_text((struct ui_box){ M, r.y, 64, r.h }, icon, sz.body + 12, UI_ICON, UI_CENTER, 0x22, 1); x += 96; }
+    if (icon) { ui_text((struct ui_box){ M, r.y, 64, r.h }, icon, sz.icon, UI_ICON, UI_CENTER, 0x22, 1); x += 96; }
     else if (book) { draw_cover((struct ui_box){ M, r.y + 16, thumb * 3 / 4, thumb }, book, ""); x += thumb * 3 / 4 + 32; }
-    if (more) ui_text((struct ui_box){ UI_W - M - 48, r.y, 48, r.h }, UI_NEXT, sz.title, UI_ICON, UI_RIGHT, 0x77, 1);
+    if (more) ui_text((struct ui_box){ UI_W - M - 56, r.y, 56, r.h }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x77, 1);
     if (value && *value) right = ui_text((struct ui_box){ x + 200, r.y, right - x - 200, r.h }, value, sz.body, UI_REGULAR, UI_RIGHT, 0x55, 1).x - 24;
     if (detail && *detail) {
         int top = r.y + (r.h - line - small) / 2;
@@ -960,7 +961,7 @@ static void draw_book_row(struct ui_box r, const struct item *it)
     ui_text((struct ui_box){ x, top + line, w, small }, at(it->detail), sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
     int dx = ui_text((struct ui_box){ x, top + line + small + 8, w, small }, done, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1).w;
     draw_progress((struct ui_box){ x + dx + 24, top + line + small + 8 + small / 2 - 3, w / 2, 6 }, it);
-    ui_text((struct ui_box){ UI_W - M - 48, r.y, 48, r.h }, UI_NEXT, sz.title, UI_ICON, UI_RIGHT, 0x77, 1);
+    ui_text((struct ui_box){ UI_W - M - 56, r.y, 56, r.h }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x77, 1);
     draw_line(r.y + r.h - 2);
 }
 
@@ -969,9 +970,9 @@ static void draw_pages(size_t now, size_t all)
     if (all < 2) return;
     char where[32];
     snprintf(where, sizeof where, "Page %zu of %zu", now + 1, all);
-    ui_text(PREVIOUS, UI_BACK, sz.title, UI_ICON, UI_CENTER, now ? 0 : 0xcc, 1);
+    ui_text(PREVIOUS, UI_BACK, sz.small, UI_ICON, UI_CENTER, now ? 0 : 0xcc, 1);
     ui_text((struct ui_box){ PREVIOUS.x + PREVIOUS.w, NAV - FOOT, NEXT.x - PREVIOUS.x - PREVIOUS.w, FOOT }, where, sz.caption, UI_REGULAR, UI_CENTER, 0x33, 1);
-    ui_text(NEXT, UI_NEXT, sz.title, UI_ICON, UI_CENTER, now + 1 < all ? 0 : 0xcc, 1);
+    ui_text(NEXT, UI_NEXT, sz.small, UI_ICON, UI_CENTER, now + 1 < all ? 0 : 0xcc, 1);
 }
 
 static void draw_pager(void) { if (!searching) draw_pages(page, pages()); }
@@ -998,7 +999,7 @@ static struct ui_box key_face(struct ui_box k) { return (struct ui_box){ k.x + 6
 static void draw_key(struct ui_box k, const char *label, enum ui_font font, bool dark)
 {
     ui_round(key_face(k), 12, dark ? 0x33 : 255);
-    ui_text(k, label, font == UI_ICON ? sz.title : sz.body, font, UI_CENTER, dark ? 255 : 0, 1);
+    ui_text(k, label, font == UI_ICON ? sz.icon : sz.body, font, UI_CENTER, dark ? 255 : 0, 1);
 }
 
 static void draw_keys(const char *enter)
@@ -1028,21 +1029,21 @@ static void draw_library(void)
     if (searching) {
         struct ui_box field = { M, BAR + 24, DONE.x - M - 16, HEAD - 48 };
         ui_round(field, RADIUS, 0xee);
-        ui_text((struct ui_box){ field.x + 24, field.y, 48, field.h }, UI_SEARCH, sz.body, UI_ICON, UI_LEFT, 0x55, 1);
+        ui_text((struct ui_box){ field.x + 24, field.y, 56, field.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
         ui_text((struct ui_box){ field.x + 88, field.y, field.w - 112, field.h }, *query ? query : "Search books",
                 sz.body, UI_REGULAR, UI_LEFT, *query ? 0 : 0x77, 1);
         ui_text(DONE, "Done", sz.body, UI_BOLD, UI_CENTER, 0, 1);
     } else {
         static const char *const orders[] = { "Recent", "Title", "Author" };
         draw_title("Library", nullptr);
-        ui_text(VIEW, grid ? UI_LIST : UI_APPS, sz.title + 4, UI_ICON, UI_CENTER, 0, 1);
+        ui_text(VIEW, grid ? UI_LIST : UI_APPS, sz.icon, UI_ICON, UI_CENTER, 0, 1);
         ui_round(FIELD, RADIUS, 0xee);
-        ui_text((struct ui_box){ FIELD.x + 24, FIELD.y, 48, FIELD.h }, UI_SEARCH, sz.body, UI_ICON, UI_LEFT, 0x55, 1);
+        ui_text((struct ui_box){ FIELD.x + 24, FIELD.y, 56, FIELD.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
         ui_text((struct ui_box){ FIELD.x + 88, FIELD.y, FIELD.w - 112, FIELD.h }, "Search books", sz.body, UI_REGULAR, UI_LEFT, 0x77, 1);
         int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M - 56, FILTER.h }, shelf_label(), sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
-        ui_text((struct ui_box){ M + w + 12, FILTER.y, 40, FILTER.h }, UI_DOWN, sz.body, UI_ICON, UI_LEFT, 0, 1);
+        ui_text((struct ui_box){ M + w + 12, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
         ui_text((struct ui_box){ SORT.x, SORT.y, SORT.w - M - 52, SORT.h }, orders[order], sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
-        ui_text((struct ui_box){ UI_W - M - 40, SORT.y, 40, SORT.h }, UI_DOWN, sz.body, UI_ICON, UI_RIGHT, 0, 1);
+        ui_text((struct ui_box){ UI_W - M - 56, SORT.y, 56, SORT.h }, UI_DOWN, sz.small, UI_ICON, UI_RIGHT, 0, 1);
     }
     size_t first = page * per_page();
     for (size_t i = first; i < list.shown && i < first + per_page(); ++i) {
@@ -1074,7 +1075,7 @@ static void draw_files(void)
         p = next ? next : p + n + 1;
     }
     bool nested = strcmp(folder, LIBRARY) != 0;
-    if (nested) ui_text((struct ui_box){ M - 12, UP.y, 48, UP.h }, UI_BACK, sz.body, UI_ICON, UI_LEFT, 0x33, 1);
+    if (nested) ui_text((struct ui_box){ M - 12, UP.y, 56, UP.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0x33, 1);
     ui_text((struct ui_box){ nested ? M + 36 : M, UP.y, UI_W - 2 * M - 36, UP.h }, trail, sz.body, UI_REGULAR, UI_LEFT, 0x33, 1);
     size_t first = page * per_page();
     for (size_t i = first; i < list.shown && i < first + per_page(); ++i) {
@@ -1128,7 +1129,7 @@ static void draw_today(void)
     snprintf(line, sizeof line, "%s today", today);
     int x = ui_text((struct ui_box){ UI_W / 2 - 64, BAR, UI_W / 2 + 20 - M, HEAD }, line, sz.body, UI_REGULAR, UI_RIGHT, 0x33, 1).x;
     today_box = (struct ui_box){ x - 16, BAR + 24, UI_W - M + 16 - x, HEAD - 48 };
-    ui_text((struct ui_box){ UI_W - M - 36, BAR, 36, HEAD }, UI_NEXT, sz.body, UI_ICON, UI_RIGHT, 0x33, 1);
+    ui_text((struct ui_box){ UI_W - M - 56, BAR, 56, HEAD }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x33, 1);
 }
 
 /* The Reading page: today large, the last seven days as bars, the totals,
@@ -1199,12 +1200,12 @@ static void draw_home(void)
     ui_text((struct ui_box){ x, title.y + title.h + 12, w, sz.body * 3 / 2 }, at(b->detail), sz.body, UI_REGULAR, UI_LEFT, 0x55, 1);
     int cx = ui_text((struct ui_box){ x, bottom - 72, w - 48, 72 }, opened(b) && !b->finished ? "Continue reading" : "Open book",
                      sz.body, UI_REGULAR, UI_LEFT, 0x22, 1).w;
-    ui_text((struct ui_box){ x + cx + 12, bottom - 72, 40, 72 }, UI_NEXT, sz.body, UI_ICON, UI_LEFT, 0x22, 1);
+    ui_text((struct ui_box){ x + cx + 12, bottom - 72, 56, 72 }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0x22, 1);
     draw_progress((struct ui_box){ x, bottom - 112, w * 3 / 4, 8 }, b);
     ui_text((struct ui_box){ x, bottom - 124 - sz.caption * 3 / 2, w, sz.caption * 3 / 2 }, done, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1);
     if (!n) return;
     int lw = ui_text((struct ui_box){ M, SHELF_Y, w, LABEL_H }, "Recent books", sz.title, UI_REGULAR, UI_LEFT, 0, 1).w;
-    ui_text((struct ui_box){ M + lw + 12, SHELF_Y, 40, LABEL_H }, UI_NEXT, sz.body, UI_ICON, UI_LEFT, 0x22, 1);
+    ui_text((struct ui_box){ M + lw + 12, SHELF_Y, 56, LABEL_H }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0x22, 1);
     recent_box = (struct ui_box){ M - 16, SHELF_Y - 8, lw + 80, LABEL_H + 8 };
     if (recent_page >= pages) recent_page = 0;
     for (size_t i = recent_page * SHELF; i < n && i < (recent_page + 1) * SHELF; ++i) draw_book(cover_box(SHELF_Y + LABEL_H + 8, i % SHELF), &list.items[books[i]]);
@@ -1614,7 +1615,7 @@ static void draw_settings(void)
             struct ui_box text = b; /* the lock stands in its own column */
             if (nets[e[i].arg].secured) text.w -= 64;
             draw_row(text, nullptr, nullptr, e[i].name, nullptr, e[i].value, false);
-            if (nets[e[i].arg].secured) ui_text((struct ui_box){ UI_W - M - 48, b.y, 48, b.h }, UI_LOCK, sz.body, UI_ICON, UI_RIGHT, 0x55, 1);
+            if (nets[e[i].arg].secured) ui_text((struct ui_box){ UI_W - M - 56, b.y, 56, b.h }, UI_LOCK, sz.small, UI_ICON, UI_RIGHT, 0x55, 1);
             continue;
         }
         if (e[i].act != SECTION) { draw_row(b, nullptr, nullptr, e[i].name, nullptr, e[i].value, e[i].act > INFO); continue; }
@@ -1638,8 +1639,8 @@ static void draw_sheet(void)
     if (!setting("idle_minutes", 10)) snprintf(names[2], sizeof names[2], "No sleep");
     ui_fill(SHEET, 255);
     ui_fill((struct ui_box){ 0, SHEET.y + SHEET.h - 2, UI_W, 2 }, 0x99);
-    ui_text(DIMMER, UI_SUN_DIM, sz.title, UI_ICON, UI_CENTER, 0x33, 1);
-    ui_text(BRIGHTER, UI_SUN, sz.title + 8, UI_ICON, UI_CENTER, 0, 1);
+    ui_text(DIMMER, UI_SUN_DIM, sz.icon, UI_ICON, UI_CENTER, 0x33, 1);
+    ui_text(BRIGHTER, UI_SUN, sz.icon, UI_ICON, UI_CENTER, 0, 1);
     ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, SLIDER.w - 48, 8 }, 4, 0xcc);
     ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, knob - SLIDER.x - 24 + 4, 8 }, 4, 0);
     ui_round((struct ui_box){ knob - 22, mid - 22, 44, 44 }, 22, 0);
@@ -1649,7 +1650,7 @@ static void draw_sheet(void)
         bool on = (i == 0 && wifi_on()) || (i == 1 && night_shown);
         ui_round(f, f.w / 2, on ? 0 : 0xcc);
         if (!on) ui_round((struct ui_box){ f.x + 2, f.y + 2, f.w - 4, f.h - 4 }, f.w / 2 - 2, 255);
-        ui_text(f, icons[i], 44, UI_ICON, UI_CENTER, on ? 255 : 0, 1);
+        ui_text(f, icons[i], sz.icon, UI_ICON, UI_CENTER, on ? 255 : 0, 1);
         ui_text((struct ui_box){ b.x, f.y + f.h + 8, b.w, 48 }, names[i], sz.caption, UI_REGULAR, UI_CENTER, 0x22, 1);
     }
     ui_round((struct ui_box){ UI_W / 2 - 40, HANDLE.y + 20, 80, 8 }, 4, 0xaa);
@@ -1711,7 +1712,7 @@ static void draw_panel(void)
         struct ui_box text = b;
         if (on) text.w -= 72;
         draw_row(text, nullptr, nullptr, last ? "New collection" : collection ? collections_name(i - fixed) : shelf_names[i], nullptr, shelves ? count : nullptr, last);
-        if (on) ui_text((struct ui_box){ UI_W - M - 48, b.y, 48, b.h }, UI_CHECK, sz.title, UI_ICON, UI_RIGHT, 0, 1);
+        if (on) ui_text((struct ui_box){ UI_W - M - 72, b.y, 72, b.h }, UI_CHECK, sz.icon, UI_ICON, UI_RIGHT, 0, 1);
     }
     draw_pages(panel_page, panel_pages(n));
 }
@@ -1915,7 +1916,7 @@ static bool go_back(void)
     struct ui_box cue = { 0, UI_H / 2 - 56, 72, 112 };
     ui_round((struct ui_box){ 0, cue.y, 72, cue.h }, RADIUS, 0);
     ui_fill((struct ui_box){ 0, cue.y, RADIUS, cue.h }, 0);
-    ui_text((struct ui_box){ 8, cue.y, 56, cue.h }, UI_BACK, sz.title, UI_ICON, UI_CENTER, 255, 1);
+    ui_text((struct ui_box){ 8, cue.y, 56, cue.h }, UI_BACK, sz.small, UI_ICON, UI_CENTER, 255, 1);
     (void)ui_show(cue, UI_FAST);
     if (dialog == ASK_RECEIVE) answer_receive(false);
     if (dialog) dialog = NO_DIALOG;
@@ -2572,7 +2573,7 @@ int ereaderos_notice(const char *text)
         for (size_t y = 0; !up && y < (size_t)box.h; ++y) memcpy(under + y * box.w, pixels + y * stride, (size_t)box.w);
         ui_round(box, RADIUS, 0);
         ui_round((struct ui_box){ box.x + 3, box.y + 3, box.w - 6, box.h - 6 }, RADIUS - 3, 255);
-        ui_text((struct ui_box){ box.x + 24, box.y, 72, box.h }, UI_BATTERY_0, 56, UI_ICON, UI_CENTER, 0, 1);
+        ui_text((struct ui_box){ box.x + 24, box.y, 72, box.h }, UI_BATTERY_0, sz.large, UI_ICON, UI_CENTER, 0, 1);
         ui_text((struct ui_box){ box.x + 120, box.y, box.w - 144, box.h }, text, sz.body, UI_REGULAR, UI_LEFT, 0, 1);
         for (size_t y = 0; y < (size_t)box.h; ++y) memcpy(shown + y * box.w, pixels + y * stride, (size_t)box.w);
     } else {
