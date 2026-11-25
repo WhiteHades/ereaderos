@@ -269,7 +269,7 @@ static void run(const char *const argv[])
 static void wpa_attach(void)
 {
     char reply[16];
-    if (d.wpa < 0 && (d.wpa = ereaderos_wpa_open("events")) >= 0 &&
+    if (d.wpa < 0 && (d.wpa = ereaderos_wpa_open()) >= 0 &&
         (send(d.wpa, "ATTACH", 6, 0) != 6 || recv(d.wpa, reply, sizeof reply, 0) < 2)) { close(d.wpa); d.wpa = -1; }
     if (d.wpa >= 0) watch(d.wpa, TAG_WPA);
     else if (d.wifi) arm(d.attach, 1000, 0);

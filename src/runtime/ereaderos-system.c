@@ -435,32 +435,27 @@ int ereaderos_request(const char *request, char *reply, size_t size)
     return 0;
 }
 
-int ereaderos_wpa_open(const char *tag)
+/* The local end is an address the kernel picks (autobind): no file to leave behind when a process ends. */
+int ereaderos_wpa_open(void)
 {
     int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     struct sockaddr_un local = { .sun_family = AF_UNIX }, peer = { .sun_family = AF_UNIX };
-    snprintf(local.sun_path, sizeof local.sun_path, EREADEROS_RUN "/wpa-%s-%d", tag, getpid());
     memcpy(peer.sun_path, EREADEROS_WPA, sizeof EREADEROS_WPA);
-    (void)unlink(local.sun_path);
-    if (fd >= 0 && !bind(fd, (struct sockaddr *)&local, sizeof local) && !connect(fd, (struct sockaddr *)&peer, sizeof peer))
+    if (fd >= 0 && !bind(fd, (struct sockaddr *)&local, sizeof local.sun_family) && !connect(fd, (struct sockaddr *)&peer, sizeof peer))
         return fd;
     if (fd >= 0) close(fd);
-    (void)unlink(local.sun_path);
     return -1;
 }
 
 ssize_t ereaderos_wpa(const char *command, char *reply, size_t size)
 {
-    int fd = ereaderos_wpa_open("cmd");
+    int fd = ereaderos_wpa_open();
     if (fd < 0) return -1;
     struct timeval limit = { 10, 0 };
     (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     ssize_t n = -1;
     if (send(fd, command, strlen(command), 0) >= 0)
         while ((n = recv(fd, reply, size - 1, 0)) > 0 && reply[0] == '<') {}
-    struct sockaddr_un local;
-    socklen_t length = sizeof local;
-    if (!getsockname(fd, (struct sockaddr *)&local, &length)) (void)unlink(local.sun_path);
     close(fd);
     if (n < 0) return -1;
     reply[n] = '\0';
