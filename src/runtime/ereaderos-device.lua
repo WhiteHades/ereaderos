@@ -201,35 +201,54 @@ function M.prewarm()
 end
 
 -- The hidden book is ready: out of the daemon's sleep and wake, reading time paused, stopped until resumed.
+-- Without the wake pipe nobody could resume it, so it ends and the first tap starts a reader afresh.
 function M.park()
     local c = C()
+    if not M.wake_writer then return require("ui/uimanager"):quit(0) end
     c.setpgid(0, 0)
     require("ui/uimanager"):broadcastEvent(require("ui/event"):new("ReadingPaused"))
     c.kill(c.getpid(), 19)
 end
 
+-- The book's settings and the global ones, flushed once; nil when storage refused them.
+local function save(ui)
+    if ui and ui.saveSettings then return ui:saveSettings() end
+    return not G_reader_settings or G_reader_settings:flush()
+end
+
 function M.leave(menu)
     local UIManager, Event = require("ui/uimanager"), require("ui/event")
     M.leaving = true
-    if os.getenv("EREADEROS_WARM") ~= "1" then return menu:exitOrRestart(function() UIManager:quit(88) end) end
+    -- Kept warm only with a way back in: the wake pipe. Otherwise KOReader closes, saving, as it always did.
+    if os.getenv("EREADEROS_WARM") ~= "1" or not M.wake_writer then return menu:exitOrRestart(function() UIManager:quit(88) end) end
     if menu.onCloseReaderMenu then menu:onCloseReaderMenu() elseif menu.onCloseFileManagerMenu then menu:onCloseFileManagerMenu() end
     M.hold(UIManager)
     UIManager:nextTick(function()
         local c, ui = C(), menu.ui
         local mine = c.getpid()
-        c.setpgid(0, 0)
         UIManager:forceRePaint() -- the closed menu off the page, which the shell keeps
         M.away = true -- from here no touch is read and nothing is drawn
+        c.setpgid(0, 0) -- only now out of the daemon's sleep and wake: the last frame was in its group
         local page = io.open("/run/ereaderos/page", "w") -- the book on screen, whose page the shell keeps
         if page then page:write(ui and ui.document and ui.document.file or "") page:close() end
         local f = io.open("/run/ereaderos/left", "w")
-        if not f then M.away = false return UIManager:quit(88) end -- no way to say it: close as before
+        if not f then -- no way to say it: close, saving, as before
+            M.away = false
+            c.setpgid(0, c.getpgid(c.getppid()))
+            return menu:exitOrRestart(function() UIManager:quit(88) end)
+        end
         c.setpriority(0, 0, 19) -- the shell draws Home first
         f:write(tostring(mine)) f:close()
         UIManager:broadcastEvent(Event:new("ReadingPaused"))
-        if ui and ui.saveSettings then ui:saveSettings() -- the book's settings and the global ones, flushed once
-        elseif G_reader_settings then G_reader_settings:flush() end
-        c.kill(mine, 19) -- SIGSTOP: it goes on from here when the shell resumes it
+        -- Saved before it stops; storage that refuses is asked again every 2 s, five times. Whatever happens
+        -- the position stays in this process, and a close saves it again.
+        local function settle(tries)
+            if not save(ui) and tries > 0 then return UIManager:scheduleIn(2, function() settle(tries - 1) end) end
+            local done = io.open("/run/ereaderos/saved.new", "w") -- Home reads the progress again
+            if done then done:close() os.rename("/run/ereaderos/saved.new", "/run/ereaderos/saved") end
+            c.kill(mine, 19) -- SIGSTOP: it goes on from here when the shell resumes it
+        end
+        settle(5)
     end)
 end
 
@@ -238,6 +257,10 @@ function M.resumed()
     local c, UIManager, Event = C(), require("ui/uimanager"), require("ui/event")
     c.setpgid(0, c.getpgid(c.getppid()))
     c.setpriority(0, 0, 0)
+    rawset(_G, "EREADEROS_SHOWN", true) -- the screen is this reader's now (patch 0018)
+    -- Home set the panel's inversion as it wanted it; night mode puts it back before anything is drawn.
+    local screen = require("device").screen
+    if screen.night_mode then screen:setHWNightmode(true) end
     local function take(path) local f = io.open(path) local text = f and f:read("*a") or "" if f then f:close() os.remove(path) end return text end
     local want, shown = take("/run/ereaderos/open"), take("/run/ereaderos/shown")
     M.leaving, M.away = false, want == ":close" -- one that closes stays out of sight

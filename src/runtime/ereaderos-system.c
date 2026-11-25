@@ -252,21 +252,54 @@ int ereaderos_touch_open(int flags)
  * open book at no processor cost, and the next opening of the same program resumes it with the book asked
  * for. One warm app at most: another program, a helper that changes the books, a restart of the shell or
  * a power-down ends it, and the kernel may take it back when memory runs short. */
-static struct { pid_t pid; bool stopped; char exec[256], file[4096]; } warm; /* file: the book opened hidden */
+/* The warm app: its pid and start time (together an identity no later process can take), whether its
+ * stop was seen, its program, and the book it opened hidden, if it did. EREADEROS_WARM holds "pid start". */
+static struct { pid_t pid; unsigned long long since; bool stopped; char exec[256], file[4096]; } warm;
 
-static void wake(void);
+/* A process's state letter and start time (field 22 of its stat); 0 when it is gone. */
+static char process(pid_t pid, unsigned long long *since)
+{
+    char path[32], stat[512], *at;
+    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
+    if (pid <= 1 || ereaderos_read_file(path, stat, sizeof stat) <= 0 || !(at = strrchr(stat, ')')) || at[1] != ' ') return 0;
+    char *field = at + 2; /* the state, field 3 */
+    for (int n = 3; n < 22 && field; ++n) field = strchr(field, ' '), field = field ? field + 1 : nullptr;
+    *since = field ? strtoull(field, nullptr, 10) : 0;
+    return at[2];
+}
+
+static void warm_keep(pid_t pid, const char *exec, const char *file)
+{
+    char text[48];
+    warm = (typeof(warm)){ .pid = pid };
+    (void)process(pid, &warm.since);
+    snprintf(warm.exec, sizeof warm.exec, "%s", exec);
+    snprintf(warm.file, sizeof warm.file, "%s", file);
+    snprintf(text, sizeof text, "%d %llu", (int)pid, warm.since);
+    (void)ereaderos_write_file(EREADEROS_WARM, text);
+}
+
+/* Ended by force: reaped within 2 s, else later by the shell's reaper (it may hang in storage). */
+static void reap_killed(pid_t pid)
+{
+    struct timespec pause = { 0, 10000000 };
+    kill(pid, SIGKILL);
+    for (int waited = 0; waited < 200 && waitpid(pid, NULL, WNOHANG) == 0; ++waited) nanosleep(&pause, NULL);
+}
 
 /* The warm app done leaving or opening hidden: true once it stopped itself, false when it is gone. A stop is
- * reported once. One that has not stopped within 20 s (a hidden dialog, a fault) is ended: nobody waits on it. */
+ * reported once. One that has not stopped within 20 s (a hidden dialog, a fault) is ended: nobody waits on it.
+ * Only this process's own warm app is looked at; the marker of another's is left for ereaderos_warm_end. */
 static bool warm_ready(void)
 {
     struct timespec pause = { 0, 10000000 };
     int status;
+    if (!warm.pid) return false;
     for (int waited = 0; warm.pid && !warm.stopped; ++waited) {
         pid_t got = waitpid(warm.pid, &status, WUNTRACED | WNOHANG);
         if (got == warm.pid) { if (WIFSTOPPED(status)) warm.stopped = true; else warm.pid = 0; }
         else if (got < 0 && errno != EINTR) warm.pid = 0;
-        else if (waited == 2000) kill(warm.pid, SIGKILL), (void)waitpid(warm.pid, NULL, 0), warm.pid = 0;
+        else if (waited == 2000) reap_killed(warm.pid), warm.pid = 0;
         else nanosleep(&pause, NULL);
     }
     if (warm.pid && waitpid(warm.pid, &status, WNOHANG) == warm.pid) warm.pid = 0; /* taken back */
@@ -274,46 +307,45 @@ static bool warm_ready(void)
     return warm.pid != 0;
 }
 
-/* The state letter of a process, or 0 when it is gone. */
-static char state_of(pid_t pid)
-{
-    char path[32], stat[256], *state;
-    snprintf(path, sizeof path, "/proc/%d/stat", (int)pid);
-    return pid > 1 && ereaderos_read_file(path, stat, sizeof stat) > 0 && (state = strrchr(stat, ')')) && state[1] == ' ' ? state[2] : 0;
-}
-
-/* Only a warm app, stopped, is ended: a pid left by another shell may have been given to something else,
- * so that one is given a second to finish leaving. It is asked to close, so it saves what only closing
- * saves (KOReader's layout of the book, which makes the next opening fast); after 3 s it is ended by force. */
-void ereaderos_warm_end(void)
-{
-    struct timespec pause = { 0, 50000000 };
-    char text[16];
-    bool mine = warm_ready();
-    pid_t pid = mine ? warm.pid : ereaderos_read_file(EREADEROS_WARM, text, sizeof text) > 0 ? atoi(text) : 0;
-    for (int waited = 0; !mine && pid && state_of(pid) && state_of(pid) != 'T' && waited < 20; ++waited) nanosleep(&pause, NULL);
-    if (pid && state_of(pid) == 'T') {
-        (void)ereaderos_write_file(EREADEROS_OPEN, ":close");
-        wake();
-        kill(pid, SIGCONT);
-        for (int waited = 0; waited < 60; ++waited) {
-            if (mine ? waitpid(pid, NULL, WNOHANG) == pid : kill(pid, 0) < 0) { pid = 0; break; }
-            nanosleep(&pause, NULL);
-        }
-        if (pid) kill(pid, SIGKILL), (void)(mine && waitpid(pid, NULL, 0));
-    }
-    warm.pid = 0;
-    (void)unlink(EREADEROS_WARM);
-}
-
 /* Tells a resumed app to look at EREADEROS_OPEN: a press of F6 into EREADEROS_WAKE, a pipe the app reads
- * as one more input device, so it works on every Kindle whatever keys its touch panel declares. */
-static void wake(void)
+ * as one more input device, so it works on every Kindle whatever keys its touch panel declares. False when
+ * nobody reads the pipe: that app cannot be resumed. */
+static bool wake(void)
 {
     int fd = open(EREADEROS_WAKE, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     struct input_event e[] = { { .type = EV_KEY, .code = KEY_F6, .value = 1 }, { .type = EV_SYN, .code = SYN_REPORT },
                                { .type = EV_KEY, .code = KEY_F6, .value = 0 }, { .type = EV_SYN, .code = SYN_REPORT } };
-    if (fd >= 0) (void)!write(fd, e, sizeof e), close(fd);
+    bool told = fd >= 0 && write(fd, e, sizeof e) == (ssize_t)sizeof e;
+    if (fd >= 0) close(fd);
+    return told;
+}
+
+/* Only a warm app, stopped, is ended: a pid left by another shell is ended only while it names the same
+ * process, and is given a second to finish leaving. It is asked to close, so it saves what only closing
+ * saves (KOReader's layout of the book, which makes the next opening fast); after 3 s it is ended by force. */
+void ereaderos_warm_end(void)
+{
+    struct timespec pause = { 0, 50000000 };
+    char text[48];
+    unsigned long long since = 0, now = 0;
+    bool mine = warm_ready();
+    pid_t pid = mine ? warm.pid : 0;
+    if (mine) since = warm.since;
+    else if (ereaderos_read_file(EREADEROS_WARM, text, sizeof text) <= 0 || sscanf(text, "%d %llu", &pid, &since) != 2) pid = 0;
+    for (int waited = 0; !mine && pid && process(pid, &now) && process(pid, &now) != 'T' && waited < 20; ++waited) nanosleep(&pause, NULL);
+    if (pid && process(pid, &now) == 'T' && now == since) {
+        (void)ereaderos_write_file(EREADEROS_OPEN, ":close");
+        bool told = wake();
+        kill(pid, SIGCONT);
+        for (int waited = 0; told && waited < 60; ++waited) {
+            if (mine ? waitpid(pid, NULL, WNOHANG) == pid : kill(pid, 0) < 0) { pid = 0; break; }
+            nanosleep(&pause, NULL);
+        }
+        if (pid && mine) reap_killed(pid);
+        else if (pid) kill(pid, SIGKILL);
+    }
+    warm.pid = 0;
+    (void)unlink(EREADEROS_WARM);
 }
 
 static int wait_app(pid_t pid, const char *exec);
@@ -351,41 +383,46 @@ static int run(char *const argv[], bool warmable)
  * nothing, and once the book is ready it stops itself as a warm app does. The first opening resumes it. */
 void ereaderos_app_prewarm(char *const argv[], const char *file)
 {
-    char text[16];
     if (warm.pid) return;
     pid_t pid = spawn(argv, true, true);
-    if (pid <= 0) return;
-    warm = (typeof(warm)){ .pid = pid };
-    snprintf(warm.exec, sizeof warm.exec, "%s", argv[0]);
-    snprintf(warm.file, sizeof warm.file, "%s", file);
-    snprintf(text, sizeof text, "%d", (int)pid);
-    (void)ereaderos_write_file(EREADEROS_WARM, text);
+    if (pid > 0) warm_keep(pid, argv[0], file);
 }
 
-/* Until the app ends (its pidfd) or says it left for Home (EREADEROS_LEFT written: an inotify wake). */
+/* The app said it left for Home: it saves and stops itself next, out of the shell's way. */
+static bool left_home(pid_t pid, const char *exec)
+{
+    char left[16];
+    if (ereaderos_read_file(EREADEROS_LEFT, left, sizeof left) <= 0 || atoi(left) != pid) return false;
+    (void)unlink(EREADEROS_LEFT);
+    warm_keep(pid, exec, "");
+    return true;
+}
+
+/* Until the app ends (its pidfd) or says it left for Home (EREADEROS_LEFT written: an inotify wake). The
+ * marker is read once the watch is armed, so one written before is not missed; without a watch, every
+ * 100 ms; without a pidfd, waitpid decides. */
 static int wait_app(pid_t pid, const char *exec)
 {
     int status, ended = (int)syscall(434 /* pidfd_open */, pid, 0), told = inotify_init1(IN_CLOEXEC);
-    char left[16];
     if (told >= 0 && inotify_add_watch(told, EREADEROS_RUN, IN_CLOSE_WRITE) < 0) close(told), told = -1;
-    while (ended >= 0 && told >= 0) {
+    for (bool gone = false; !gone;) {
+        if (left_home(pid, exec)) {
+            if (ended >= 0) close(ended);
+            if (told >= 0) close(told);
+            return 88; /* Home */
+        }
         struct pollfd p[] = { { ended, POLLIN, 0 }, { told, POLLIN, 0 } };
-        if (poll(p, 2, -1) < 0 || p[0].revents) { if (p[0].revents || errno != EINTR) break; continue; }
-        alignas(struct inotify_event) char events[512];
-        (void)!read(told, events, sizeof events);
-        if (ereaderos_read_file(EREADEROS_LEFT, left, sizeof left) <= 0 || atoi(left) != pid) continue;
-        (void)unlink(EREADEROS_LEFT);
-        warm = (typeof(warm)){ .pid = pid };
-        snprintf(warm.exec, sizeof warm.exec, "%s", exec);
-        snprintf(left, sizeof left, "%d", (int)pid);
-        (void)ereaderos_write_file(EREADEROS_WARM, left);
-        close(ended), close(told);
-        return 88; /* Home */
+        int ready = poll(p, 2, told >= 0 && ended >= 0 ? -1 : 100);
+        if (ready < 0 && errno != EINTR) break;
+        if (ready > 0 && p[1].revents) { alignas(struct inotify_event) char events[512]; (void)!read(told, events, sizeof events); }
+        gone = p[0].revents || (ended < 0 && waitpid(pid, &status, WNOHANG) == pid);
+        if (gone && ended < 0) goto done;
     }
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) { status = 125 << 8; break; }
+done:
     if (ended >= 0) close(ended);
     if (told >= 0) close(told);
-    while (waitpid(pid, &status, 0) < 0)
-        if (errno != EINTR) return 125;
     return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
@@ -396,25 +433,25 @@ int ereaderos_app_run(char *const argv[])
     return run(argv, false);
 }
 
-/* An app opened by the reader: the warm one when it is the same program, else a new one. 85 asks for a restart. */
+/* An app opened by the reader: the warm one when it is the same program and a book is asked for, else a new
+ * one (without a book the app opens as it is set to, not on the page it left). 85 asks for a restart. */
 int ereaderos_app_open(char *const argv[], const char *file)
 {
     int status;
     if (warm.pid && !warm.stopped && *warm.file && file && strcmp(file, warm.file)) /* another book: the hidden opening is not worth its wait */
-        kill(warm.pid, SIGKILL), (void)waitpid(warm.pid, NULL, 0), warm.pid = 0;
+        reap_killed(warm.pid), warm.pid = 0, (void)unlink(EREADEROS_WARM);
     if (warm.pid && !warm.stopped) (void)setpriority(PRIO_PROCESS, (id_t)warm.pid, 0); /* still opening hidden: it is awaited now */
-    if (warm_ready() && strcmp(warm.exec, argv[0])) ereaderos_warm_end();
-    if (!warm.pid) {
-        while ((status = run(argv, true)) == 85) {}
-        return status;
-    }
+    if (warm_ready() && (strcmp(warm.exec, argv[0]) || !file || !*file)) ereaderos_warm_end();
     pid_t pid = warm.pid;
-    warm.pid = 0;
-    (void)unlink(EREADEROS_WARM);
-    (void)ereaderos_write_file(EREADEROS_OPEN, file ? file : "");
-    wake();
-    kill(pid, SIGCONT);
-    while ((status = wait_app(pid, argv[0])) == 85) status = run(argv, true);
+    if (pid) {
+        warm.pid = 0;
+        (void)unlink(EREADEROS_WARM);
+        (void)ereaderos_write_file(EREADEROS_OPEN, file);
+        if (wake()) kill(pid, SIGCONT);
+        else reap_killed(pid), pid = 0; /* it cannot hear: a fresh start instead */
+    }
+    status = pid ? wait_app(pid, argv[0]) : run(argv, true);
+    while (status == 85) status = run(argv, true);
     return status;
 }
 

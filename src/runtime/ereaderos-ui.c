@@ -246,7 +246,10 @@ bool ui_show_aside(const uint8_t *image, enum ui_wave wave)
 {
     if (mapped < 2 * stride * UI_H) return false;
     memcpy(px + stride * UI_H, image, stride * UI_H);
-    return pan(UI_H) && ui_show((struct ui_box){ 0, 0, UI_W, UI_H }, wave) >= 0;
+    if (!pan(UI_H)) return false;
+    if (ui_show((struct ui_box){ 0, 0, UI_W, UI_H }, wave) >= 0) return true;
+    (void)pan(0); /* the panel refused it: back where everything else draws */
+    return false;
 }
 
 void ui_show_back(void) { (void)pan(0); }

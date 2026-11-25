@@ -1,0 +1,26 @@
+--- a/koreader/ffi/framebuffer_linux.lua
++++ b/koreader/ffi/framebuffer_linux.lua
+@@ -151,7 +151,13 @@
+     end
+ 
+     self.screen_size = self:getRawSize()
+-    self.bb:fill(BB.COLOR_WHITE)
++    -- ereaderOS: a reader opened hidden leaves the screen to the shell until it is shown.
++    if not framebuffer.ereaderosHidden() then self.bb:fill(BB.COLOR_WHITE) end
++end
++
++-- ereaderOS opens the book being read in a hidden reader (EREADEROS_PREWARM) until its hook marks it shown.
++function framebuffer.ereaderosHidden()
++    return os.getenv("EREADEROS_PREWARM") == "1" and not rawget(_G, "EREADEROS_SHOWN")
+ end
+ 
+ 
+@@ -173,6 +179,8 @@
+     end
+ 
+     local vinfo = self._vinfo
++    -- ereaderOS: the shell owns the panel's inversion while this reader is hidden; it is applied when shown.
++    if framebuffer.ereaderosHidden() then return end
+     -- Just flip the grayscale flag.
+     -- This shouldn't affect *anything* (layout-wise), which is why we don't touch the mmap or anything else, really.
+     vinfo.grayscale = toggle and GRAYSCALE_8BIT_INVERTED or GRAYSCALE_8BIT
