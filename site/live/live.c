@@ -272,6 +272,7 @@ int EXPORT(live_touch)(int kind, int x, int y, double ms)
     struct input_event e[] = { { t, EV_ABS, ABS_MT_POSITION_X, x }, { t, EV_ABS, ABS_MT_POSITION_Y, y },
                                { t, EV_ABS, ABS_MT_TRACKING_ID, kind ? -1 : 1 }, { t, EV_SYN, kind == 3 ? SYN_DROPPED : SYN_REPORT, 0 } };
     struct ui_touch touched;
+    grab_input();
     for (int i = 0; i < 4; ++i) if ((i != 2 || kind != 1) && ui_input_feed(&e[i], &touched)) on_touch(touched);
     if (*wifi_note && tab == SETTINGS && settings_page == WIFI_PAGE) { /* the network answers at once */
         *wifi_note = '\0';

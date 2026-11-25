@@ -492,11 +492,15 @@ static void hold_ui(bool still)
  * else; the power key always wakes, whatever the cover's sensor says. */
 static int sleep_now(unsigned wake_after_s, char *report, size_t size)
 {
-    char light[16] = "0";
+    /* The interface stops first, so a finger moving the light cannot relight it; the light wakes as remembered,
+     * which Settings, quick controls and KOReader all keep, not as a slide that was still under a finger. */
+    char light[16] = "0", level[8];
+    hold_ui(true);
     const char *backlight = ereaderos_device()->light;
     (void)ereaderos_read_file(backlight, light, sizeof light);
+    if (!ereaderos_config_get("frontlight", level, sizeof level) && atoi(level) >= 0 && atoi(level) <= EREADEROS_LIGHT_MAX)
+        snprintf(light, sizeof light, "%d", ereaderos_device()->levels[atoi(level)]);
     (void)ereaderos_write_file(backlight, "0");
-    hold_ui(true);
     if (ereaderos_sleep_screen(true) < 0) log_line("ereaderosd: sleep screen failed");
     if (d.wifi) wifi_power(false);
     sync();

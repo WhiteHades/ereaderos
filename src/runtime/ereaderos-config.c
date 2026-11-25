@@ -32,7 +32,7 @@ ssize_t ereaderos_read_file(const char *path, char *buffer, size_t size)
 
 int ereaderos_write_file(const char *path, const char *value)
 {
-    int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0) return -1;
     size_t length = strlen(value);
     ssize_t n = write(fd, value, length);

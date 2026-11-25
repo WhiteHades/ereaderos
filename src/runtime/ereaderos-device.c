@@ -47,16 +47,24 @@ int ereaderos_light_get(void)
     return level;
 }
 
-/* Every level is remembered, so Settings, KOReader and the next boot agree on it. */
-int ereaderos_light_set(int level)
+/* The panel's light at a level, not yet remembered: a finger sliding shows each step. */
+int ereaderos_light_show(int level)
 {
     char text[8];
     const struct ereaderos_device *d = ereaderos_device();
     if (level < 0 || level > EREADEROS_LIGHT_MAX) return -1;
     snprintf(text, sizeof text, "%d", d->levels[level]);
-    if (ereaderos_write_file(d->light, text)) return -1;
+    return ereaderos_write_file(d->light, text);
+}
+
+/* Every level is remembered, so Settings, KOReader and the next boot agree on it. */
+int ereaderos_light_set(int level)
+{
+    char text[8];
+    if (level < 0 || level > EREADEROS_LIGHT_MAX) return -1;
     snprintf(text, sizeof text, "%d", level);
-    return ereaderos_config_set("frontlight", text);
+    /* Remembered first: a sleep that stops this between the two writes still wakes to the new level. */
+    return ereaderos_config_set("frontlight", text) || ereaderos_light_show(level) ? -1 : 0;
 }
 
 bool ereaderos_battery(struct ereaderos_battery *b)
