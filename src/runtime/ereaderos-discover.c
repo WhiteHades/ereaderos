@@ -51,7 +51,7 @@ static void state(const char *format, ...)
 static char *fetch(const char *url, size_t max, size_t *size)
 {
     struct ereaderos_http h;
-    if (ereaderos_https_get(&h, url, 0, AGENT)) return nullptr;
+    if (ereaderos_https_get(&h, url, 0, nullptr, AGENT)) return nullptr;
     char *text = malloc(max + 1);
     ssize_t n = text ? ereaderos_http_read(&h, text, max) : -1;
     ereaderos_http_close(&h);
@@ -60,11 +60,13 @@ static char *fetch(const char *url, size_t max, size_t *size)
     return text;
 }
 
-/* Text between `from` and the next '<', with the entities a title carries decoded. */
-static void text_at(const char *from, char *out, size_t size)
+/* Text between `from` and the next '<', with the entities a title carries decoded; false when the text runs past
+ * the buffer or the page ends first: a field cut short is no field. */
+static bool text_at(const char *from, const char *end, char *out, size_t size)
 {
     size_t n = 0;
-    for (const char *p = from; *p && *p != '<' && n + 4 < size; ++p) {
+    const char *p = from;
+    for (; *p && *p != '<' && (!end || p < end) && n + 5 < size; ++p) {
         if (*p != '&') { out[n++] = *p; continue; }
         unsigned code = 0;
         int used = 0;
@@ -76,11 +78,13 @@ static void text_at(const char *from, char *out, size_t size)
         if (!used || !code) { out[n++] = *p; continue; }
         if (code < 0x80) out[n++] = (char)code; /* UTF-8, as the page is */
         else if (code < 0x800) out[n++] = (char)(0xc0 | code >> 6), out[n++] = (char)(0x80 | (code & 63));
-        else out[n++] = (char)(0xe0 | code >> 12), out[n++] = (char)(0x80 | (code >> 6 & 63)), out[n++] = (char)(0x80 | (code & 63));
+        else if (code < 0x10000) out[n++] = (char)(0xe0 | code >> 12), out[n++] = (char)(0x80 | (code >> 6 & 63)), out[n++] = (char)(0x80 | (code & 63));
+        else if (code < 0x110000) out[n++] = (char)(0xf0 | code >> 18), out[n++] = (char)(0x80 | (code >> 12 & 63)), out[n++] = (char)(0x80 | (code >> 6 & 63)), out[n++] = (char)(0x80 | (code & 63));
         p += used - 1;
     }
     out[n] = '\0';
     for (char *c = out; *c; ++c) if (*c == '\t' || *c == '\n') *c = ' ';
+    return *p == '<';
 }
 
 /* A cover as Home draws one: 240 x 320 gray, filled and cropped evenly. */
@@ -111,7 +115,7 @@ static bool cover(const char *url, const char *path)
 
 static int search(const char *words)
 {
-    char url[512], query[200];
+    char url[512], query[200] = "";
     size_t n = 0, size;
     for (const unsigned char *w = (const unsigned char *)words; *w && n + 4 < sizeof query; ++w) /* the words as a URL takes them */
         n += (size_t)(*w == ' ' ? snprintf(query + n, 4, "+") : strchr("-_.~", *w) || (*w >= '0' && *w <= '9') || ((*w | 32) >= 'a' && (*w | 32) <= 'z')
@@ -128,13 +132,15 @@ static int search(const char *words)
         snprintf(id, sizeof id, "%.*s", (int)strcspn(p, "\""), p);
         char *end = strstr(p, "typeof=\"schema:Book\" about=\"");
         char *name = strstr(p, "property=\"schema:name\">"), *person = strstr(p, "typeof=\"schema:Person\""), *img = strstr(p, "src=\"/images/covers/");
-        if (name && (!end || name < end)) text_at(name + 23, title, sizeof title);
-        if (person && (!end || person < end) && (name = strstr(person, "property=\"schema:name\">"))) text_at(name + 23, author, sizeof author);
+        if (name && (!end || name < end) && !text_at(name + 23, end, title, sizeof title)) *title = '\0';
+        if (person && (!end || person < end) && (name = strstr(person, "property=\"schema:name\">")) && (!end || name < end) &&
+            !text_at(name + 23, end, author, sizeof author)) *author = '\0'; /* this book's author, never the next one's */
         if (img && (!end || img < end)) { img += 5; snprintf(jpg, sizeof jpg, SITE "%.*s", (int)strcspn(img, "\""), img); }
         char *two = strstr(jpg, "cover@2x.jpg");
         if (two) memmove(two + 5, two + 8, strlen(two + 8) + 1); /* the small cover: Home draws 240 pixels wide */
         if (!*title || strncmp(id, "/ebooks/", 8)) continue;
         snprintf(path, sizeof path, HERE "%zu.gray", found);
+        (void)unlink(path); /* no cover is better than the last search's */
         if (*jpg) (void)cover(jpg, path);
         used += (size_t)snprintf(list + used, sizeof list - used, "%s\t%s\t%s\n", id, title, author);
         ++found;
@@ -145,53 +151,71 @@ static int search(const char *words)
     return 0;
 }
 
-/* An EPUB is a zip whose first entry is "mimetype" and whose end record is there: a cut file fails. */
+/* An EPUB is a zip whose first entry is "mimetype", whose end record closes the file, and whose central
+ * directory lies whole just before that record and begins as one: a cut or patched file fails. */
 static bool whole_epub(const char *path)
 {
-    uint8_t head[38], tail[22];
+    uint8_t head[38], tail[22], directory[4];
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     struct stat st;
     bool ok = fd >= 0 && !fstat(fd, &st) && st.st_size > 60 && pread(fd, head, sizeof head, 0) == (ssize_t)sizeof head &&
               !memcmp(head, "PK\3\4", 4) && !memcmp(head + 30, "mimetype", 8) &&
               pread(fd, tail, sizeof tail, st.st_size - 22) == (ssize_t)sizeof tail && !memcmp(tail, "PK\5\6", 4);
+    long long size = ok ? tail[12] | tail[13] << 8 | tail[14] << 16 | (long long)tail[15] << 24 : 0;
+    long long at = ok ? tail[16] | tail[17] << 8 | tail[18] << 16 | (long long)tail[19] << 24 : 0;
+    ok = ok && size > 0 && at + size == st.st_size - 22 && pread(fd, directory, 4, at) == 4 && !memcmp(directory, "PK\1\2", 4);
     if (fd >= 0) close(fd);
     return ok;
 }
 
 static int get(const char *id, const char *title, const char *author)
 {
-    char url[600], slug[300], name[300], path[600], part[620];
+    char url[600], slug[300], name[300], path[620], part[640], tag_file[640], tag[128] = "";
     snprintf(slug, sizeof slug, "%s", id + 8);
     for (char *c = slug; *c; ++c) if (*c == '/') *c = '_';
     snprintf(url, sizeof url, SITE "%s/downloads/%s.epub?source=download", id, slug);
     snprintf(name, sizeof name, "%s - %s", title, author);
     for (char *c = name; *c; ++c) if (strchr(":/\\?*\"<>|", *c)) *c = c[1] == ' ' || !c[1] ? ' ' : '-'; /* names the card can hold */
     (void)mkdir(BOOKS, 0755);
-    snprintf(path, sizeof path, BOOKS "/%s.epub", name);
-    snprintf(part, sizeof part, "%s.part", path);
-    /* Self healing: a cut answer resumes from the bytes kept; five tries, waiting longer each time. */
+    snprintf(part, sizeof part, BOOKS "/%s.epub.part", name);
+    snprintf(tag_file, sizeof tag_file, "%s.tag", part); /* the version the kept bytes belong to */
+    (void)ereaderos_read_file(tag_file, tag, sizeof tag);
+    tag[strcspn(tag, "\r\n")] = '\0'; /* one line, never a header of its own */
+    /* Self healing: a cut answer resumes from the bytes kept, for the same version only; five tries, waiting
+     * longer each time. */
     for (int attempt = 0; attempt < 5; ++attempt) {
         if (attempt) sleep(1u << attempt);
         struct stat st;
         long long have = stat(part, &st) ? 0 : (long long)st.st_size;
         struct ereaderos_http h;
-        if (ereaderos_https_get(&h, url, have, AGENT)) { state("failed %s", h.error); continue; }
-        if (h.status == 200) have = 0; /* the server sent it whole: start over */
-        int fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | (have ? O_APPEND : O_TRUNC), 0644);
-        long long total = h.length >= 0 ? have + h.length : -1, got = have;
-        char buffer[65536];
-        ssize_t n;
-        while (fd >= 0 && (n = ereaderos_http_read(&h, buffer, sizeof buffer)) > 0) {
-            if (write(fd, buffer, (size_t)n) != n) break;
-            got += n;
-            state("%lld %lld", got, total);
+        if (ereaderos_https_get(&h, url, have, tag, AGENT)) {
+            if (h.status == 416 && !whole_epub(part)) (void)unlink(part), (void)unlink(tag_file), *tag = '\0'; /* asked past its end */
+            else if (h.status != 416) { state("failed %s", h.error); continue; }
+        } else {
+            if (h.status == 200) have = 0; /* the whole book: another version, or the server would not resume */
+            if (*h.tag && strcmp(h.tag, tag)) snprintf(tag, sizeof tag, "%s", h.tag), (void)ereaderos_write_file(tag_file, tag);
+            int fd = open(part, O_WRONLY | O_CREAT | O_CLOEXEC | (have ? O_APPEND : O_TRUNC), 0644);
+            long long total = h.length >= 0 ? have + h.length : -1, got = have;
+            bool broken = fd < 0;
+            char buffer[65536];
+            ssize_t n;
+            while (!broken && (n = ereaderos_http_read(&h, buffer, sizeof buffer)) > 0) {
+                broken = write(fd, buffer, (size_t)n) != n;
+                got += n;
+                state("%lld %lld", got, total);
+            }
+            broken |= h.broken && got != total; /* a stream cut without its length said is not a book */
+            ereaderos_http_close(&h);
+            broken |= fd < 0 || (total >= 0 && got != total) || fsync(fd);
+            if (fd >= 0) close(fd);
+            if (broken) continue;
         }
-        ereaderos_http_close(&h);
-        bool complete = fd >= 0 && (total < 0 || got == total) && !fsync(fd);
-        if (fd >= 0) close(fd);
-        if (!complete) continue;
-        if (!whole_epub(part)) { (void)unlink(part); state("failed %s", "the book arrived damaged"); continue; }
-        if (rename(part, path)) { state("failed %s", strerror(errno)); return 1; }
+        if (!whole_epub(part)) { (void)unlink(part), (void)unlink(tag_file), *tag = '\0'; state("failed %s", "the book arrived damaged"); continue; }
+        /* Never over a book already there: the owner's own edition keeps its name, this one takes the next. */
+        snprintf(path, sizeof path, BOOKS "/%s.epub", name);
+        for (int k = 2; !access(path, F_OK) && k < 100; ++k) snprintf(path, sizeof path, BOOKS "/%s (%d).epub", name, k);
+        if (!access(path, F_OK) || rename(part, path)) { state("failed %s", strerror(errno ? errno : EEXIST)); return 1; }
+        (void)unlink(tag_file);
         state("done %s", path);
         return 0;
     }

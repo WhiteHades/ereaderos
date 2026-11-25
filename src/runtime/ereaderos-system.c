@@ -323,6 +323,7 @@ static bool wake(void)
 /* Only a warm app, stopped, is ended: a pid left by another shell is ended only while it names the same
  * process, and is given a second to finish leaving. It is asked to close, so it saves what only closing
  * saves (KOReader's layout of the book, which makes the next opening fast); after 3 s it is ended by force. */
+void (*ereaderos_warm_tick)(void); /* the daemon's watchdog, kept fed while a reader finishes */
 void ereaderos_warm_end(void)
 {
     struct timespec pause = { 0, 50000000 };
@@ -333,12 +334,16 @@ void ereaderos_warm_end(void)
     if (mine) since = warm.since;
     else if (ereaderos_read_file(EREADEROS_WARM, text, sizeof text) <= 0 || sscanf(text, "%d %llu", &pid, &since) != 2) pid = 0;
     /* One another shell left may still be saving: five tries, 2 s apart, so 12 s before it is taken as stuck. */
-    for (int waited = 0; !mine && pid && ereaderos_process(pid, &now) && now == since && ereaderos_process(pid, &now) != 'T' && waited < 240; ++waited) nanosleep(&pause, NULL);
+    for (int waited = 0; !mine && pid && ereaderos_process(pid, &now) && now == since && ereaderos_process(pid, &now) != 'T' && waited < 240; ++waited) {
+        if (ereaderos_warm_tick) ereaderos_warm_tick();
+        nanosleep(&pause, NULL);
+    }
     if (pid && ereaderos_process(pid, &now) == 'T' && now == since) {
         (void)ereaderos_write_file(EREADEROS_OPEN, ":close");
         bool told = wake();
         kill(pid, SIGCONT);
         for (int waited = 0; told && waited < 60; ++waited) {
+            if (ereaderos_warm_tick) ereaderos_warm_tick();
             if (mine ? waitpid(pid, NULL, WNOHANG) == pid : !ereaderos_process(pid, &now) || now != since) { pid = 0; break; } /* its start time, not a reused pid */
             nanosleep(&pause, NULL);
         }
@@ -448,9 +453,6 @@ int ereaderos_app_open(char *const argv[], const char *file)
         warm.pid = 0;
         (void)unlink(EREADEROS_WARM);
         (void)ereaderos_write_file(EREADEROS_OPEN, file);
-        char foreground[48]; /* until it rejoins Home's group, the daemon's sleep holds it by name */
-        snprintf(foreground, sizeof foreground, "%d %llu", (int)pid, warm.since);
-        (void)ereaderos_write_file(EREADEROS_RUN "/foreground", foreground);
         if (wake()) kill(pid, SIGCONT);
         else reap_killed(pid), pid = 0; /* it cannot hear: a fresh start instead */
     }

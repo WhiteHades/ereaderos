@@ -147,9 +147,7 @@ function M.home(Menu)
             M.prewarming = false
             require("ui/uimanager"):nextTick(M.park)
         elseif ui.document then -- said once the book takes a touch: KOReader holds input back a moment after opening
-            local file, input = ui.document.file, require("device").input
-            local function said() if input._abs_ev_handler then return UIManager:scheduleIn(0.05, said) end M.reading(file) end
-            UIManager:nextTick(said)
+            M.ready(ui.document.file)
         end
         -- The class's handler as it is now: KOReader swaps in a filtered one while touch input is off, and
         -- then the edge is not ours either. The edge is read each time, as the screen may have turned.
@@ -178,6 +176,13 @@ local function C()
 end
 -- One line in the kernel log when a book can be read: what the simulator's stories wait for, and a
 -- trace on any Kindle. Never while hidden.
+-- Said once the book takes a touch: KOReader holds input back a moment after opening or switching.
+function M.ready(file)
+    local UIManager, input = require("ui/uimanager"), require("device").input
+    local function said() if input._abs_ev_handler then return UIManager:scheduleIn(0.05, said) end M.reading(file) end
+    UIManager:nextTick(said)
+end
+
 function M.reading(file)
     local f = io.open("/dev/kmsg", "w")
     if f then f:write("ereaderos: reading ", (file or ""):match("[^/]*$") or "", "\n") f:close() end
@@ -266,7 +271,6 @@ end
 function M.resumed()
     local c, UIManager, Event = C(), require("ui/uimanager"), require("ui/event")
     c.setpgid(0, c.getpgid(c.getppid()))
-    os.remove("/run/ereaderos/foreground") -- in the shell's group: the daemon's sleep holds it again
     c.setpriority(0, 0, 0)
     local function take(path) local f = io.open(path) local text = f and f:read("*a") or "" if f then f:close() os.remove(path) end return text end
     local want, shown = take("/run/ereaderos/open"), take("/run/ereaderos/shown")
@@ -284,6 +288,7 @@ function M.resumed()
             local FileManager = require("apps/filemanager/filemanager")
             local open = ReaderUI.instance or FileManager.instance
             if open then open:onClose() end
+            require("device").screen.setHWNightmode = function() end -- exit would restore its start-up inversion over Home's
             return UIManager:quit(0)
         end
         if want ~= "" and want ~= reading then
@@ -291,7 +296,7 @@ function M.resumed()
         else
             UIManager:broadcastEvent(Event:new("ReadingResumed"))
             if shown ~= reading then UIManager:setDirty("all", "full") end -- the shell showed this very page already
-            if reading then M.reading(reading) end
+            if reading then M.ready(reading) end
         end
     end)
 end

@@ -24,13 +24,13 @@ ssize_t ereaderos_http_read(struct ereaderos_http *h, void *out, size_t size)
     size_t got = 0;
     while (got < size) {
         int n = SSL_read(h->ssl, (char *)out + got, (int)(size - got));
-        if (n <= 0) break;
+        if (n <= 0) { h->broken = SSL_get_error(h->ssl, n) != SSL_ERROR_ZERO_RETURN; break; }
         got += (size_t)n;
     }
     return (ssize_t)got;
 }
 
-static int get(struct ereaderos_http *h, const char *url, long long from, const char *agent, int redirects)
+static int get(struct ereaderos_http *h, const char *url, long long from, const char *same, const char *agent, int redirects)
 {
     char host[256], request[1600], head[8192];
     const char *path = strncmp(url, "https://", 8) ? nullptr : url + 8;
@@ -56,28 +56,36 @@ static int get(struct ereaderos_http *h, const char *url, long long from, const 
     h->ssl = ssl;
     if (!ssl || SSL_set1_host(ssl, host) != 1 || SSL_set_tlsext_host_name(ssl, host) != 1 || SSL_set_fd(ssl, h->fd) != 1 ||
         SSL_connect(ssl) != 1) { errno = 0; return fail(h, "secure connection"); }
-    char range[48] = "";
-    if (from > 0) snprintf(range, sizeof range, "Range: bytes=%lld-\r\n", from);
+    char range[220] = "";
+    if (from > 0) snprintf(range, sizeof range, "Range: bytes=%lld-\r\n%s%s%s", from, same && *same ? "If-Range: " : "", same && *same ? same : "", same && *same ? "\r\n" : "");
     n = (size_t)snprintf(request, sizeof request, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\n%s\r\n", *path ? path : "/", host, agent, range);
     if (n >= sizeof request || SSL_write(ssl, request, (int)n) != (int)n) return fail(h, "request");
     for (n = 0; n < sizeof head - 1 && (n < 4 || memcmp(head + n - 4, "\r\n\r\n", 4)); ++n)
         if (ereaderos_http_read(h, head + n, 1) != 1) return fail(h, "answer");
     head[n] = '\0';
     h->status = atoi(head + 9);
-    const char *length = strcasestr(head, "\r\ncontent-length: ");
+    const char *length = strcasestr(head, "\r\ncontent-length: "), *tag = strcasestr(head, "\r\netag: "), *modified = strcasestr(head, "\r\nlast-modified: ");
     if (length) h->length = atoll(length + 18);
+    if (tag) snprintf(h->tag, sizeof h->tag, "%.*s", (int)strcspn(tag + 8, "\r\n"), tag + 8);
+    else if (modified) snprintf(h->tag, sizeof h->tag, "%.*s", (int)strcspn(modified + 17, "\r\n"), modified + 17);
+    const char *span = strcasestr(head, "\r\ncontent-range: bytes ");
+    if (h->status == 206 && (!span || atoll(span + 23) != from)) return fail(h, "the server sent another part"); /* only the bytes asked for */
     char *next = strcasestr(head, "\r\nlocation: ");
     if (h->status / 100 == 3 && next) {
         char to[1200];
         next += 12;
         next[strcspn(next, "\r\n")] = '\0';
         if (*next == '/') snprintf(to, sizeof to, "https://%s%s", host, next); /* a path on the same host */
+        else if (strncmp(next, "https://", 8)) { /* a path beside this one */
+            const char *slash = strrchr(path, '/');
+            snprintf(to, sizeof to, "https://%s%.*s%s", host, slash ? (int)(slash - path + 1) : 1, slash ? path : "/", next);
+        }
         else snprintf(to, sizeof to, "%s", next);
         ereaderos_http_close(h);
-        return get(h, to, from, agent, redirects + 1);
+        return get(h, to, from, same, agent, redirects + 1);
     }
     errno = 0;
     return h->status == 200 || (from > 0 && h->status == 206) ? 0 : fail(h, "the server answered no");
 }
 
-int ereaderos_https_get(struct ereaderos_http *h, const char *url, long long from, const char *agent) { return get(h, url, from, agent, 0); }
+int ereaderos_https_get(struct ereaderos_http *h, const char *url, long long from, const char *same, const char *agent) { return get(h, url, from, same, agent, 0); }

@@ -1142,7 +1142,7 @@ static void draw_title(const char *title, const char *parent, const char *action
 
 /* The book being read, from any page: its cover at the end of the bottom bar, or a
  * swipe up from it. */
-static struct { char path[4096]; uint8_t format; } current;
+static struct { char path[4096]; uint8_t format; bool opened; } current; /* opened: read before, not only suggested */
 /* Seven things on it: search, the five places, the book being read. */
 enum { SEEK, FIRST_PLACE, THE_BOOK = FIRST_PLACE + TABS, SLOTS };
 static constexpr struct ui_box DOCK = { 24, UI_H - 144, UI_W - 48, 128 };
@@ -1152,7 +1152,7 @@ constexpr int DOCK_MARK = 12, DOCK_BOOK = CARD_RADIUS - 5;
 /* The book being read may be Home itself: Home drawn as its cover. A tap there goes Home, which
  * opens on the book, and a tap while Home is shown opens the book. Nothing stands at the end. */
 static bool middle_chosen(void) { return setting("book_middle", 1); } /* the default: in Home's place */
-static bool book_home(void) { return middle_chosen() && *current.path && !page_back; }
+static bool book_home(void) { return middle_chosen() && *current.path && current.opened && !page_back; } /* a book read, not one suggested */
 static int slot_at(int x)
 {
     int slot = x < SIDE ? SEEK : x >= UI_W - SIDE ? THE_BOOK : FIRST_PLACE + ((x - SIDE) / TAB < TABS ? (x - SIDE) / TAB : TABS - 1);
@@ -1405,8 +1405,8 @@ static void home_fill(void)
     if (list.shown) {
         const struct item *it = &list.items[shelves.lead];
         snprintf(current.path, sizeof current.path, "%s", at(it->path));
-        current.format = it->format;
-    } else *current.path = '\0';
+        current.format = it->format, current.opened = opened(it);
+    } else *current.path = '\0', current.opened = false;
     memset(shelves.n, 0, sizeof shelves.n);
     for (size_t i = 0; i < opened_n; ++i) {
         uint32_t b = list.view[i];
@@ -3064,7 +3064,7 @@ static void raise_dock(void)
 static bool on_slide(struct ui_touch t)
 {
     if (t.gesture == UI_LIFT) {
-        if (line < STRIP || typing() || t.y < NAV || dialog || sheet || (page_back && !dock)) return false;
+        if (line < STRIP || typing() || (t.y < NAV && !(dock && ui_inside(DOCK, t.x, t.y))) || dialog || sheet || (page_back && !dock)) return false;
         strip = (typeof(strip)){ .owned = true, .raised = dock, .under = -1 };
         return true;
     }
@@ -3088,11 +3088,12 @@ static bool on_slide(struct ui_touch t)
      * finger or a lost touch picks nothing, and its coordinates may be none. */
     int slot = t.gesture != UI_NONE && dock && ui_inside(DOCK, t.to_x, t.to_y) ? slot_at(t.to_x) : -1;
     /* A hold opened the bar and the finger moved onto a place before the next report: that place too. */
+    bool moved = abs(t.to_x - t.x) >= 40 || abs(t.to_y - t.y) >= 40; /* a slide picks a place; a tap or hold is a press on it */
     bool marked = strip.under >= 0, chose = marked || strip.raised || (strip.opened && abs(t.to_x - t.x) >= 40), opened = strip.opened;
     strip = (typeof(strip)){ .under = -1 };
     if (chose && slot >= 0 && (slot != THE_BOOK || *current.path)) {
         if (!marked) dock_mark(slot), (void)ui_show(DOCK, UI_FAST);
-        go_to(slot, false, true);
+        go_to(slot, t.gesture == UI_HOLD, marked || moved);
         return true;
     }
     if (!dock && (t.gesture == UI_TAP || t.gesture == UI_HOLD)) { raise_dock(); return true; } /* a tap or a hold opens the bar */
@@ -3148,7 +3149,7 @@ static void woke(int input)
 }
 
 /* What the touch panel holds for one finger from its first report: the strip, and the light's slider while it shows. */
-static void grab_input(void) { ui_input_grab(line < STRIP ? UI_H : NAV, sheet ? GLIDE : (struct ui_box){}); }
+static void grab_input(void) { ui_input_grab(line < STRIP ? UI_H : NAV, sheet ? GLIDE : dock ? DOCK : (struct ui_box){}); } /* the raised bar's card is its own */
 
 static void on_touch(struct ui_touch t)
 {

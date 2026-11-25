@@ -59,7 +59,7 @@ static ssize_t source_read(void *out, size_t size)
 static int https_open(const char *url)
 {
     source.https = true;
-    if (!ereaderos_https_get(&source.web, url, 0, "ereaderos-update")) return 0;
+    if (!ereaderos_https_get(&source.web, url, 0, nullptr, "ereaderos-update")) return 0;
     bool refused = !source.web.error || !strcmp(source.web.error, "the server answered no");
     if (refused) errno = 0; /* otherwise errno says why the network failed */
     return fail(refused ? "the server has no update" : source.web.error);
