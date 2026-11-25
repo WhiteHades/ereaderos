@@ -103,4 +103,28 @@ function M.install(Device)
     end
 end
 
+-- One swipe up from the bottom edge goes to ereaderOS Home, from a book and from the files alike: the
+-- move ereaderOS's own bottom bar answers. The menus keep their row for it. It is read where a gesture
+-- first arrives, before KOReader's touch zones, so its bottom panel keeps the tap and the moves that
+-- start higher in the bottom eighth, and a page still turns by a swipe that starts above the edge.
+function M.home(Menu)
+    local listen = Menu.initGesListener
+    Menu.initGesListener = function(self, ...)
+        if listen then listen(self, ...) end
+        local ui = self.ui
+        if not ui or ui.ereaderos_home then return end
+        local edge, gesture, leaving = require("device").screen:getHeight() * 15 / 16, ui.onGesture, false
+        ui.ereaderos_home = true
+        ui.onGesture = function(widget, ev, ...)
+            local from = ev.ges == "pan" and ev.start_pos or ev.pos
+            if (ev.ges == "swipe" or ev.ges == "pan") and ev.direction == "north" and from and from.y >= edge then
+                if not leaving then leaving = true self:exitOrRestart(function() require("ui/uimanager"):quit(88) end) end
+                return true -- a drag reports many times; it leaves once
+            end
+            return gesture(widget, ev, ...)
+        end
+    end
+    if Menu.onReaderReady == listen then Menu.onReaderReady = Menu.initGesListener end -- the reader sets its gestures on this event
+end
+
 return M
