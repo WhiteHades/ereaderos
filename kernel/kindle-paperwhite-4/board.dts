@@ -773,7 +773,7 @@
 				pinctrl-names = "default";
 				pinctrl-0 = <0x22>;
 				non-removable;
-				max-frequency = <0x18cba80>;
+				max-frequency = <0x3197500>;
 				vqmmc-supply = <0x23>;
 				phandle = <0x27>;
 			};

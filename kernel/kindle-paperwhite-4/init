@@ -24,6 +24,8 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -b /dev/mmcblk1p10 ] && break; $bb sleep 0.5
 # cluster is reachable; the FAT's own size bounds every access.
 start=$($bb cat /sys/class/block/mmcblk1p10/start) || fail "data start"
 $bb losetup -o $((start * 512 + 8192)) /dev/loop0 /dev/mmcblk1 || fail "data loop"
+# Books and apps are read whole and in order: 512 KiB ahead reads 247 MB in 6.5 s instead of 8.6 s.
+for q in loop0 mmcblk1; do echo 512 > /sys/block/$q/queue/read_ahead_kb; done
 # An unclean shutdown leaves FAT32's dirty bit set (byte 65); repair first.
 dirty=$($bb dd if=/dev/loop0 bs=1 skip=65 count=1 2>/dev/null | $bb od -An -tu1)
 if [ $((dirty & 1)) = 1 ]; then
