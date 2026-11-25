@@ -1,23 +1,23 @@
 /* What readers do, as they would do it. Each starts on Home with ten books,
- * Frankenstein open at page four and Dracula before it. */
+ * The Count of Monte Cristo open at page 412 and Dracula before it. */
 static size_t stories(void)
 {
     size_t n = 0;
-    STORY("continue the book being read") { ++n; tap("Continue reading"); opened_book("Frankenstein"); }
+    STORY("continue the book being read") { ++n; tap("Continue reading"); opened_book("The Count of Monte Cristo"); }
     STORY("open a recent book") { ++n; struct shown *s = need("Dracula"); if (s) tap_at(s->at.x + 40, s->at.y - 150); opened_book("Dracula"); }
     STORY("a book that was read leads Home") { ++n; struct shown *s = need("Dracula"); if (s) tap_at(s->at.x + 40, s->at.y - 150); opened_book("Dracula"); back_from_book(9); struct shown *d = need("Dracula"); if (d && d->font != UI_BOLD) fail("story", "%s", story); }
     STORY("turn the new books") { ++n; swipe(500, 1100, 500, 500); see("Treasure Island"); struct shown *t = need("New books"); int y = t ? t->at.y + 200 : 900; swipe(800, y, 300, y); gone("Treasure Island"); swipe(300, y, 800, y); see("Treasure Island"); }
     STORY("the edge of the next cover turns the shelf") { ++n; swipe(500, 1100, 500, 500); struct shown *t = need("New books"); if (t) tap_at(UI_W - 20, t->at.y + 200); gone("Treasure Island"); }
-    STORY("the book as Home: one tap goes Home, the next opens the book") { ++n; go(SETTINGS); tap("Personalize"); tap("Book in the bottom bar"); see("In the middle"); tap("Settings"); tap_at(536, 1400); see("Continue reading"); tap_at(536, 1400); opened_book("Frankenstein"); }
-    STORY("the cover at the end of the line opens the book, from a page inside Settings too") { ++n; go(SETTINGS); tap("Display"); tap_at(UI_W - 50, 1400); opened_book("Frankenstein"); }
+    STORY("the book as Home: one tap goes Home, the next opens the book") { ++n; go(SETTINGS); tap("Personalize"); tap("Book in the bottom bar"); see("In the middle"); tap("Settings"); tap_at(536, 1400); see("Continue reading"); tap_at(536, 1400); opened_book("The Count of Monte Cristo"); }
+    STORY("the cover at the end of the line opens the book, from a page inside Settings too") { ++n; go(SETTINGS); tap("Display"); tap_at(UI_W - 50, 1400); opened_book("The Count of Monte Cristo"); }
     STORY("search from any place") { ++n; go(APPS); tap_at(60, 1400); key("moby"); see("Moby Dick"); }
-    STORY("all recent books") { ++n; tap("Recent books"); see("All books"); see("By recent"); see("Frankenstein"); }
+    STORY("all recent books") { ++n; tap("Recent books"); see("All books"); see("By recent"); see("The Count of Monte Cristo"); }
     STORY("scroll Home and come back") { ++n; swipe(500, 1100, 500, 500); gone("Continue reading"); see("This week"); swipe(500, 500, 500, 1100); see("Continue reading"); }
     STORY("a tap on what is cut off turns to it") { ++n; tap("This week"); gone("Continue reading"); see("This week"); }
     STORY("the highlight of the day opens its notes") { ++n; swipe(500, 1100, 500, 500); tap("From your highlights"); see("Notes"); see("Save"); }
     STORY("reading time from Home and back") { ++n; tap("This week"); if (!find("Reading")) tap("This week"); see("Reading"); see("This month"); tap("Home"); see("This week"); }
     STORY("hide a block") { ++n; hold_on("Recent books"); see("Arrange Home"); tap("Recent books"); tap("Home"); gone("Recent books"); }
-    STORY("move a block by dragging it") { ++n; above("Continue reading", "Recent books"); drag_text("Recent books", "Frankenstein", -60); above("Recent books", "Continue reading"); }
+    STORY("move a block by dragging it") { ++n; above("Continue reading", "Recent books"); drag_text("Recent books", "The Count of Monte Cristo", -60); above("Recent books", "Continue reading"); }
     STORY("reset Home") { ++n; hold_on("Recent books"); tap("Recent books"); tap("Reset"); tap("Home"); see("Recent books"); }
     STORY("Home stands in the middle") { ++n; if (tab_at(2) != HOME) fail("story", "%s", story); }
     STORY("move a place") { ++n; drag_to(slot_box(FIRST_PLACE + 4, NAVBAR).x + 80, NAV + 60, SIDE + 20, NAV + 60); if (tab_at(0) != SETTINGS) fail("story", "%s", story); go(SETTINGS); see("Software update"); }
@@ -25,12 +25,12 @@ static size_t stories(void)
     STORY("find a book by its name") { ++n; go(LIBRARY_TAB); tap_at(60, 1400); key("moby"); see("Moby Dick"); gone("Dracula"); }
     STORY("find a book with a typo") { ++n; go(HOME); tap_at(60, 1400); key("mobu"); see("Moby Dick"); gone("Dracula"); gone("Treasure Island"); }
     STORY("find a book by author and title together") { ++n; go(HOME); tap_at(60, 1400); key("stoker drac"); see("Dracula"); gone("Moby Dick"); }
-    STORY("books by one shelf") { ++n; go(LIBRARY_TAB); tap("All books"); tap("New"); gone("Frankenstein"); see("Moby Dick"); }
+    STORY("books by one shelf") { ++n; go(LIBRARY_TAB); tap("All books"); tap("New"); gone("The Count of Monte Cristo"); see("Moby Dick"); }
     STORY("sort books by title") { ++n; go(LIBRARY_TAB); tap("By recent"); see("By title"); }
     STORY("a book's page") { ++n; go(LIBRARY_TAB); if (!find("Moby Dick")) swipe(800, 700, 200, 700); struct shown *s = need("Moby Dick"); if (s) hold_at(s->at.x + 40, s->at.y - 150); see("Read in KOReader"); see("Delete book"); tap("Library"); see("All books"); }
     STORY("finish a book and take it back") { ++n; hold_at(200, 480); tap("Mark as finished"); see("Mark as reading"); tap("Mark as reading"); see("Mark as finished"); }
     STORY("make a collection") { ++n; hold_at(200, 480); tap("Collections"); tap("New collection"); key("Classics"); tap("Create"); see("Classics"); }
-    STORY("a book's notes") { ++n; hold_at(200, 480); tap("Notes and highlights"); see("We are unfashioned"); tap("Book"); see("Read in KOReader"); }
+    STORY("a book's notes") { ++n; hold_at(200, 480); tap("Notes and highlights"); see("The sea is the cemetery"); tap("Book"); see("Read in KOReader"); }
     STORY("deleting asks first") { ++n; hold_at(200, 480); tap("Delete book"); see("Delete this book?"); tap("Cancel"); see("Read in KOReader"); }
     STORY("larger text") { ++n; go(SETTINGS); tap("Personalize"); tap("Text size"); see("Large"); }
     STORY("the bottom bar as icons") { ++n; go(SETTINGS); tap("Personalize"); tap("Bottom bar"); tap_at(line_card(ICONS).x + 100, line_card(ICONS).y + 200); if (line != ICONS) fail("story", "%s", story); tap("Personalize"); tap("Settings"); tap_at(slot_box(FIRST_PLACE + 2, NAVBAR).x + 80, 1400); see("Continue reading"); }

@@ -4,9 +4,14 @@
 import wasm from '../assets/live/ereaderos.wasm?url';
 
 const pictures = import.meta.glob<string>('../assets/live/pages/*.avif', { eager: true, query: '?url', import: 'default' });
-const names = ['frankenstein', 'dracula', 'mobydick', 'mrsdalloway', 'pride', 'sherlock', 'gatsby', 'dorian', 'timemachine', 'treasure'];
-export const titles = ['Frankenstein', 'Dracula', 'Moby Dick', 'Mrs Dalloway', 'Pride and Prejudice', 'The Adventures of Sherlock Holmes', 'The Great Gatsby', 'The Picture of Dorian Gray', 'The Time Machine', 'Treasure Island'];
-const pagesOf = (name: string) => Object.keys(pictures).filter((p) => p.includes(`/${name}-`)).sort().map((p) => pictures[p]);
+const names = ['montecristo', 'dracula', 'mobydick', 'mrsdalloway', 'pride', 'sherlock', 'gatsby', 'dorian', 'timemachine', 'treasure'];
+export const titles = ['The Count of Monte Cristo', 'Dracula', 'Moby Dick', 'Mrs Dalloway', 'Pride and Prejudice', 'The Adventures of Sherlock Holmes', 'The Great Gatsby', 'The Picture of Dorian Gray', 'The Time Machine', 'Treasure Island'];
+// Each picture is named by its page, so a book can hold the pages around where its reader stands.
+const pagesOf = (name: string) => {
+  const at = new Map<number, string>();
+  for (const p of Object.keys(pictures)) { const n = p.match(new RegExp(`/${name}-(\\d+)\\.avif$`)); if (n) at.set(Number(n[1]), pictures[p]); }
+  return at;
+};
 const pages = names.map(pagesOf);
 const menu = pictures['../assets/live/pages/menu.avif'], terminal = pictures['../assets/live/pages/terminal.avif'];
 const W = 1072, H = 1448, LINE = 1396, PLACES: Record<string, number> = { Library: 196, Files: 365, Home: 535, Apps: 704, Settings: 873 };
@@ -62,12 +67,13 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   let serial = 0; // a picture that comes late is for a page that has gone
   const turn = async (to: number) => {
     const r = reading!, mine = ++serial;
-    const list = r.book < 0 ? [terminal] : pages[r.book];
-    const page = Math.max(0, Math.min(list.length - 1, to));
-    hint.textContent = to >= list.length && r.book >= 0 ? 'These are the pages this demo holds. Your own device opens the whole book.' : CUE;
+    const list = r.book < 0 ? new Map([[0, terminal]]) : pages[r.book];
+    const first = Math.min(...list.keys()), last = Math.max(...list.keys());
+    const page = Math.max(first, Math.min(last, to));
+    hint.textContent = page !== to && r.book >= 0 ? 'These are the pages this demo holds. Your own device opens the whole book.' : CUE;
     r.page = page;
-    const img = fetchPicture(list[page]);
-    for (const next of [page + 1, page + 2]) if (list[next]) fetchPicture(list[next]);
+    const img = fetchPicture(list.get(page)!);
+    for (const next of [page + 1, page + 2]) if (list.has(next)) fetchPicture(list.get(next)!);
     if (!img.complete) await img.decode().catch(() => {});
     if (reading !== r || serial !== mine || os!.live_asleep() || !img.naturalWidth) return;
     r.menu = false;

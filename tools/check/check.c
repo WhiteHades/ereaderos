@@ -144,7 +144,7 @@ static void start_over(void)
     snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\nline=%d\ndark=%d\n", zone, text_size, line_style, night);
     disk_put(EREADEROS_CONFIG, config, strlen(config), 0);
     disk_put(KO_HOME "/settings/collection.lua", "return {\n}\n", 11, 0);
-    static const char opened_books[] = "return {\n    [1] = {\n        [\"file\"] = \"" DOCS "Frankenstein - Mary Shelley.epub\",\n    },\n    [2] = {\n        [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n    },\n}\n";
+    static const char opened_books[] = "return {\n    [1] = {\n        [\"file\"] = \"" DOCS "The Count of Monte Cristo - Alexandre Dumas.epub\",\n    },\n    [2] = {\n        [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n    },\n}\n";
     disk_put(KO_HOME "/history.lua", opened_books, sizeof opened_books - 1, 0);
     *shelf_name = '\0';
     launching = asleep = stats_open = searching = dock = false;
@@ -159,6 +159,7 @@ static void start_over(void)
 
 static void touch_at(int kind, int x, int y) { (void)live_touch(kind, x, y, clock_ms += 20); }
 static void tap_at(int x, int y) { flashes = refreshes_seen = 0; clock_ms += 400; touch_at(0, x, y), touch_at(2, x, y); }
+static void press_icon_at(struct ui_box b) { tap_at(b.x + b.w / 2, b.y + b.h / 2); }
 static void hold_at(int x, int y) { clock_ms += 400; touch_at(0, x, y); clock_ms += 600; live_lift(clock_ms); touch_at(2, x, y); }
 static void swipe(int x, int y, int to_x, int to_y) { clock_ms += 400; touch_at(0, x, y), touch_at(1, to_x, to_y), touch_at(2, to_x, to_y); }
 static void drag_to(int x, int y, int to_x, int to_y)
@@ -395,11 +396,11 @@ static bool begin(const char *name) { story = name; snprintf(where, sizeof where
 #include "stories.h"
 
 /* `check.sh shots`: the touched pages at the panel's own size, light and night, as PGM on the output. */
-static void shot(void)
+static void shot(const char *name)
 {
     size_t n;
     const uint8_t *f = ui_pixels(&n);
-    say("P5 %d %d 255\n", UI_W, UI_H);
+    say("P5\n# %s%s\n%d %d 255\n", name, night ? "-night" : "", UI_W, UI_H);
     for (size_t at = 0; at < n;) {
         __wasi_size_t done = 0;
         if (host_write(1, &(__wasi_ciovec_t){ f + at, n - at }, 1, &done) || !done) break;
@@ -407,23 +408,39 @@ static void shot(void)
     }
 }
 
+/* `check.sh shots`: the touched pages in light and night, and the site's pictures, at the panel's own size. */
+static void shots(void)
+{
+    live_start(UI_W, UI_H, zone);
+    for (int i = 0; i < BOOKS; ++i) live_shelve(i);
+    live_home();
+    for (night = 0; night < 2; ++night) {
+        start_over(), shot("home");
+        go(LIBRARY_TAB), shot("library");
+        tap_at(60, 1400), key("mobu"), shot("search-typo");
+        start_over(), go(SETTINGS), tap("Personalize"), shot("personalize");
+        tap("Bottom bar"), shot("bottom-bar");
+        tap("Personalize"), tap("Book in the bottom bar"), tap("Settings"), tap_at(536, 1400), shot("book-home");
+        go(SETTINGS), shot("book-home-settings");
+    }
+    night = 0; /* the site's pictures */
+    start_over(), shot("site-home");
+    tap_at(536, 40), shot("site-controls");
+    start_over(), go(LIBRARY_TAB), shot("site-library");
+    press_icon_at(VIEW), shot("site-list"), press_icon_at(VIEW);
+    tap("All books"), shot("site-filter");
+    start_over(), tap_at(60, 1400), key("monte"), shot("site-search");
+    start_over(), go(LIBRARY_TAB), hold_at(cell(0).x + 60, cell(0).y + 100), shot("site-book");
+    start_over(), tap("This week"), tap("This week"), shot("site-stats"); /* the first tap brings the block into view */
+    start_over(), go(FILES), shot("site-files");
+    go(APPS), shot("site-apps");
+    go(SETTINGS), shot("site-settings");
+    tap("LocalSend"), shot("site-localsend");
+}
+
 int main(int argc, char **argv)
 {
-    if (argc > 1 && !strcmp(argv[1], "shots")) {
-        live_start(UI_W, UI_H, zone);
-        for (int i = 0; i < BOOKS; ++i) live_shelve(i);
-        live_home();
-        for (night = 0; night < 2; ++night) {
-            start_over(), shot();
-            go(LIBRARY_TAB), shot();
-            tap_at(60, 1400), key("mobu"), shot();
-            start_over(), go(SETTINGS), tap("Personalize"), shot();
-            tap("Bottom bar"), shot();
-            tap("Personalize"), tap("Book in the bottom bar"), tap("Settings"), tap_at(536, 1400), shot();
-            go(SETTINGS), shot();
-        }
-        host_exit(0);
-    }
+    if (argc > 1 && !strcmp(argv[1], "shots")) shots(), host_exit(0);
     live_start(536, 724, zone);
     for (int i = 0; i < BOOKS; ++i) live_shelve(i);
     live_home();

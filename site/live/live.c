@@ -13,7 +13,7 @@
 
 enum { BOOKS = 10 };
 static struct { const char *name, *title, *author; int size, page, pages, finished; } books[BOOKS] = {
-    { "Frankenstein - Mary Shelley", "Frankenstein", "Mary Shelley", 685768, 4, 379, 0 },
+    { "The Count of Monte Cristo - Alexandre Dumas", "The Count of Monte Cristo", "Alexandre Dumas", 1657264, 412, 2332, 0 },
     { "Dracula - Bram Stoker", "Dracula", "Bram Stoker", 634014, 2, 720, 0 },
     { "Moby Dick - Herman Melville", "Moby Dick", "Herman Melville", 1165515, 0, 1088, 0 },
     { "Mrs Dalloway - Virginia Woolf", "Mrs Dalloway", "Virginia Woolf", 756229, 0, 291, 0 },
@@ -28,10 +28,10 @@ static const uint8_t jpegs[] = {
 #embed "assets/covers.bin"
 };
 static const char notes_text[] = "    [\"annotations\"] = {\n"
-    "        [1] = {\n            [\"chapter\"] = \"Letter IV\",\n            [\"drawer\"] = \"lighten\",\n            [\"pageno\"] = 33,\n"
-    "            [\"text\"] = \"We are unfashioned creatures, but half made up.\",\n        },\n"
-    "        [2] = {\n            [\"chapter\"] = \"Chapter XX\",\n            [\"drawer\"] = \"lighten\",\n            [\"note\"] = \"The turn of the story.\",\n"
-    "            [\"pageno\"] = 271,\n            [\"text\"] = \"Beware, for I am fearless and therefore powerful.\",\n        },\n    },\n";
+    "        [1] = {\n            [\"chapter\"] = \"XVII: The Abbé’s Chamber\",\n            [\"drawer\"] = \"lighten\",\n            [\"pageno\"] = 276,\n"
+    "            [\"text\"] = \"misfortune is needed to bring to light the treasures of the human intellect.\",\n        },\n"
+    "        [2] = {\n            [\"chapter\"] = \"XX: The Cemetery of the Château d’If\",\n            [\"drawer\"] = \"lighten\",\n            [\"note\"] = \"The turn of the story.\",\n"
+    "            [\"pageno\"] = 359,\n            [\"text\"] = \"The sea is the cemetery of the Château d’If.\",\n        },\n    },\n";
 
 /* The same file KOReader keeps beside a book once it is opened. */
 static void keep_book(int i, uint64_t when)
