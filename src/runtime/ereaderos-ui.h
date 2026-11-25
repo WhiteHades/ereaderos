@@ -94,7 +94,7 @@ uint8_t *ui_pixels(size_t *bytes);
 int ui_input_open(void);
 bool ui_input_feed(const struct input_event *event, struct ui_touch *touch);
 /* A contact that starts from this row down lifts at once: it may slide to a choice. */
-void ui_input_grab(int top);
+void ui_input_grab(int top, struct ui_box box);
 /* A still contact lifts what is under it: the milliseconds until then, 0 when it does now, -1 without one. */
 int ui_input_lift(int64_t now_us, struct ui_touch *touch);
 #endif

@@ -238,7 +238,8 @@ uint8_t *ui_pixels(size_t *bytes)
 static struct { int x, y, x0, y0, slot; bool down, started, up, multi, lifted; int64_t since_us; } touch;
 constexpr int64_t HOLD_US = 500000;
 static int grab = UI_H;
-void ui_input_grab(int top) { grab = top; }
+static struct ui_box grab_box;
+void ui_input_grab(int top, struct ui_box box) { grab = top, grab_box = box; }
 
 /* The kernel keeps each slot's last position and sends only changes, so a new
  * reader starts from the panel's current slot and coordinates. */
@@ -290,7 +291,7 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
     int64_t now_us = (int64_t)e->time.tv_sec * 1000000 + e->time.tv_usec;
     if (!touch.started) {
         touch.started = true, touch.x0 = touch.x, touch.y0 = touch.y, touch.since_us = now_us;
-        touch.lifted = touch.y0 >= grab;
+        touch.lifted = touch.y0 >= grab || ui_inside(grab_box, touch.x0, touch.y0);
         if (touch.lifted && !touch.up) { *out = (struct ui_touch){ UI_LIFT, touch.x0, touch.y0, touch.x, touch.y }; return true; }
     }
     if (!touch.up) {

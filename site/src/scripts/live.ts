@@ -149,7 +149,8 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   document.addEventListener('visibilitychange', () => { if (!document.hidden && os) tick(); });
 
   // ---- touch ----
-  let down: { x: number; y: number; t: number } | null = null, held = false, lift = 0;
+  // A touch reaches the program as it lands and with every move, as the panel sends it; held means it was lifted to drag.
+  let down: { x: number; y: number; t: number } | null = null, sent = false, held = false, lift = 0;
   const at = (e: PointerEvent) => {
     const r = screen.getBoundingClientRect();
     return { x: Math.round(Math.max(0, Math.min(W - 1, ((e.clientX - r.left) / r.width) * W))), y: Math.round(Math.max(0, Math.min(H - 1, ((e.clientY - r.top) / r.height) * H))), t: e.timeStamp };
@@ -169,11 +170,12 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     } else if (r.book >= 0) void turn(r.page + (a.x < W * 0.25 ? -1 : 1));
   };
   const tap = (x: number, y: number, t = performance.now(), from = { x, y }, since = t - 60) => {
+    const fresh = !sent;
+    sent = held = false;
     if (!os || off) return;
     if (os.live_asleep()) { press(); return; }
     if (reading) { read(from, { x, y }); return; }
-    if (!held) os.live_touch(0, from.x, from.y, since);
-    held = false;
+    if (fresh) os.live_touch(0, from.x, from.y, since);
     const started = os.live_touch(2, x, y, t);
     after();
     if (started) opened();
@@ -190,10 +192,12 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     const from = down = at(e);
     screen.setPointerCapture(e.pointerId);
     clearTimeout(lift);
+    sent = !!os && !off && !reading && !os.live_asleep();
+    if (sent) { os!.live_touch(0, from.x, from.y, from.t); flush(); } // the light's slider answers at once
     lift = window.setTimeout(() => { // still for half a second: lifted, to be dragged
       if (!os || off || reading || down !== from || os.live_asleep()) return;
       held = true;
-      os.live_touch(0, from.x, from.y, from.t);
+      if (!sent) sent = true, os.live_touch(0, from.x, from.y, from.t);
       os.live_lift(from.t + 510);
       flush();
     }, 500);
@@ -201,8 +205,8 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   screen.addEventListener('pointermove', (e) => {
     if (!down || !e.isPrimary) return;
     const to = at(e);
-    if (held) { os!.live_touch(1, to.x, to.y, to.t); flush(); }
-    else if (Math.hypot(to.x - down.x, to.y - down.y) > 40) clearTimeout(lift);
+    if (sent) { os!.live_touch(1, to.x, to.y, to.t); flush(); }
+    if (!held && Math.hypot(to.x - down.x, to.y - down.y) > 40) clearTimeout(lift);
   });
   screen.addEventListener('touchmove', (e) => { if (held) e.preventDefault(); }, { passive: false });
   screen.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -215,7 +219,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     if (!os) await start(); // the first touch may come before the program
     try { tap(to.x, to.y, to.t, from, from.t); } catch { again(); } // a program that failed starts over
   });
-  screen.addEventListener('pointercancel', () => { clearTimeout(lift); if (held) { os?.live_touch(3, 0, 0, performance.now()); flush(); } down = null; held = false; });
+  screen.addEventListener('pointercancel', () => { clearTimeout(lift); if (sent) { os?.live_touch(3, 0, 0, performance.now()); flush(); } down = null; sent = held = false; });
   screen.addEventListener('keydown', async (e) => {
     const n = Number(e.key);
     const keys: Record<string, () => void> = {

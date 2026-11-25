@@ -71,7 +71,6 @@ static void line_layout(enum line style)
     BACK = (struct ui_box){ 0, NAV, 360, UI_H - NAV };
     PREVIOUS = (struct ui_box){ 296, NAV - FOOT, 120, FOOT }, NEXT = (struct ui_box){ 656, NAV - FOOT, 120, FOOT };
     DONE = (struct ui_box){ UI_W - SIDE - 200, NAV, 200, UI_H - NAV };
-    ui_input_grab(style < STRIP ? UI_H : NAV);
 }
 
 /* The interface size scales type and rows together; covers and bars keep
@@ -2041,12 +2040,13 @@ static void draw_settings(void)
     }
 }
 
-/* The light's slider, at a level. */
-static void draw_slider(int level)
+/* The light's slider, at a level; while a finger moves it, black and white only, which the panel shows at once. */
+static void draw_slider(int level, bool moving)
 {
     int mid = SLIDER.y + SLIDER.h / 2, knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / EREADEROS_LIGHT_MAX;
     ui_fill(SLIDER, 255);
-    ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, SLIDER.w - 48, 8 }, 4, 0xcc);
+    if (moving) ui_fill((struct ui_box){ SLIDER.x + 24, mid - 1, SLIDER.w - 48, 2 }, 0);
+    else ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, SLIDER.w - 48, 8 }, 4, 0xcc);
     ui_round((struct ui_box){ SLIDER.x + 24, mid - 4, knob - SLIDER.x - 24 + 4, 8 }, 4, 0);
     ui_round((struct ui_box){ knob - 22, mid - 22, 44, 44 }, 22, 0);
     ui_round((struct ui_box){ knob - 18, mid - 18, 36, 36 }, 18, 255);
@@ -2069,7 +2069,7 @@ static void draw_sheet(void)
     ui_fill((struct ui_box){ 0, SHEET.y + SHEET.h - 2, UI_W, 2 }, 0x99);
     ui_text(DIMMER, UI_SUN_DIM, sz.icon, UI_ICON, UI_CENTER, 0x33, 1);
     ui_text(BRIGHTER, UI_SUN, sz.icon, UI_ICON, UI_CENTER, 0, 1);
-    draw_slider(ereaderos_light_get());
+    draw_slider(ereaderos_light_get(), false);
     for (int i = 0; i < 5; ++i) {
         struct ui_box b = toggle_box(i), f = toggle_face(i);
         int c = control_at(i);
@@ -2793,20 +2793,6 @@ static void on_sheet(struct ui_touch t)
     char reply[64];
     int level = ereaderos_light_get();
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
-    /* A finger sliding along the light: each step shown at once, the last one remembered when it lifts. */
-    bool along = t.gesture == UI_DRAG || t.gesture == UI_NONE || t.gesture == UI_LEFT_SWIPE || t.gesture == UI_RIGHT_SWIPE;
-    if (ui_inside(SLIDER, t.x, t.y) && along) {
-        static int shown = -1;
-        int to = slider_level(t.to_x);
-        if (t.gesture == UI_DRAG) {
-            if (to != shown) shown = to, (void)ereaderos_light_show(to), draw_slider(to), (void)ui_show(SLIDER, UI_FAST);
-            return;
-        }
-        shown = -1;
-        (void)ereaderos_light_set(to);
-        draw(SHEET);
-        return;
-    }
     if (t.gesture == UI_UP_SWIPE || (touch && ui_inside(HANDLE, t.x, t.y)) || (touch && !ui_inside(SHEET, t.x, t.y))) {
         sheet = false;
         draw(tab == SETTINGS ? SCREEN : OPEN_SHEET);  /* Settings shows what the sheet changed */
@@ -2826,7 +2812,6 @@ static void on_sheet(struct ui_touch t)
         }
     if (press_shape(t, DIMMER, shrink(DIMMER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? 0 : level - 1;
     else if (press_shape(t, BRIGHTER, shrink(BRIGHTER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? EREADEROS_LIGHT_MAX : level + 1;
-    else if (touch && ui_inside(SLIDER, t.x, t.y)) level = slider_level(t.x);
     else if (press_control(t, 0)) { wifi_toggle(); draw(OPEN_SHEET); return; }
     else if (press_control(t, 1)) { set_setting("dark", !night_shown); apply_settings(); draw(SCREEN); return; }
     else if (press_control(t, 2)) { next_sleep(); draw(SHEET); return; }
@@ -2969,7 +2954,7 @@ static bool on_drag(struct ui_touch t)
         (void)ui_show(drag.box[i], UI_FAST);
         return true;
     }
-    if (!drag.over) return t.gesture == UI_DRAG && !(sheet && ui_inside(SLIDER, t.x, t.y)); /* the light's slider takes its own slide */
+    if (!drag.over) return t.gesture == UI_DRAG;
     if (t.gesture == UI_DRAG) {
         drag.moved |= abs(t.to_x - t.x) >= 40 || abs(t.to_y - t.y) >= 40;
         size_t to = 0;
@@ -3052,8 +3037,46 @@ static bool on_slide(struct ui_touch t)
     return true;
 }
 
+/* A finger on the light's slider owns it from the moment it lands: the light follows at once and is
+ * remembered when the finger lifts. A slide that goes up or down first is the sheet's own; it, a second
+ * finger, a lost touch or the sheet closing meanwhile put the remembered level back. */
+static struct { bool on, decided, upright; int kept, shown; } glide;
+static void glide_show(int level)
+{
+    if (level == glide.shown || ereaderos_light_show(level)) return;
+    glide.shown = level;
+    draw_slider(level, true);
+    (void)ui_show(SLIDER, UI_FAST);
+}
+static bool on_glide(struct ui_touch t)
+{
+    if (!glide.on) {
+        if (!sheet || t.gesture != UI_LIFT || !ui_inside(SLIDER, t.x, t.y)) return false;
+        glide = (typeof(glide)){ .on = true, .kept = ereaderos_light_get(), .shown = -1 };
+        glide_show(slider_level(t.x));
+        return true;
+    }
+    int dx = abs(t.to_x - t.x), dy = abs(t.to_y - t.y);
+    if (t.gesture == UI_DRAG) {
+        if (!glide.decided && (dx >= 40 || dy >= 40)) glide.decided = true, glide.upright = dy > dx;
+        if (sheet) glide_show(glide.upright ? glide.kept : slider_level(t.to_x));
+        return true;
+    }
+    glide.on = false;
+    bool keep = sheet && !glide.upright && t.gesture != UI_NONE && t.gesture != UI_LIFT;
+    if (!keep || ereaderos_light_set(slider_level(t.to_x))) (void)ereaderos_light_show(glide.kept);
+    if (!sheet) return true;
+    if (glide.upright && t.gesture == UI_UP_SWIPE) { sheet = false; draw(tab == SETTINGS ? SCREEN : OPEN_SHEET); return true; }
+    draw(SHEET);
+    return true;
+}
+
+/* What the touch panel holds for one finger from its first report: the strip, and the light's slider while it shows. */
+static void grab_input(void) { ui_input_grab(line < STRIP ? UI_H : NAV, sheet ? SLIDER : (struct ui_box){}); }
+
 static void on_touch(struct ui_touch t)
 {
+    if (on_glide(t)) return;
     if (!*recovered && on_slide(t)) return;
     if (on_drag(t)) return;
     if (*recovered) {
@@ -3264,7 +3287,7 @@ int ereaderos_home_main(int, char **)
             ssize_t n = read(input, events, sizeof events);
             for (ssize_t i = 0; i < n / (ssize_t)sizeof *events && !launching; ++i) {
                 struct ui_touch t;
-                if (ui_input_feed(&events[i], &t)) on_touch(t);
+                if (grab_input(), ui_input_feed(&events[i], &t)) on_touch(t);
             }
         }
         close(input);
