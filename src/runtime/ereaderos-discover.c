@@ -184,12 +184,15 @@ static int get(const char *id, const char *title, const char *author)
     snprintf(tag_file, sizeof tag_file, "%s.tag", part); /* the version the kept bytes belong to */
     (void)ereaderos_read_file(tag_file, tag, sizeof tag);
     tag[strcspn(tag, "\r\n")] = '\0'; /* one line, never a header of its own */
+    for (size_t n = strlen(tag); n && (tag[n - 1] == ' ' || tag[n - 1] == '\t'); --n) tag[n - 1] = '\0'; /* as answers are read */
     if (*tag != '"') *tag = '\0'; /* a strong ETag or none: a weak one or a date from before this version is no version */
     long long best = 0; /* the most bytes held this run: a turn without a retry only for real progress, 512 at most */
     /* Self healing: a cut answer resumes from the bytes kept, for the same version only; five tries, waiting
      * longer each time. */
+    bool rest = false; /* a pause only after a try that failed, never before a part that follows a good one */
     for (int attempt = 0, turns = 0; attempt < 5; ++attempt) {
-        if (attempt) sleep(1u << attempt);
+        if (rest) sleep(1u << attempt);
+        rest = true;
         struct stat st;
         /* Kept bytes resume only under a strong validator; without one they are no book of a known version. */
         long long have = *tag && !stat(part, &st) ? (long long)st.st_size : 0;
@@ -229,7 +232,7 @@ static int get(const char *id, const char *title, const char *author)
             ereaderos_http_close(&h);
             broken |= fd < 0 || fsync(fd);
             if (fd >= 0) close(fd);
-            if (!broken && h.status == 206 && total > got && got > best && ++turns < 512) { best = got, --attempt; continue; } /* parts that grow: free */
+            if (!broken && h.status == 206 && total > got && got > best && ++turns < 512) { best = got, --attempt, rest = false; continue; } /* parts that grow: free */
             if (got > best) best = got;
             if (broken || (total >= 0 && got != total)) continue;
         }
