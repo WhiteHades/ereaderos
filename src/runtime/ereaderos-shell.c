@@ -3251,7 +3251,7 @@ static void prewarm(void)
 
 /* Draws the whole screen without showing it, then shows only the rows that differ from `before`, not awaited:
  * a touch comes first. */
-static void redraw_quietly(const uint8_t *before)
+static void redraw_quietly(const uint8_t *before, bool whole)
 {
     size_t bytes;
     const uint8_t *px = ui_pixels(&bytes);
@@ -3262,7 +3262,10 @@ static void redraw_quietly(const uint8_t *before)
     hushed = false;
     for (int y = 0; y < UI_H; ++y)
         if (memcmp(px + (size_t)y * stride, before + (size_t)y * stride, UI_W)) top = y < top ? y : top, bottom = y;
-    if (bottom >= top) (void)ui_show((struct ui_box){ 0, top, UI_W, bottom - top + 1 }, UI_SETTLE);
+    /* After the second screen, the panel's queued refresh may have read rows mid-draw: the whole screen once more,
+     * read after the drawing ended, as the panel works in order. It drives only pixels that changed. */
+    if (whole) (void)ui_show(SCREEN, UI_SETTLE);
+    else if (bottom >= top) (void)ui_show((struct ui_box){ 0, top, UI_W, bottom - top + 1 }, UI_SETTLE);
 }
 
 /* Milliseconds to the next minute, when the clock and battery redraw. */
@@ -3410,7 +3413,7 @@ int ereaderos_home_main(int, char **)
         dialog = NO_DIALOG;
         details = -1;
         load();
-        if (home_shown) redraw_quietly(home_shown), free(home_shown), home_shown = nullptr; /* only what changed while the app was open */
+        if (home_shown) redraw_quietly(home_shown, aside), free(home_shown), home_shown = nullptr; /* only what changed while the app was open */
         else draw(SCREEN);
         bool keep = *left; /* the page the app left, stored once Home is idle: touch comes first */
         start_covers();
@@ -3468,7 +3471,8 @@ int ereaderos_home_main(int, char **)
                     size_t screen_bytes;
                     const uint8_t *screen = ui_pixels(&screen_bytes);
                     uint8_t *before = tab == HOME && lists_books() ? malloc(screen_bytes) : nullptr;
-                    if (before) memcpy(before, screen, screen_bytes), load(), redraw_quietly(before);
+                    books_stale = true; /* the sidecar changed inside its folder, which the library watch does not see */
+                    if (before) memcpy(before, screen, screen_bytes), load(), redraw_quietly(before, false);
                     free(before);
                 }
                 if (asking == 1) { read_receive(); if (dialog == ASK_RECEIVE) draw(BELOW); }

@@ -146,7 +146,11 @@ function M.home(Menu)
         if M.prewarming then -- opened hidden: the book is ready, so it waits stopped for the first tap
             M.prewarming = false
             require("ui/uimanager"):nextTick(M.park)
-        elseif ui.document then M.reading(ui.document.file) end
+        elseif ui.document then -- said once the book takes a touch: KOReader holds input back a moment after opening
+            local file, input = ui.document.file, require("device").input
+            local function said() if input._abs_ev_handler then return UIManager:scheduleIn(0.05, said) end M.reading(file) end
+            UIManager:nextTick(said)
+        end
         -- The class's handler as it is now: KOReader swaps in a filtered one while touch input is off, and
         -- then the edge is not ours either. The edge is read each time, as the screen may have turned.
         ui.onGesture = function(widget, ev, ...)
@@ -237,8 +241,14 @@ function M.leave(menu)
             c.setpgid(0, c.getpgid(c.getppid()))
             return menu:exitOrRestart(function() UIManager:quit(88) end)
         end
+        local wrote = f:write(tostring(mine))
+        if not (wrote and f:close()) then -- said in part, or not at all: the shell would wait for nothing
+            os.remove("/run/ereaderos/left")
+            M.away = false
+            c.setpgid(0, c.getpgid(c.getppid()))
+            return menu:exitOrRestart(function() UIManager:quit(88) end)
+        end
         c.setpriority(0, 0, 19) -- the shell draws Home first
-        f:write(tostring(mine)) f:close()
         UIManager:broadcastEvent(Event:new("ReadingPaused"))
         -- Saved before it stops; storage that refuses is asked again every 2 s, five times. Whatever happens
         -- the position stays in this process, and a close saves it again.
@@ -256,13 +266,16 @@ end
 function M.resumed()
     local c, UIManager, Event = C(), require("ui/uimanager"), require("ui/event")
     c.setpgid(0, c.getpgid(c.getppid()))
+    os.remove("/run/ereaderos/foreground") -- in the shell's group: the daemon's sleep holds it again
     c.setpriority(0, 0, 0)
-    rawset(_G, "EREADEROS_SHOWN", true) -- the screen is this reader's now (patch 0018)
-    -- Home set the panel's inversion as it wanted it; night mode puts it back before anything is drawn.
-    local screen = require("device").screen
-    if screen.night_mode then screen:setHWNightmode(true) end
     local function take(path) local f = io.open(path) local text = f and f:read("*a") or "" if f then f:close() os.remove(path) end return text end
     local want, shown = take("/run/ereaderos/open"), take("/run/ereaderos/shown")
+    if want ~= ":close" then -- one that only closes never touches the panel Home owns
+        rawset(_G, "EREADEROS_SHOWN", true) -- the screen is this reader's now (patch 0018)
+        -- Home set the panel's inversion as it wanted it; night mode puts it back before anything is drawn.
+        local screen = require("device").screen
+        if screen.night_mode then screen:setHWNightmode(true) end
+    end
     M.leaving, M.away = false, want == ":close" -- one that closes stays out of sight
     UIManager:nextTick(function()
         local ReaderUI = require("apps/reader/readerui")

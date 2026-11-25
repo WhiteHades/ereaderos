@@ -35,7 +35,7 @@ while [ "$SECONDS" -lt "$deadline" ]; do
             *unhealthy) echo "$slot was unhealthy; the Kindle returns to the slot before" >&2; exit 1 ;;
         esac
     else
-        for l in $(bare); do nmcli device connect "$l" >/dev/null 2>&1 || true; done
+        for l in $(bare); do timeout 10 nmcli --wait 8 device connect "$l" >/dev/null 2>&1 || true; done # never past the deadline
     fi
     sleep 2
 done
