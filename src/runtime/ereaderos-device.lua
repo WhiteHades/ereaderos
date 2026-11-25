@@ -220,8 +220,8 @@ function M.leave(menu)
         c.setpriority(0, 0, 19) -- the shell draws Home first
         f:write(tostring(mine)) f:close()
         UIManager:broadcastEvent(Event:new("ReadingPaused"))
-        if ui and ui.saveSettings then ui:saveSettings() end
-        if G_reader_settings then G_reader_settings:flush() end
+        if ui and ui.saveSettings then ui:saveSettings() -- the book's settings and the global ones, flushed once
+        elseif G_reader_settings then G_reader_settings:flush() end
         c.kill(mine, 19) -- SIGSTOP: it goes on from here when the shell resumes it
     end)
 end
