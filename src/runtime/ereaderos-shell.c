@@ -1146,6 +1146,9 @@ static struct { char path[4096]; uint8_t format; } current;
 /* Seven things on it: search, the five places, the book being read. */
 enum { SEEK, FIRST_PLACE, THE_BOOK = FIRST_PLACE + TABS, SLOTS };
 static constexpr struct ui_box DOCK = { 24, UI_H - 144, UI_W - 48, 128 };
+/* The raised bar is a card like a dialog. What sits in it is inset so its corners nest in the card's:
+ * radius = the card's radius minus the inset. The book's small cover rounds by 5, so it sits 19 in. */
+constexpr int DOCK_MARK = 12, DOCK_BOOK = CARD_RADIUS - 5;
 /* The book being read may be Home itself: Home drawn as its cover. A tap there goes Home, which
  * opens on the book, and a tap while Home is shown opens the book. Nothing stands at the end. */
 static bool book_home(void) { return setting("book_middle", 0) && *current.path && !page_back; }
@@ -1163,9 +1166,10 @@ static struct ui_box slot_box(int slot, struct ui_box in)
 
 static void draw_current(struct ui_box in)
 {
-    int h = in.h > 80 ? in.h - 32 : 52, w = h * 3 / 4, y = in.y + (in.h - h) / 2;
+    bool docked = in.x == DOCK.x && in.y == DOCK.y && in.w == DOCK.w;
+    int h = docked ? in.h - 2 * DOCK_BOOK : in.h > 80 ? in.h - 32 : 52, w = h * 3 / 4, y = in.y + (in.h - h) / 2;
     if (!*current.path) return;
-    if (!book_home()) { draw_cover((struct ui_box){ UI_W - M - w, y, w, h }, current.path, ""); return; }
+    if (!book_home()) { draw_cover((struct ui_box){ docked ? in.x + in.w - DOCK_BOOK - w : UI_W - M - w, y, w, h }, current.path, ""); return; }
     struct ui_box at = slot_box(FIRST_PLACE + tab_place(HOME), in);
     draw_cover((struct ui_box){ at.x + (at.w - w) / 2, y - 6, w, h }, current.path, "");
     if (tab == HOME) ui_round((struct ui_box){ at.x + (at.w - w) / 2, y + h + 4, w, 4 }, 2, 0); /* Home is shown */
@@ -1188,9 +1192,18 @@ static void draw_slots(struct ui_box in, bool words)
 
 static void draw_dock(void)
 {
-    ui_round(DOCK, CARD_RADIUS + 8, 0x88);
-    ui_round((struct ui_box){ DOCK.x + 2, DOCK.y + 2, DOCK.w - 4, DOCK.h - 4 }, CARD_RADIUS + 6, 255);
+    ui_round(DOCK, CARD_RADIUS, 0x88);
+    ui_round(shrink(DOCK, 2, 2), CARD_RADIUS - 2, 255);
     draw_slots(DOCK, true);
+}
+
+/* The place a finger is on in the raised bar: one stroke, inset as the card's corners ask. */
+static void dock_mark(int slot)
+{
+    struct ui_box b = shrink(slot_box(slot, DOCK), 4, DOCK_MARK);
+    if (slot == SEEK) b.w += b.x - DOCK.x - DOCK_MARK, b.x = DOCK.x + DOCK_MARK;
+    if (slot == THE_BOOK) b.w = DOCK.x + DOCK.w - DOCK_MARK - b.x;
+    ui_frame(b, 4, CARD_RADIUS - DOCK_MARK, 0);
 }
 
 static void draw_nav(void)
@@ -2063,7 +2076,7 @@ static int slider_level(int x)
  * finger, a lost touch or the sheet closing meanwhile put the remembered level back. */
 static struct { bool on, decided, upright; int kept, shown; } glide;
 /* The strip: a press on the bottom bar, owned from its first report, and the place it is over. */
-static struct { bool owned; int under; } strip = { .under = -1 };
+static struct { bool owned, raised, opened; int under; } strip = { .under = -1 }; /* raised: up when it landed; opened: by it */
 /* A slide that will not end as it began (a prompt over quick controls, a sleep, the shell stopping) leaves the light as kept. */
 static void glide_stop(void)
 {
@@ -2467,7 +2480,7 @@ static void read_receive(void)
     if (n == 1) snprintf(receive_note, sizeof receive_note, "%s wants to send %s.", sender, first);
     else snprintf(receive_note, sizeof receive_note, "%s wants to send %d files, starting with %s.", sender, n, first);
     glide_stop();
-    strip = (typeof(strip)){ false, -1 }; /* a release under the question picks nothing */
+    strip = (typeof(strip)){ .under = -1 }; /* a release under the question picks nothing */
     sheet = dock = false;
     dialog = ASK_RECEIVE;
 }
@@ -3048,27 +3061,38 @@ static bool on_slide(struct ui_touch t)
 {
     if (t.gesture == UI_LIFT) {
         if (line < STRIP || typing() || t.y < NAV || dialog || sheet || (page_back && !dock)) return false;
-        strip = (typeof(strip)){ true, -1 };
+        strip = (typeof(strip)){ .owned = true, .raised = dock, .under = -1 };
         return true;
     }
     if (!strip.owned) return false;
+    if (t.gesture == UI_PRESS) { /* held still: the bar rises under the finger, to slide along */
+        if (!dock) raise_dock(), strip.opened = true;
+        return true;
+    }
     if (t.gesture == UI_DRAG) {
-        if (!dock && t.y - t.to_y > 24) raise_dock();
+        int up = t.y - t.to_y;
+        if (!dock && up > 40) raise_dock(), strip.opened = true; /* rising raises it; a swipe along the strip turns */
         int slot = dock && t.to_y >= DOCK.y - 24 && t.to_y < DOCK.y + DOCK.h + 24 ? slot_at(t.to_x) : -1;
         if (slot == strip.under || !dock) return true;
         strip.under = slot;
         draw_dock();
-        if (slot >= 0) ui_frame(shrink(slot_box(slot, DOCK), 4, 16), 4, RADIUS, 0);
+        if (slot >= 0) dock_mark(slot);
         (void)ui_show(DOCK, UI_FAST);
         return true;
     }
-    /* A second finger or a lost touch picks nothing, and its coordinates may be none. */
+    /* A release picks the place it lifts on, once the finger slid there or the bar was already up. A second
+     * finger or a lost touch picks nothing, and its coordinates may be none. */
     int slot = t.gesture != UI_NONE && dock && ui_inside(DOCK, t.to_x, t.to_y) ? slot_at(t.to_x) : -1;
-    bool marked = strip.under >= 0;
-    strip = (typeof(strip)){ false, -1 };
-    if (slot >= 0 && (slot != THE_BOOK || *current.path)) { go_to(slot, false); return true; }
+    bool marked = strip.under >= 0, chose = marked || strip.raised, opened = strip.opened;
+    strip = (typeof(strip)){ .under = -1 };
+    if (chose && slot >= 0 && (slot != THE_BOOK || *current.path)) {
+        if (!marked) dock_mark(slot), (void)ui_show(DOCK, UI_FAST);
+        go_to(slot, false);
+        return true;
+    }
+    if (!dock && (t.gesture == UI_TAP || t.gesture == UI_HOLD)) { raise_dock(); return true; } /* a tap or a hold opens the bar */
     if (marked && dock) draw_dock(), (void)ui_show(DOCK, UI_FAST);
-    return marked || t.gesture == UI_NONE; /* a plain tap or swipe on the strip is the bar's own */
+    return marked || opened || t.gesture == UI_NONE; /* a swipe along the strip is the bar's own: the next place */
 }
 
 static void glide_show(int level)
@@ -3080,6 +3104,7 @@ static void glide_show(int level)
 }
 static bool on_glide(struct ui_touch t)
 {
+    if (glide.on && t.gesture == UI_PRESS) return true; /* a finger resting on the light changes nothing */
     if (!glide.on) {
         if (!sheet || t.gesture != UI_LIFT || !ui_inside(GLIDE, t.x, t.y)) return false;
         glide = (typeof(glide)){ .on = true, .kept = ereaderos_light_get(), .shown = -1 };
@@ -3108,7 +3133,7 @@ static void woke(int input)
 {
     bool lit = glide.on && sheet, marked = strip.under >= 0 && dock;
     glide_stop();
-    strip = (typeof(strip)){ false, -1 };
+    strip = (typeof(strip)){ .under = -1 };
     if (drag.over) drag.over = nullptr, draw(sheet ? OPEN_SHEET : SCREEN);
     else {
         if (lit) draw(SHEET); /* the slider back at the kept level */
@@ -3124,6 +3149,7 @@ static void on_touch(struct ui_touch t)
 {
     if (on_glide(t)) return;
     if (!*recovered && on_slide(t)) return;
+    if (t.gesture == UI_PRESS) return; /* only the strip and the light take a held finger */
     if (on_drag(t)) return;
     if (*recovered) {
         if (press(t, GO_HOME)) { (void)unlink(EREADEROS_RECOVERED); *recovered = '\0'; draw(SCREEN); }
@@ -3145,7 +3171,11 @@ static void on_touch(struct ui_touch t)
     if (dock && touch) {
         dock = false;
         int slot = slot_at(t.x); /* an empty end, as with no book, only lowers the bar */
-        if (ui_inside(DOCK, t.x, t.y) && slot >= 0 && (slot != THE_BOOK || *current.path)) { go_to(slot, false); return; }
+        if (ui_inside(DOCK, t.x, t.y) && slot >= 0 && (slot != THE_BOOK || *current.path)) {
+            dock_mark(slot), (void)ui_show(DOCK, UI_FAST); /* pressed as everything is: the same mark */
+            go_to(slot, false);
+            return;
+        }
         draw(BELOW);
         return;
     }

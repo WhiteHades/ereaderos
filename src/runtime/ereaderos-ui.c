@@ -257,7 +257,7 @@ uint8_t *ui_pixels(size_t *bytes)
     return px;
 }
 
-static struct { int x, y, x0, y0, slot; bool down, started, up, multi, lifted; uint16_t others; int64_t since_us; } touch;
+static struct { int x, y, x0, y0, slot; bool down, started, up, multi, lifted, pressed; uint16_t others; int64_t since_us; } touch;
 constexpr int64_t HOLD_US = 500000;
 static int grab = UI_H;
 static struct ui_box grab_box;
@@ -319,7 +319,7 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
             if (e->code == ABS_MT_TRACKING_ID && e->value >= 0) touch.others |= bit, touch.multi = true;
             else if (e->code == ABS_MT_TRACKING_ID) touch.others &= (uint16_t)~bit;
         } else if (e->code == ABS_MT_TRACKING_ID) {
-            if (e->value >= 0) touch.down = true, touch.started = touch.up = touch.lifted = false, touch.multi = touch.others;
+            if (e->value >= 0) touch.down = true, touch.started = touch.up = touch.lifted = touch.pressed = false, touch.multi = touch.others;
             else touch.up = touch.down;
         } else if (e->code == ABS_MT_POSITION_X) touch.x = e->value;
         else if (e->code == ABS_MT_POSITION_Y) touch.y = e->value;
@@ -356,9 +356,10 @@ bool ui_input_feed(const struct input_event *e, struct ui_touch *out)
 
 int ui_input_lift(int64_t now_us, struct ui_touch *out)
 {
-    if (!touch.down || !touch.started || touch.lifted || touch.multi || abs(touch.x - touch.x0) >= 40 || abs(touch.y - touch.y0) >= 40) return -1;
+    if (!touch.down || !touch.started || touch.pressed || touch.multi || abs(touch.x - touch.x0) >= 40 || abs(touch.y - touch.y0) >= 40) return -1;
     if (now_us - touch.since_us < HOLD_US) return (int)((HOLD_US - now_us + touch.since_us) / 1000 + 1);
-    touch.lifted = true;
-    *out = (struct ui_touch){ UI_LIFT, touch.x0, touch.y0, touch.x, touch.y };
+    /* Held still: a contact not yet owned is lifted; one owned from its first report is told it is held, once. */
+    *out = (struct ui_touch){ touch.lifted ? UI_PRESS : UI_LIFT, touch.x0, touch.y0, touch.x, touch.y };
+    touch.lifted = touch.pressed = true;
     return 0;
 }
