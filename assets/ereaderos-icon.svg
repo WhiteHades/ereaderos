@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- The app tile: the mark in paper on an ink rounded square, the system's own corner. -->
+  <rect width="48" height="48" rx="11" fill="#151515"/>
+  <g transform="translate(24 24) scale(.7) translate(-26.4 -24.5)" fill="none" stroke="#fbfbfa" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M11.8 24.5H41M36.2 24.5c0-7-5.4-12.5-12.2-12.5S11.8 17.5 11.8 24.5 17.3 37 24.3 37c4.3 0 7.6-1.6 10-4.6"/>
+  </g>
+</svg>

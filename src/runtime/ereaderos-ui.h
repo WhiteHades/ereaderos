@@ -24,6 +24,11 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
  * then every outline moved down 170 units and the line metrics of Noto Sans:
  * FBInk sets one baseline for all its fonts, so this centres an icon on the
  * digits and letters beside it, as measured on the panel. */
+/* The ereaderOS mark: an e whose crossbar runs on like a line of text. */
+#define UI_LOGO "\uf000"
+/* The mascot: the mark with eyes, for the moments the system speaks for itself. */
+#define UI_MASCOT "\uf001"
+#define UI_MASCOT_ASLEEP "\uf002"
 #define UI_HOME "\ue0f5"
 #define UI_BOOKS "\ue54e"
 #define UI_BOOK "\ue05f"

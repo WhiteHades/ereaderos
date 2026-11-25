@@ -8,6 +8,7 @@ export default defineConfig({
       title: 'ereaderOS',
       description: 'A quiet, fast, open reading system for e-readers.',
       favicon: '/favicon.svg',
+      logo: { light: './src/assets/logo-light.svg', dark: './src/assets/logo-dark.svg', alt: '' },
       customCss: ['./src/styles/tokens.css', './src/styles/site.css'],
       components: { Head: './src/components/Head.astro', Footer: './src/components/Footer.astro', Hero: './src/components/Hero.astro' },
       head: [

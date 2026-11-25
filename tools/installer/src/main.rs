@@ -7,7 +7,7 @@
 // A window, not a console window, on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use rune::{AppSpec, Color, Cx, El, TextStyle, Tx, Waker, col, el, row, text};
+use rune::{AppSpec, Color, Cx, El, Icon, TextStyle, Tx, Waker, col, el, icon, row, text};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
@@ -20,6 +20,13 @@ const DOWNLOAD: &str = "https://github.com/WhiteHades/ereaderos/releases/latest/
 const GUIDE: &str = "https://ereaderos.org/start/install/";
 const JAILBREAK: &str = "https://kindlemodding.org/jailbreak-wizard.html";
 const NEED_MB: u64 = 300;
+
+// The ereaderOS mark, as in assets/ereaderos-logo.svg: an e whose crossbar runs on like a line of text.
+static LOGO: Icon = Icon {
+    name: "ereaderos",
+    view: 35.1,
+    body: r#"<g transform="translate(-8.8 -6.95)"><path d="M11.8 24.5H41M36.2 24.5c0-7-5.4-12.5-12.2-12.5S11.8 17.5 11.8 24.5 17.3 37 24.3 37c4.3 0 7.6-1.6 10-4.6" fill="none" stroke="currentColor" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"/></g>"#,
+};
 
 // The ereaderOS palette: white page, black ink, the panel's grays.
 const PAGE: Color = gray(1.0);
@@ -250,7 +257,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         else { el() };
 
     col().w_full().h_full().padding(32.0).gap(8.0).fill(PAGE)
-        .child(text("ereaderOS").font(TITLE).color(INK))
+        .child(row().gap(10.0).items_center().child(icon(&LOGO, 30.0).color(INK)).child(text("ereaderOS").font(TITLE).color(INK)))
         .child(text("for Kindle Paperwhite 4").font(BODY).color(SOFT))
         .child(col().w_full().pt(16.0)
             .child(step("1", "Connect", &found, s.kindle != Kindle::Missing))
@@ -317,6 +324,9 @@ fn main() {
         match done { Ok(()) => println!("Copied and checked."), Err(why) => { eprintln!("{why}"); std::process::exit(1) } }
         return;
     }
+    // Windows: the icon build.rs puts in the executable. The macOS bundle carries its own.
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
     rune::run(AppSpec {
         fonts: FONTS,
         families: ("Noto Sans", "ui-monospace"),

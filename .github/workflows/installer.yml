@@ -33,6 +33,14 @@ jobs:
             plutil -insert "${kv%%:*}" -string "${kv#*:}" "$app/Contents/Info.plist"
           done
           plutil -insert NSHighResolutionCapable -bool YES "$app/Contents/Info.plist"
+          # The Dock and Finder icon: assets/ereaderos-icon.png at each size macOS asks for.
+          mkdir -p ereaderos.iconset "$app/Contents/Resources"
+          for px in 16 32 128 256; do
+            sips -z $px $px assets/ereaderos-icon.png --out ereaderos.iconset/icon_${px}x${px}.png >/dev/null
+            [ $px -le 128 ] && sips -z $((px * 2)) $((px * 2)) assets/ereaderos-icon.png --out ereaderos.iconset/icon_${px}x${px}@2x.png >/dev/null
+          done
+          iconutil -c icns ereaderos.iconset -o "$app/Contents/Resources/ereaderos.icns"
+          plutil -insert CFBundleIconFile -string ereaderos "$app/Contents/Info.plist"
           codesign --force --sign - "$app"
           ditto -c -k --keepParent "$app" ereaderos-installer-macos.zip
           stat -f '%z B zipped' ereaderos-installer-macos.zip
