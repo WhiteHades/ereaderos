@@ -187,34 +187,44 @@ const facts = [
   };
   pick('[data-look]').addEventListener('click', (e) => look(e.currentTarget as HTMLElement));
 
-  // The reel: native scrolling does the work; this only says where it is. A
-  // picture at the center opens that screen on the running Kindle.
+  // The reel: native scrolling does the work; this only says where it is. The card in the middle is
+  // read from where the cards stand at that moment, so a late scroll event never holds a step back.
+  // A picture at the center opens that screen on the running Kindle.
   const reel = pick('[data-reel]'), line = pick('.reel .line i');
   const cards = [...reel.children] as HTMLElement[];
-  let now = 0;
-  const go = (i: number, behavior: ScrollBehavior = still.matches ? 'auto' : 'smooth') => {
-    const card = cards[Math.max(0, Math.min(cards.length - 1, i))];
-    reel.scrollTo({ left: card.offsetLeft - (reel.clientWidth - card.offsetWidth) / 2, behavior });
+  const steps = [...document.querySelectorAll<HTMLButtonElement>('[data-step]')];
+  const middle = () => {
+    const view = reel.getBoundingClientRect(), mid = view.left + view.width / 2;
+    let best = 0, gap = Infinity;
+    cards.forEach((card, i) => { const r = card.getBoundingClientRect(), d = Math.abs(r.left + r.width / 2 - mid); if (d < gap) gap = d, best = i; });
+    return best;
   };
-  const seen = new IntersectionObserver((entries) => {
-    for (const e of entries) if (e.isIntersecting) {
-      now = cards.indexOf(e.target as HTMLElement);
-      line.style.transform = `translateX(${now * 100}%)`;
-      document.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => { b.disabled = now + Number(b.dataset.step) < 0 || now + Number(b.dataset.step) >= cards.length; });
-    }
-  }, { root: reel, rootMargin: '0px -49% 0px -49%' });
+  const go = (i: number, behavior: ScrollBehavior = still.matches ? 'auto' : 'smooth') => {
+    const card = cards[Math.max(0, Math.min(cards.length - 1, i))].getBoundingClientRect(), view = reel.getBoundingClientRect();
+    reel.scrollBy({ left: card.left + card.width / 2 - (view.left + view.width / 2), behavior });
+  };
+  let shown = -1, queued = 0;
+  const mark = () => {
+    queued = 0;
+    const now = middle();
+    if (now === shown) return;
+    shown = now;
+    line.style.transform = `translateX(${now * 100}%)`;
+    steps.forEach((b) => { b.disabled = now + Number(b.dataset.step) < 0 || now + Number(b.dataset.step) >= cards.length; });
+  };
+  reel.addEventListener('scroll', () => { queued ||= requestAnimationFrame(mark); }, { passive: true });
   go(5, 'instant'); // both sides full from the start
+  mark();
   cards.forEach((card, i) => {
-    seen.observe(card);
     const button = card.querySelector('button')!;
     button.addEventListener('click', () => {
-      if (i !== now) { go(i); return; }
+      if (i !== middle()) { go(i); return; }
       look(button);
       void kindle.show(button.dataset.show!);
     });
     button.addEventListener('focus', () => { if (button.matches(':focus-visible')) go(i); });
   });
-  document.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => b.addEventListener('click', () => go(now + Number(b.dataset.step))));
+  steps.forEach((b) => b.addEventListener('click', () => go(middle() + Number(b.dataset.step))));
   dialog.addEventListener('pointermove', (e) => {
     if (screen.contains(e.target as Node)) aim(0, 0);
     else aim((e.clientX / innerWidth - 0.5) * 2, (e.clientY / innerHeight - 0.5) * 2);

@@ -59,7 +59,9 @@ ul.unseen:focus-within button { min-block-size: 2.75rem; padding-inline: 0.875re
 .front .aside { color: var(--ink-soft); }
 /* The reel: one row on native scrolling. Where the browser can tie motion to scroll, pictures turn away and dim
    as they leave the center, and only the one there speaks. After React Bits' Depth Carousel. */
-.reel ul { --card: clamp(11rem, 8rem + 12vw, 16rem); display: flex; gap: clamp(0.75rem, 0.4rem + 1.4vw, 1.5rem); margin: 0; padding: 0.5rem calc(50% - var(--card) / 2) 0; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; list-style: none; perspective: 1200px; outline-offset: 4px; }
+.reel ul { --card: clamp(11rem, 8rem + 12vw, 16rem); --gap: clamp(0.75rem, 0.4rem + 1.4vw, 1.5rem); display: flex; gap: var(--gap); margin: 0; padding: 0.5rem 0 0; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; list-style: none; perspective: 1200px; outline-offset: 4px; }
+/* Room at both ends so the first and the last card reach the middle. Spacers, not padding: Firefox leaves a flex scroller's end padding out of its scroll range. */
+.reel ul::before, .reel ul::after { content: ""; flex: none; inline-size: calc(50% - var(--card) / 2 - var(--gap)); }
 .reel li { flex: none; inline-size: var(--card); margin: 0; scroll-snap-align: center; display: grid; gap: var(--space-s); align-content: start; view-timeline: --card inline; }
 .reel li button { padding: 0; border: 0; border-radius: 0.75rem; background: transparent; cursor: pointer; touch-action: manipulation; }
 .reel li button:active { scale: 0.98; }
