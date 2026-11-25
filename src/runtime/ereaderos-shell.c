@@ -3351,8 +3351,8 @@ int ereaderos_home_main(int, char **)
 /* An icon over a title, and how to go on at the foot; the mark stands larger. */
 static void draw_note(int y, const char *icon, const char *title, const char *note)
 {
-    bool mark = !strcmp(icon, UI_MASCOT) || !strcmp(icon, UI_MASCOT_ASLEEP);
-    int size = mark ? 208 : 112, gap = mark ? 0 : 8;
+    bool mark = !strcmp(icon, UI_MASCOT) || !strcmp(icon, UI_ASLEEP);
+    int size = !strcmp(icon, UI_ASLEEP) ? 288 : mark ? 208 : 112, gap = mark ? 0 : 8; /* the sleeper is an icon, with an icon's margin */
     ui_text((struct ui_box){ 0, y, UI_W, size + 24 }, icon, size, UI_ICON, UI_CENTER, mark ? 0x11 : 0x33, 1);
     ui_text((struct ui_box){ 0, y + size + gap, UI_W, 72 }, title, sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
     ui_text((struct ui_box){ 0, UI_H - 200, UI_W, 72 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 1);
@@ -3426,7 +3426,7 @@ static void draw_sleeping(const struct item *book)
     char small[4128];
     snprintf(small, sizeof small, "%.*s.sdr/ereaderos-cover-fill.gray", (int)(extension(at(book->path)) - at(book->path) - 1), at(book->path));
     if ((cover_ready(at(book->path)) && draw_whole(SLEEP_COVER ".gray", UI_W, UI_H)) || draw_whole(small, 240, 320)) return;
-    ui_text((struct ui_box){ 2 * M, 480, UI_W - 4 * M, 232 }, UI_MASCOT_ASLEEP, 208, UI_ICON, UI_CENTER, 0x11, 1);
+    ui_text((struct ui_box){ 2 * M, 440, UI_W - 4 * M, 312 }, UI_ASLEEP, 288, UI_ICON, UI_CENTER, 0x11, 1);
     ui_text((struct ui_box){ 2 * M, 760, UI_W - 4 * M, 240 }, at(book->title), sz.display, UI_BOLD, UI_CENTER, 0, 3);
     ui_text((struct ui_box){ 2 * M, 1020, UI_W - 4 * M, 80 }, at(book->detail), sz.title, UI_REGULAR, UI_CENTER, 0x55, 1);
 }
@@ -3464,7 +3464,7 @@ int ereaderos_sleep_screen(bool show)
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
             draw_cover(c, at(list.items[shelves.lead].path), at(list.items[shelves.lead].title));
         }
-        draw_note(y, cover ? UI_ASLEEP : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
+        draw_note(y, UI_ASLEEP, "Sleeping", "Press power to wake");
     shown:;
     } else {
         memcpy(pixels, saved, bytes);
