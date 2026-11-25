@@ -50,7 +50,7 @@ static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, U
     /* The library's one row: which books, their order, and covers or a list. */
     FILTER = { 0, BAR + HEAD, UI_W / 2, CHIPS }, SORT = { UI_W / 2, BAR + HEAD, UI_W / 2 - M - 120, CHIPS },
     VIEW = { UI_W - M - 84, BAR + HEAD, 108, CHIPS },
-    TYPED_DONE = { UI_W - 200, BAR, 200, TYPED }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
+    SEARCH_BACK = { 0, BAR, M + 72, TYPED }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
     SHEET = { 0, BAR, UI_W, 392 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 392 }, HANDLE = { 0, BAR + 324, UI_W, 68 },
     DIMMER = { M - 16, BAR + 216, 96, 120 }, SLIDER = { M + 80, BAR + 216, UI_W - 2 * M - 160, 120 },
     BRIGHTER = { UI_W - M - 80, BAR + 216, 96, 120 },
@@ -1246,12 +1246,13 @@ static const char *shelf_label(void)
 static void draw_library(void)
 {
     if (searching) {
-        struct ui_box field = { M, BAR + 24, TYPED_DONE.x - M - 16, TYPED - 48 };
+        /* Back closes the search; the results follow each letter, and Open opens the best. */
+        struct ui_box field = { SEARCH_BACK.x + SEARCH_BACK.w, BAR + 24, UI_W - M - SEARCH_BACK.x - SEARCH_BACK.w, TYPED - 48 };
+        ui_text((struct ui_box){ M, BAR, 56, TYPED }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
         ui_round(field, RADIUS, 0xee);
         ui_text((struct ui_box){ field.x + 24, field.y, 56, field.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
         ui_text((struct ui_box){ field.x + 88, field.y, field.w - 112, field.h }, *query ? query : "Search books",
                 sz.body, UI_REGULAR, UI_LEFT, *query ? 0 : 0x77, 1);
-        ui_text(TYPED_DONE, "Done", sz.body, UI_BOLD, UI_CENTER, 0, 1);
     } else {
         static const char *const order_names[] = { "By recent", "By title", "By author" };
         draw_title("Library", nullptr, nullptr);
@@ -1274,7 +1275,7 @@ static void draw_library(void)
                 searching ? "No books match." : list.count ? "No books on this shelf." :
                 "No books yet. Send one with LocalSend or copy it into the documents folder.",
                 sz.body, UI_REGULAR, UI_CENTER, 0x55, 3);
-    if (searching) draw_keys("Search");
+    if (searching) draw_keys("Open");
     else draw_pager();
 }
 
@@ -2056,10 +2057,11 @@ static struct ui_box panel_row(size_t i) { return (struct ui_box){ 0, BAR + HEAD
 static void draw_panel(void)
 {
     if (panel == NAME_COLLECTION) {
-        struct ui_box field = { M, BAR + 24, TYPED_DONE.x - M - 16, TYPED - 48 };
+        /* Back leaves it unsaved; Create makes it. One control each. */
+        draw_title("New collection", details >= 0 ? "Collections" : "Show", nullptr);
+        struct ui_box field = { M, BAR + TYPED, UI_W - 2 * M, TYPED - 32 };
         ui_round(field, RADIUS, 0xee);
         ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *new_name ? new_name : "Collection name", sz.body, UI_REGULAR, UI_LEFT, *new_name ? 0 : 0x77, 1);
-        ui_text(TYPED_DONE, "Done", sz.body, UI_BOLD, UI_CENTER, 0, 1);
         draw_keys("Create");
         return;
     }
@@ -2426,8 +2428,9 @@ static bool turn(struct ui_touch t, size_t *now, size_t all);
 static void on_panel(struct ui_touch t)
 {
     if (panel == NAME_COLLECTION) {
+        if (press_back(t)) { panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF; draw(BELOW); return; }
         int k = key_hit(t, new_name, sizeof new_name);
-        if (k == 2 || press_icon(t, TYPED_DONE)) {
+        if (k == 2) {
             if (*new_name && collections_add(new_name, details >= 0 ? at(list.items[details].path) : nullptr)) unsaved();
             panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF;
             draw(BELOW);
@@ -2516,7 +2519,8 @@ static int key_hit(struct ui_touch t, char *text, size_t size)
 static void on_keys(struct ui_touch t)
 {
     int k = key_hit(t, query, sizeof query);
-    if (k == 2 || press_icon(t, TYPED_DONE)) { searching = false; page = 0; refine(); draw(BELOW); return; }
+    if (press_icon(t, SEARCH_BACK)) { searching = false; page = 0; refine(); draw(BELOW); return; }
+    if (k == 2) { if (list.shown) open_book(&list.items[list.view[0]], nullptr); return; }
     if (!k) {
         for (size_t i = 0; i < list.shown && (int)i < (KEYS_Y - list_top()) / row_h(); ++i)
             if (press(t, row((int)i))) { open_book(&list.items[list.view[i]], nullptr); return; }
