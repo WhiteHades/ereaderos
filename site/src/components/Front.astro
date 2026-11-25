@@ -173,9 +173,9 @@ const facts = [
   const reel = pick('[data-reel]'), line = pick('.reel .line i');
   const cards = [...reel.children] as HTMLElement[];
   let now = 0;
-  const go = (i: number) => {
+  const go = (i: number, behavior: ScrollBehavior = still.matches ? 'auto' : 'smooth') => {
     const card = cards[Math.max(0, Math.min(cards.length - 1, i))];
-    reel.scrollTo({ left: card.offsetLeft - (reel.clientWidth - card.offsetWidth) / 2, behavior: still.matches ? 'auto' : 'smooth' });
+    reel.scrollTo({ left: card.offsetLeft - (reel.clientWidth - card.offsetWidth) / 2, behavior });
   };
   const seen = new IntersectionObserver((entries) => {
     for (const e of entries) if (e.isIntersecting) {
@@ -184,6 +184,7 @@ const facts = [
       document.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((b) => { b.disabled = now + Number(b.dataset.step) < 0 || now + Number(b.dataset.step) >= cards.length; });
     }
   }, { root: reel, rootMargin: '0px -49% 0px -49%' });
+  go(5, 'instant'); // both sides full from the start
   cards.forEach((card, i) => {
     seen.observe(card);
     const button = card.querySelector('button')!;

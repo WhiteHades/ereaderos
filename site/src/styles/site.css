@@ -13,7 +13,7 @@
 [data-has-hero] .page { --sl-content-width: 72rem; }
 [data-has-hero] .content-panel { border: 0; }
 [data-has-hero] .sl-container { max-inline-size: min(72rem, 100%); }
-.front { display: grid; row-gap: var(--space-xl); }
+.front { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: var(--space-xl); }
 .front :is(h1, h2, p, ul) { margin: 0; }
 .front h1 { font-size: var(--text-display); font-weight: 560; letter-spacing: -0.022em; line-height: 1.02; text-wrap: balance; }
 .front h2 { font-size: var(--text-title); font-weight: 560; letter-spacing: -0.012em; line-height: 1.15; text-wrap: balance; }
@@ -73,8 +73,9 @@
 @keyframes speak { from, 36%, 64%, to { opacity: 0; } 50% { opacity: 1; } }
 @keyframes dim { from, to { opacity: 0.35; } 50% { opacity: 1; } }
 @supports (animation-timeline: view()) {
-  .reel li button { animation: dim linear both; animation-timeline: --card; }
-  .reel li p { animation: speak linear both; animation-timeline: --card; }
+  .reel li button { animation: dim linear both; }
+  .reel li p { animation: speak linear both; }
+  .reel ul li > * { animation-timeline: --card; } /* apart: the minifier would fold it into the shorthand, which takes none */
 }
 @media (prefers-reduced-motion: no-preference) {
   .line i { transition: transform 250ms var(--ease-out); }
