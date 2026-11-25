@@ -1,0 +1,17 @@
+---
+title: "First steps"
+description: "Find your way around in a minute."
+---
+
+The bar at the bottom opens **Home**, **Library**, **Files**, **Apps** and **Settings**.
+
+| You want to | Do this |
+| --- | --- |
+| Read | Tap a cover |
+| See a book's page | Hold its cover |
+| Set the light, night mode or Wi-Fi | Tap the top bar, or swipe down from it |
+| Go back | Tap the name at the top left, or swipe right from the left edge |
+| Return from a book | Open the reader's menu at the top, then **ereaderOS Home** |
+| Sleep or wake | Press the power button |
+
+A hold on a tab is a shortcut: **Home** clears the screen, **Library** searches, **Apps** opens the terminal and **Settings** opens Wi-Fi.

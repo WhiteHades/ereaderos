@@ -1,0 +1,67 @@
+/* Allo for text, JetBrains Mono for code: both SIL Open Font License 1.1, served from here. */
+@font-face {
+  font-family: Allo;
+  src: url('../assets/fonts/allo.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+/* One gray scale, as on the panel. Starlight's own names take their values here. */
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(oklch(0.988 0.002 100), oklch(0.2 0 none));
+  --paper-soft: light-dark(oklch(0.96 0.002 100), oklch(0.245 0 none));
+  --ink: light-dark(oklch(0.2 0 none), oklch(0.95 0 none));
+  --ink-soft: light-dark(oklch(0.43 0 none), oklch(0.75 0 none));
+  --line: light-dark(oklch(0.88 0 none), oklch(0.36 0 none));
+  --focus: light-dark(oklch(0.2 0 none), oklch(0.95 0 none));
+
+  --space-s: clamp(0.75rem, 0.7rem + 0.25vw, 1rem);
+  --space-m: clamp(1.25rem, 1.1rem + 0.8vw, 2rem);
+  --space-l: clamp(2.5rem, 2rem + 2.4vw, 4.5rem);
+  --space-xl: clamp(4rem, 3rem + 5vw, 8rem);
+  --text-lead: clamp(1.1rem, 1.04rem + 0.35vw, 1.35rem);
+  --text-title: clamp(1.5rem, 1.3rem + 1vw, 2.2rem);
+  --text-display: clamp(2.4rem, 1.7rem + 3.4vw, 4.6rem);
+  --press: 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+:root,
+:root[data-theme='light'] {
+  --sl-color-accent-low: var(--paper-soft);
+  --sl-color-accent: var(--ink);
+  --sl-color-accent-high: var(--ink);
+  --sl-color-text-accent: var(--ink);
+  --sl-color-text-invert: var(--paper);
+  --sl-color-white: var(--ink);
+  --sl-color-black: var(--paper);
+  --sl-color-text: var(--ink);
+  --sl-color-bg: var(--paper);
+  --sl-color-bg-nav: var(--paper);
+  --sl-color-bg-sidebar: var(--paper);
+  --sl-color-bg-inline-code: var(--paper-soft);
+  --sl-color-hairline: var(--line);
+  --sl-color-hairline-light: var(--line);
+  --sl-color-hairline-shade: var(--line);
+  --sl-color-gray-1: var(--ink);
+  --sl-color-gray-2: var(--ink);
+  --sl-color-gray-3: var(--ink-soft);
+  --sl-color-gray-4: var(--ink-soft);
+  --sl-color-gray-5: var(--line);
+  --sl-color-gray-6: var(--paper-soft);
+  --sl-color-gray-7: var(--paper-soft);
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-shadow-lg: none;
+  --sl-font: Allo, ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --sl-content-width: 46rem;
+}

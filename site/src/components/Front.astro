@@ -1,0 +1,50 @@
+---
+import { Image } from 'astro:assets';
+import home from '../assets/home.png';
+import library from '../assets/library.png';
+import book from '../assets/book.png';
+import controls from '../assets/controls.png';
+import reading from '../assets/reading.png';
+const shots = [
+  { src: library, name: 'Library', text: 'Covers or a list, search, collections and read marks.' },
+  { src: book, name: 'Book', text: 'Notes, collections and the reader you choose.' },
+  { src: reading, name: 'Reading', text: 'KOReader, with its full set of type and layout controls.' },
+  { src: controls, name: 'Quick controls', text: 'Light, night mode, Wi-Fi and sleep in one pull-down.' },
+];
+const facts = [
+  ['Yours', 'No account, no store, no ads and no telemetry. SSH, your own apps and your own update keys.'],
+  ['Small', 'The system image is 52 MB. About 40 MB of memory is in use at Home.'],
+  ['Open', 'Linux, KOReader and ereaderOS are free software, and every release comes with their source.'],
+  ['Reversible', 'It starts beside the factory software, which stays. Go back for a day or for good.'],
+];
+---
+<div class="front not-content">
+  <section class="opening">
+    <div class="flow">
+      <h1 id="_top">A quiet system for the books you already own.</h1>
+      <p class="lead">ereaderOS is a small, fast, open reading system for e‑readers. It starts on your books and keeps everything on your device.</p>
+      <p class="actions">
+        <a class="action main" href="/start/devices/">Check your device</a>
+        <a class="action" href="/project/status/">Project status</a>
+      </p>
+    </div>
+    <div class="reader"><Image src={home} alt="ereaderOS Home: the current book, its progress and recent books" widths={[400, 700, 1072]} sizes="(max-width: 30rem) 90vw, 23rem" loading="eager" fetchpriority="high" quality={85} /></div>
+  </section>
+  <section class="flow">
+    <h2>Everything a reader needs, and nothing that pulls you away.</h2>
+    <ul class="shots">
+      {shots.map((s) => (
+        <li><Image src={s.src} alt="" widths={[300, 600]} sizes="(max-width: 30rem) 90vw, 16rem" quality={80} /><div><strong>{s.name}</strong><span>{s.text}</span></div></li>
+      ))}
+    </ul>
+  </section>
+  <section class="flow">
+    <h2>Built to be owned.</h2>
+    <ul class="facts">{facts.map(([name, text]) => <li><strong>{name}</strong><span>{text}</span></li>)}</ul>
+  </section>
+  <section class="flow">
+    <h2>One device today. More with help.</h2>
+    <p class="lead">The Kindle Paperwhite 4 runs today. A device is a short entry, a device tree and a kernel configuration, so owners can add theirs.</p>
+    <p class="actions"><a class="action" href="/contribute/add-a-device/">Add a device</a></p>
+  </section>
+</div>

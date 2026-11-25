@@ -17,7 +17,7 @@ use std::time::Duration;
 
 const ZIP: &str = "ereaderos-kindle-paperwhite-4.zip";
 const DOWNLOAD: &str = "https://github.com/WhiteHades/ereaderos/releases/latest/download/ereaderos-kindle-paperwhite-4.zip";
-const GUIDE: &str = "https://github.com/WhiteHades/ereaderos/blob/main/site/install.md";
+const GUIDE: &str = "https://ereaderos.org/start/install/";
 const JAILBREAK: &str = "https://kindlemodding.org/jailbreak-wizard.html";
 const NEED_MB: u64 = 300;
 

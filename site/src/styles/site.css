@@ -1,0 +1,45 @@
+/* What the docs need beyond Starlight, then the front page. */
+:where(a, button, summary, select, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.sl-markdown-content table { font-variant-numeric: tabular-nums; }
+.sl-markdown-content :is(h2, h3) { scroll-margin-block-start: calc(var(--sl-nav-height) + 1.5rem); text-wrap: balance; }
+.sl-markdown-content p { text-wrap: pretty; }
+.site-title { font-weight: 600; letter-spacing: -0.01em; }
+
+.note { margin-block-start: var(--space-l); padding-block-start: var(--space-m); border-block-start: 1px solid var(--line); color: var(--ink-soft); font-size: 0.8125rem; line-height: 1.6; max-inline-size: 70ch; }
+
+/* ---- front page ---- */
+[data-has-hero] .page { --sl-content-width: 72rem; }
+[data-has-hero] .content-panel { border: 0; }
+[data-has-hero] .sl-container { max-inline-size: min(72rem, 100%); }
+.front { display: grid; row-gap: var(--space-xl); }
+.front :is(h1, h2, p, ul) { margin: 0; }
+.front h1 { font-size: var(--text-display); font-weight: 560; letter-spacing: -0.022em; line-height: 1.02; text-wrap: balance; }
+.front h2 { font-size: var(--text-title); font-weight: 560; letter-spacing: -0.012em; line-height: 1.15; text-wrap: balance; }
+.front .lead { font-size: var(--text-lead); line-height: 1.5; color: var(--ink-soft); max-inline-size: 46ch; text-wrap: pretty; }
+.front .flow > * + * { margin-block-start: var(--space-m); }
+.opening { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: var(--space-l); align-items: center; padding-block-start: var(--space-m); }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-s); }
+.front .action { display: inline-flex; align-items: center; min-block-size: 2.75rem; padding-inline: 1.25rem; border-radius: 999px; border: 1px solid var(--ink); color: var(--ink); font-weight: 550; text-decoration: none; }
+.front .action.main { background: var(--ink); color: var(--paper); }
+@media (prefers-reduced-motion: no-preference) { .front .action { transition: transform var(--press); } }
+.front .action:active { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) {
+  .front .action:hover { background: var(--paper-soft); }
+  .front .action.main:hover { background: color-mix(in oklch, var(--ink), var(--paper) 18%); }
+}
+.reader { justify-self: center; inline-size: min(100%, 25rem); padding: 5.5% 5.5% 13%; border-radius: 1.6rem; background: light-dark(oklch(0.26 0 none), oklch(0.13 0 none)); border: 1px solid light-dark(oklch(0.26 0 none), oklch(0.36 0 none)); }
+.reader img { display: block; inline-size: 100%; block-size: auto; aspect-ratio: 1072 / 1448; border-radius: 0.2rem; margin: 0; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-l) var(--space-m); padding: 0; list-style: none; }
+.shots li { display: grid; gap: var(--space-s); align-content: start; margin: 0; }
+.shots img { inline-size: 100%; block-size: auto; aspect-ratio: 1072 / 1448; border: 1px solid var(--line); border-radius: 0.5rem; margin: 0; }
+.shots strong { display: block; font-weight: 560; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--space-l) var(--space-m); padding: 0; list-style: none; }
+.facts li { margin: 0; border-block-start: 1px solid var(--line); padding-block-start: var(--space-s); }
+.facts strong { display: block; font-weight: 560; margin-block-end: 0.35rem; }
+.front li span { color: var(--ink-soft); line-height: 1.55; }
+
+/* Docs: headings step up gently, and notices stay in the gray scale. */
+.sl-markdown-content { --sl-text-h2: 1.5rem; --sl-text-h3: 1.2rem; }
+.sl-markdown-content .starlight-aside { --sl-color-asides-border: var(--ink); --sl-color-asides-text-accent: var(--ink); background: var(--paper-soft); border-color: var(--ink); }
+.sl-markdown-content .starlight-aside__title { color: var(--ink); }
+.note a { color: inherit; }
