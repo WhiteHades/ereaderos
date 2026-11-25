@@ -136,12 +136,12 @@ static bool ck_inside(const char *from, struct ui_box b, int x, int y)
 
 double live_now(void) { return 1795574460e3; } /* a Wednesday morning */
 static double clock_ms = 1e6;
-static int zone = 360, text_size, line_style;
+static int zone = 360, text_size, line_style, night;
 
 static void start_over(void)
 {
     char config[96];
-    snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\nline=%d\n", zone, text_size, line_style);
+    snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\nline=%d\ndark=%d\n", zone, text_size, line_style, night);
     disk_put(EREADEROS_CONFIG, config, strlen(config), 0);
     disk_put(KO_HOME "/settings/collection.lua", "return {\n}\n", 11, 0);
     static const char opened_books[] = "return {\n    [1] = {\n        [\"file\"] = \"" DOCS "Frankenstein - Mary Shelley.epub\",\n    },\n    [2] = {\n        [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n    },\n}\n";
@@ -392,8 +392,32 @@ static bool begin(const char *name) { story = name; snprintf(where, sizeof where
 #define STORY(name) if (begin(name))
 #include "stories.h"
 
-int main(void)
+/* `check.sh shots`: the touched pages at the panel's own size, light and night, as PGM on the output. */
+static void shot(void)
 {
+    size_t n;
+    const uint8_t *f = ui_pixels(&n);
+    say("P5 %d %d 255\n", UI_W, UI_H);
+    for (size_t at = 0; at < n;) {
+        __wasi_size_t done = 0;
+        if (host_write(1, &(__wasi_ciovec_t){ f + at, n - at }, 1, &done) || !done) break;
+        at += done;
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && !strcmp(argv[1], "shots")) {
+        live_start(UI_W, UI_H, zone);
+        for (int i = 0; i < BOOKS; ++i) live_shelve(i);
+        live_home();
+        for (night = 0; night < 2; ++night) {
+            start_over(), shot();
+            go(LIBRARY_TAB), shot();
+            tap_at(60, 1400), key("mobu"), shot();
+        }
+        host_exit(0);
+    }
     live_start(536, 724, zone);
     for (int i = 0; i < BOOKS; ++i) live_shelve(i);
     live_home();
