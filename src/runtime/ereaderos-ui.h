@@ -27,6 +27,8 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 /* The mascot: the mark with eyes, for the moments the system speaks for itself. */
 #define UI_MASCOT "\uf001"
 #define UI_MASCOT_ASLEEP "\uf002"
+/* The same sleeper at the weight of an icon. */
+#define UI_ASLEEP "\uf003"
 #define UI_HOME "\ue0f5"
 #define UI_BOOKS "\ue54e"
 #define UI_BOOK "\ue05f"
@@ -45,7 +47,6 @@ struct ui_touch { enum ui_gesture gesture; int x, y; };
 #define UI_SUN "\ue178"
 #define UI_SUN_DIM "\ue299"
 #define UI_TIMER "\ue1e0"
-#define UI_POWER "\ue140"
 #define UI_BOLT "\ue1b4"
 #define UI_TRASH "\ue18e"
 #define UI_TERMINAL "\ue20a"

@@ -1633,7 +1633,7 @@ static void draw_settings(void)
  * night mode, the sleep timer, sleep now and settings, then the light. */
 static void draw_sheet(void)
 {
-    static const char *const icons[] = { UI_WIFI, UI_MOON, UI_TIMER, UI_POWER, UI_GEAR };
+    static const char *const icons[] = { UI_WIFI, UI_MOON, UI_TIMER, UI_ASLEEP, UI_GEAR };
     int level = ereaderos_light_get(), mid = SLIDER.y + SLIDER.h / 2;
     int knob = SLIDER.x + 24 + (level < 0 ? 0 : level) * (SLIDER.w - 48) / EREADEROS_LIGHT_MAX;
     char names[5][24] = { "Wi-Fi", "Night mode", "", "Sleep now", "Settings" };
@@ -2533,7 +2533,7 @@ int ereaderos_home_main(int, char **)
 static void draw_note(int y, const char *icon, const char *title, const char *note)
 {
     bool mark = !strcmp(icon, UI_MASCOT) || !strcmp(icon, UI_MASCOT_ASLEEP);
-    int size = mark ? 208 : 64, gap = mark ? 0 : 32;
+    int size = mark ? 208 : 112, gap = mark ? 0 : 8;
     ui_text((struct ui_box){ 0, y, UI_W, size + 24 }, icon, size, UI_ICON, UI_CENTER, mark ? 0x11 : 0x33, 1);
     ui_text((struct ui_box){ 0, y + size + gap, UI_W, 72 }, title, sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
     ui_text((struct ui_box){ 0, UI_H - 200, UI_W, 72 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 1);
@@ -2646,7 +2646,7 @@ int ereaderos_sleep_screen(bool show)
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
             draw_cover(c, at(list.items[lead].path), at(list.items[lead].title));
         }
-        draw_note(y, cover ? UI_MOON : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
+        draw_note(y, cover ? UI_ASLEEP : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
     shown:;
     } else {
         memcpy(pixels, saved, bytes);

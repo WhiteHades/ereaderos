@@ -30,7 +30,6 @@ SET = {
  'SUN': (0xe178, [c(12, 12, 4)] + [ray(i, 7.4, 9.4) for i in range(8)], []),
  'SUN_DIM': (0xe299, [c(12, 12, 4)], [c(round(12+8*math.cos(i*math.pi/4), 2), round(12+8*math.sin(i*math.pi/4), 2), .95) for i in range(8)]),
  'TIMER': (0xe1e0, [c(12, 13.25, 7.25), 'M12 9.5v3.75l2.5 1.5', 'M9.75 2.9h4.5'], []),
- 'POWER': (0xe140, ['M7.25 6.9a7.5 7.5 0 1 0 9.5 0', 'M12 3.5v7.75'], []),
  'BOLT': (0xe1b4, [], ['M13.35 2.9 5.2 13.2a.75.75 0 0 0 .6 1.2h4.9l-.85 6.2c-.1.75.85 1.15 1.3.55L18.9 10.8a.75.75 0 0 0-.6-1.2h-4.5l.85-6.15c.1-.75-.85-1.15-1.3-.55z']),
  'TRASH': (0xe18e, ['M4.5 7h15', 'M9 7V5.75a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2V7', 'M6.25 7l.75 10.9a2.5 2.5 0 0 0 2.5 2.35h5a2.5 2.5 0 0 0 2.5-2.35L17.75 7'], []),
  'TERMINAL': (0xe20a, ['M4.75 7 9.75 12l-5 5', 'M12.5 17.25h6.75'], []),
@@ -38,6 +37,7 @@ SET = {
  'CHECK': (0xe226, ['M4.75 12.75 9.5 17.5 19.25 7'], []),
  'WIFI': (0xe1ae, ['M3.25 9.6a12.6 12.6 0 0 1 17.5 0', 'M6.9 13.3a7.4 7.4 0 0 1 10.2 0'], [c(12, 17.5, 1.5)]),
  'LOCK': (0xe10b, [rect(5, 10.5, 14, 9.75, 2.75), 'M8.25 10.5V7.75a3.75 3.75 0 0 1 7.5 0v2.75'], []),
+ 'ASLEEP': (0xf003, ['M4.9 13.4H21.6M18.5 13.4c0-3.75-2.95-6.7-6.8-6.7s-6.8 2.95-6.8 6.7 2.95 6.85 6.95 6.85c2.4 0 4.3-.9 5.65-2.55', ('M7.75 10.05c.6.9 2.1.9 2.7 0M12.95 10.05c.6.9 2.1.9 2.7 0', 1.15), ('M18.1 2.3h3.5l-3.5 4.1h3.5', 1.25)], []),
  'SHIFT': (0xe1e4, ['M11.1 4.4 4.3 11.2a1 1 0 0 0 .7 1.7h2.75v4.6a1.75 1.75 0 0 0 1.75 1.75h5a1.75 1.75 0 0 0 1.75-1.75v-4.6H19a1 1 0 0 0 .7-1.7l-6.8-6.8a1.25 1.25 0 0 0-1.8 0z'], []),
 }
 
@@ -75,10 +75,11 @@ def main():
     glyphs, widths = {g: glyf[g] for g in order}, {g: hmtx[g] for g in order}
     for cp, strokes, fills in SET.values():
         shape = pathops.Path()
-        for d in strokes:
+        for d in strokes: # a finer one, for a face, brings its width
+            d, width = d if isinstance(d, tuple) else (d, 1.5)
             one = pathops.Path()
             parse_path(d, one.getPen())
-            one.stroke(1.5, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
+            one.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 4)
             one.convertConicsToQuads(0.005)
             pathops.union([one], shape.getPen())
         for d in fills: parse_path(d, shape.getPen())
