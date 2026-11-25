@@ -1103,7 +1103,7 @@ static void draw_library(void)
                 sz.body, UI_REGULAR, UI_LEFT, *query ? 0 : 0x77, 1);
         ui_text(TYPED_DONE, "Done", sz.body, UI_BOLD, UI_CENTER, 0, 1);
     } else {
-        static const char *const layouts[] = { "Recent", "Title", "Author" };
+        static const char *const order_names[] = { "By recent", "By title", "By author" };
         draw_title("Library", nullptr, nullptr);
         ui_text(VIEW, grid ? UI_LIST : UI_APPS, sz.icon, UI_ICON, UI_CENTER, 0, 1);
         ui_round(FIELD, RADIUS, 0xee);
@@ -1111,8 +1111,7 @@ static void draw_library(void)
         ui_text((struct ui_box){ FIELD.x + 88, FIELD.y, FIELD.w - 112, FIELD.h }, "Search books", sz.body, UI_REGULAR, UI_LEFT, 0x77, 1);
         int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M - 56, FILTER.h }, shelf_label(), sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
         ui_text((struct ui_box){ M + w + 12, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
-        ui_text((struct ui_box){ SORT.x, SORT.y, SORT.w - M - 52, SORT.h }, layouts[order], sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
-        ui_text((struct ui_box){ UI_W - M - 56, SORT.y, 56, SORT.h }, UI_DOWN, sz.small, UI_ICON, UI_RIGHT, 0, 1);
+        ui_text((struct ui_box){ SORT.x, SORT.y, SORT.w - M, SORT.h }, order_names[order], sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
     }
     size_t first = page * per_page();
     for (size_t i = first; i < list.shown && i < first + per_page(); ++i) {
@@ -2123,16 +2122,16 @@ static bool press_back(struct ui_touch t)
     return press_shape(t, b, (struct ui_box){ M - 24, b.y + 16, 320, b.h - 32 }, RADIUS);
 }
 
-/* A swipe from the left edge goes back one level, as on phones: a small
+/* A swipe in from either edge goes back one level, as on phones: a small
  * arrow at the edge confirms it, then the page it returns to replaces it. */
-static bool go_back(void)
+static bool go_back(bool right)
 {
     bool nested = tab == FILES && strcmp(folder, LIBRARY);
     if (!dialog && !sheet && !searching && !panel && details < 0 && settings_page == TOP && !nested && !stats_open) return false;
-    struct ui_box cue = { 0, UI_H / 2 - 56, 72, 112 };
-    ui_round((struct ui_box){ 0, cue.y, 72, cue.h }, RADIUS, 0);
-    ui_fill((struct ui_box){ 0, cue.y, RADIUS, cue.h }, 0);
-    ui_text((struct ui_box){ 8, cue.y, 56, cue.h }, UI_BACK, sz.small, UI_ICON, UI_CENTER, 255, 1);
+    struct ui_box cue = { right ? UI_W - 72 : 0, UI_H / 2 - 56, 72, 112 };
+    ui_round(cue, RADIUS, 0);
+    ui_fill((struct ui_box){ right ? UI_W - RADIUS : 0, cue.y, RADIUS, cue.h }, 0);
+    ui_text((struct ui_box){ cue.x + 8, cue.y, 56, cue.h }, UI_BACK, sz.small, UI_ICON, UI_CENTER, 255, 1);
     (void)ui_show(cue, UI_FAST);
     if (dialog == ASK_RECEIVE) answer_receive(false);
     if (dialog) dialog = NO_DIALOG;
@@ -2691,8 +2690,8 @@ static void on_touch(struct ui_touch t)
     }
     if (dialog) { on_dialog(t); return; }
     if (sheet) { on_sheet(t); return; }
-    if (panel == NOTES && t.gesture == UI_RIGHT_SWIPE && t.x < EDGE) { panel = NO_PANEL; draw(BELOW); return; }
-    if (t.gesture == UI_RIGHT_SWIPE && t.x < EDGE && go_back()) return;
+    bool right = t.gesture == UI_LEFT_SWIPE && t.x >= UI_W - EDGE;
+    if ((right || (t.gesture == UI_RIGHT_SWIPE && t.x < EDGE)) && go_back(right)) return;
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
     if (!typing() && ((touch && ui_inside(STATUS, t.x, t.y)) || (t.gesture == UI_DOWN_SWIPE && t.y < 300))) {
         sheet = true;
