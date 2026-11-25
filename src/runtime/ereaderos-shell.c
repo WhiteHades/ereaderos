@@ -3229,7 +3229,8 @@ int ereaderos_home_main(int, char **)
         }
         close(input);
         ui_close();
-        (void)ereaderos_app_run(launch_argv);
+        /* KOReader's own "ereaderOS Home" in its menus ends with 88: Home, not the page left. */
+        if (ereaderos_app_run(launch_argv) == 88) tab = HOME, page = home_top = home_depth = 0, settings_page = TOP, stats_open = false;
         record_session();
         books_stale = stats_stale = true;
     }
