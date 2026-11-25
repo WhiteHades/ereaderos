@@ -27,8 +27,7 @@ struct ui_touch { enum ui_gesture gesture; int x, y, to_x, to_y; };
 #define UI_LOGO "\uf000"
 /* The mascot: the mark with eyes, for the moments the system speaks for itself. */
 #define UI_MASCOT "\uf001"
-#define UI_MASCOT_ASLEEP "\uf002"
-/* The same sleeper at the weight of an icon. */
+/* The sleeper, with its z: one mark for sleep everywhere, from a row in Settings to the whole sleep screen. */
 #define UI_ASLEEP "\uf003"
 #define UI_HOME "\ue0f5"
 #define UI_BOOKS "\ue54e"

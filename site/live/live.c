@@ -309,7 +309,7 @@ const char *EXPORT(live_says)(void)
     return says;
 }
 /* Where a place stands in the bottom bar now: places move by hold and drag. */
-/* The bottom bar's style: words, icons, strip or mascot; the last two raise it first. */
+/* The bottom bar's style: words, icons or strip; the strip raises it first. */
 int EXPORT(live_line)(void) { return line; }
 int EXPORT(live_place)(int t) { struct ui_box b = slot_box(FIRST_PLACE + tab_place((enum tab)t), NAVBAR); return b.x + b.w / 2; }
 int EXPORT(live_page)(int book) { return books[book].page; }

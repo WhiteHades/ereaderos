@@ -54,11 +54,11 @@ static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, U
     SHEET = { 0, BAR, UI_W, 392 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 392 }, HANDLE = { 0, BAR + 324, UI_W, 68 },
     DIMMER = { M - 16, BAR + 216, 96, 120 }, SLIDER = { M + 80, BAR + 216, UI_W - 2 * M - 160, 120 },
     BRIGHTER = { UI_W - M - 80, BAR + 216, 96, 120 }, GLIDE = { SLIDER.x, SLIDER.y, SLIDER.w, HANDLE.y - SLIDER.y }, /* the slider, above the handle */
-    DIALOG = { 136, 520, 800, 352 }, CANCEL = { 136, 752, 400, 120 }, CONFIRM = { 536, 752, 400, 120 };
+    DIALOG = { 136, 496, 800, 400 }, CANCEL = { 136, 776, 400, 120 }, CONFIRM = { 536, 776, 400, 120 };
 
 /* The bottom bar is the owner's choice; what stands on it moves with its height. */
-enum line : uint8_t { WORDS, ICONS, STRIP, MASCOT, LINES };
-static const char *const line_names[] = { "Words", "Icons", "Strip", "Mascot" };
+enum line : uint8_t { WORDS, ICONS, STRIP, LINES };
+static const char *const line_names[] = { "Words", "Icons", "Strip" };
 static enum line line;
 static bool dock; /* the strip's places, raised over the page */
 static int NAV;
@@ -66,7 +66,7 @@ static struct ui_box NAVBAR, BACK, PREVIOUS, NEXT, DONE;
 static void line_layout(enum line style)
 {
     line = style;
-    NAV = UI_H - (style < STRIP ? 104 : 64);
+    NAV = UI_H - (style == WORDS ? 104 : style == ICONS ? 128 : 64); /* an icon has its name under it */
     NAVBAR = (struct ui_box){ 0, NAV, UI_W, UI_H - NAV };
     BACK = (struct ui_box){ 0, NAV, 360, UI_H - NAV };
     PREVIOUS = (struct ui_box){ 296, NAV - FOOT, 120, FOOT }, NEXT = (struct ui_box){ 656, NAV - FOOT, 120, FOOT };
@@ -77,7 +77,7 @@ static void line_layout(enum line style)
  * their place so the layout stays where the reader expects it. */
 /* Icons come in three sizes: beside words, on their own, and in the bottom bar. */
 static struct { int caption, body, title, headline, display, row, small, icon, large; } sz;
-static const char *const size_names[] = { "Standard", "Large", "Larger" };
+static const char *const size_names[] = { "Standard", "Larger", "Smaller" };
 
 /* Book formats as freedesktop MIME types: the shell lists these files and
  * opens each in an app whose desktop entry declares the type. */
@@ -724,7 +724,7 @@ static void layout_move(struct layout *o, size_t from, size_t to)
 /* Interface size, night mode and the time zone, read from the shared config. */
 static void apply_settings(void)
 {
-    static const int scale[] = { 100, 120, 140 }, icons[] = { 100, 115, 130 };
+    static const int scale[] = { 140, 160, 120 }, icons[] = { 130, 145, 115 };
     unsigned i = (unsigned)setting("interface_size", 0) % 3;
     sz = (typeof(sz)){ 26 * scale[i] / 100, 32 * scale[i] / 100, 38 * scale[i] / 100, 46 * scale[i] / 100,
                        56 * scale[i] / 100, ROW * scale[i] / 100, 36 * icons[i] / 100, 46 * icons[i] / 100, 62 * icons[i] / 100 };
@@ -1161,7 +1161,7 @@ static struct ui_box slot_box(int slot, struct ui_box in)
 
 static void draw_current(struct ui_box in)
 {
-    int h = in.h > 80 ? 72 : 52, w = h * 3 / 4, y = in.y + (in.h - h) / 2;
+    int h = in.h > 80 ? in.h - 32 : 52, w = h * 3 / 4, y = in.y + (in.h - h) / 2;
     if (!*current.path) return;
     if (!book_home()) { draw_cover((struct ui_box){ UI_W - M - w, y, w, h }, current.path, ""); return; }
     struct ui_box at = slot_box(FIRST_PLACE + tab_place(HOME), in);
@@ -1173,12 +1173,14 @@ static void draw_slots(struct ui_box in, bool words)
 {
     int px = sz.body < 40 ? sz.body : sz.caption; /* five words, at any text size */
     draw_current(in);
-    ui_text((struct ui_box){ M - 4, in.y, 72, in.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
+    ui_text((struct ui_box){ M - 4, in.y + (words ? 0 : 4), 72, words ? in.h : 68 }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1); /* level with the icons */
     for (int i = 0; i < TABS; ++i) {
         bool here = tab_at(i) == tab;
         if (tab_at(i) == HOME && book_home()) continue; /* Home is the book's cover */
-        if (words) ui_text(slot_box(FIRST_PLACE + i, in), tab_names[tab_at(i)], px, here ? UI_BOLD : UI_REGULAR, UI_CENTER, here ? 0 : 0x66, 1);
-        else ui_text(slot_box(FIRST_PLACE + i, in), tab_icons[tab_at(i)], sz.icon, UI_ICON, UI_CENTER, here ? 0 : 0x77, 1);
+        struct ui_box b = slot_box(FIRST_PLACE + i, in);
+        if (words) { ui_text(b, tab_names[tab_at(i)], px, here ? UI_BOLD : UI_REGULAR, UI_CENTER, here ? 0 : 0x66, 1); continue; }
+        ui_text((struct ui_box){ b.x, b.y + 4, b.w, 68 }, tab_icons[tab_at(i)], sz.icon, UI_ICON, UI_CENTER, here ? 0 : 0x77, 1);
+        ui_text((struct ui_box){ b.x, b.y + 68, b.w, b.h - 76 }, tab_names[tab_at(i)], sz.caption, here ? UI_BOLD : UI_REGULAR, UI_CENTER, here ? 0 : 0x66, 1);
     }
 }
 
@@ -1199,10 +1201,8 @@ static void draw_nav(void)
         ui_text((struct ui_box){ M + 36, NAV, 300, NAVBAR.h }, page_back, px, UI_REGULAR, UI_LEFT, 0x33, 1);
         ui_text((struct ui_box){ 320, NAV, UI_W - 640, NAVBAR.h }, page_title, px, UI_BOLD, UI_CENTER, 0, 1);
         if (page_action) ui_text((struct ui_box){ UI_W - SIDE - 200, NAV, 200, NAVBAR.h }, page_action, px, UI_REGULAR, UI_RIGHT, 0, 1);
-        draw_current(NAVBAR);
     } else if (tall) draw_slots(NAVBAR, line == WORDS);
-    else if (line == STRIP) ui_round((struct ui_box){ UI_W / 2 - 80, UI_H - 28, 160, 6 }, 3, 0x77);
-    else ui_text(NAVBAR, UI_MASCOT, sz.icon, UI_ICON, UI_CENTER, 0, 1);
+    else ui_round((struct ui_box){ UI_W / 2 - 80, UI_H - 28, 160, 6 }, 3, 0x77);
     if (dock) draw_dock();
 }
 
@@ -1840,6 +1840,8 @@ static size_t settings_entries(struct entry e[18])
         break;
     case DISPLAY_PAGE:
         light_text(ereaderos_light_get(), text);
+        ROW_OF("Text size", TEXT_SIZE, "%s", size_names[setting("interface_size", 0) % 3]);
+        ROW_OF("High contrast", CONTRAST, "%s", setting("contrast", 0) ? "On" : "Off");
         ROW_OF("Night mode", NIGHT_MODE, "%s", ((const char *[]){ "Off", "On", "Scheduled" })[setting("dark", 0) % 3]);
         if (setting("dark", 0) == 2) {
             ROW_OF("Starts", NIGHT_FROM, "%d:00", setting("dark_from", 20));
@@ -1848,22 +1850,25 @@ static size_t settings_entries(struct entry e[18])
         ROW_OF("Front light", LIGHT, "%s", text);
         break;
     case PERSONAL_PAGE:
-        ROW_OF("Look", SECTION);
-        ROW_OF("Text size", TEXT_SIZE, "%s", size_names[setting("interface_size", 0) % 3]);
-        ROW_OF("High contrast", CONTRAST, "%s", setting("contrast", 0) ? "On" : "Off");
-        ROW_OF("Bottom bar", LINE_OPEN, "%s", line_names[line]);
-        ROW_OF("Book in the bottom bar", BOOK_SPOT, "%s", setting("book_middle", 0) ? "In the middle" : "At the end");
-        ROW_OF("Library", LIBRARY_VIEW, "%s", grid ? "Covers" : "List");
-        ROW_OF("Order", SECTION);
+        ROW_OF("Bottom bar", SECTION);
+        ROW_OF("Style", LINE_OPEN, "%s", line_names[line]);
+        ROW_OF("Book", BOOK_SPOT, "%s", setting("book_middle", 0) ? "In the middle" : "At the end");
+        ROW_OF("Home and Library", SECTION);
         ROW_OF("Arrange Home", HOME_BLOCKS);
         ROW_OF("Places and controls", RESET_ORDER, "%s", !strcmp(layouts[TAB_ORDER].now, layouts[TAB_ORDER].own) && !strcmp(layouts[CONTROLS].now, layouts[CONTROLS].own) ? "Hold and drag" : "Reset");
+        ROW_OF("Library", LIBRARY_VIEW, "%s", grid ? "Covers" : "List");
         ROW_OF("Top bar", SECTION);
         ROW_OF("Date", SHOW_DATE, "%s", setting("show_date", 1) ? "On" : "Off");
         ROW_OF("Battery percentage", SHOW_PERCENT, "%s", setting("show_percent", 1) ? "On" : "Off");
-        ROW_OF("Asleep", SECTION);
+        break;
+    case SLEEP:
+        sleep_text(text);
+        ROW_OF("Sleep after", SLEEP_STEP, "%s", text);
         ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", ((const char *[]){ "Plain", "Book cover", "Own pictures" })[setting("sleep_cover", 1) % 3]);
         if (setting("sleep_cover", 1) == 1) ROW_OF("Cover style", SLEEP_STYLE, "%s", ((const char *[]){ "Full screen", "Whole cover", "Framed" })[cover_style()]);
         if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
+        ROW_OF("Magnetic cover", COVER_SWITCH, "%s", setting("cover", 1) ? "On" : "Off");
+        ROW_OF("Sleep now", SLEEP_NOW_ACT);
         break;
     case WIFI_PAGE:
         ROW_OF("Wi-Fi", WIFI_SWITCH, "%s", wifi_on() ? "On" : "Off");
@@ -1903,12 +1908,6 @@ static size_t settings_entries(struct entry e[18])
         if (*update.note) ROW_OF(update.note, INFO);
         break;
     }
-    case SLEEP:
-        sleep_text(text);
-        ROW_OF("Sleep after", SLEEP_STEP, "%s", text);
-        ROW_OF("Magnetic cover", COVER_SWITCH, "%s", setting("cover", 1) ? "On" : "Off");
-        ROW_OF("Sleep now", SLEEP_NOW_ACT);
-        break;
     case TIME: {
         time_t now = time(nullptr);
         struct tm tm;
@@ -1973,10 +1972,10 @@ static struct ui_box entry_box(const struct entry *e, size_t n, size_t i)
 {
     int sections = 0, rows = 0, y = BAR + HEAD;
     for (size_t k = 0; k < n; ++k) e[k].act == SECTION ? ++sections : ++rows;
-    int h = rows ? (NAV - 16 - BAR - HEAD - sections * LABEL_H) / rows : ROW;
+    int h = rows ? (NAV - 16 - BAR - HEAD - sections * (LABEL_H + 24)) / rows : ROW;
     if (h > ROW) h = ROW;
-    for (size_t k = 0; k < i; ++k) y += e[k].act == SECTION ? LABEL_H : h;
-    return (struct ui_box){ 0, y, UI_W, e[i].act == SECTION ? LABEL_H : h };
+    for (size_t k = 0; k < i; ++k) y += e[k].act == SECTION ? LABEL_H + (k ? 24 : 0) : h;
+    return (struct ui_box){ 0, y, UI_W, e[i].act == SECTION ? LABEL_H + (i ? 24 : 0) : h };
 }
 
 /* The page above this one; leaving the join page forgets what was typed there. */
@@ -2036,7 +2035,7 @@ static void draw_settings(void)
             continue;
         }
         if (e[i].act != SECTION) draw_row(b, e[i].icon, nullptr, e[i].name, nullptr, e[i].value, e[i].act > INFO);
-        else ui_text((struct ui_box){ M, b.y + 20, 600, b.h - 20 }, e[i].name, sz.caption, UI_BOLD, UI_LEFT, 0x55, 1);
+        else ui_text((struct ui_box){ M, b.y + b.h - 44, 600, 44 }, e[i].name, sz.caption, UI_BOLD, UI_LEFT, 0x55, 1);
     }
 }
 
@@ -2111,14 +2110,19 @@ static struct ui_box arrange_row(size_t i)
     return (struct ui_box){ 0, BAR + HEAD + (int)i * h, UI_W, h };
 }
 /* A picture of the screen with each kind of bottom bar. */
-static struct ui_box line_card(int i) { int w = (UI_W - 2 * M - 40) / 2, h = (NAV - BAR - HEAD - 24) / 2; return (struct ui_box){ M + i % 2 * (w + 40), BAR + HEAD + i / 2 * h, w, h }; }
+static struct ui_box line_card(int i) /* two above, the third centered below; one size whatever the bar */
+{
+    int w = (UI_W - 2 * M - 40) / 2, h = (UI_H - 128 - BAR - HEAD - 24) / 2;
+    return (struct ui_box){ i < 2 ? M + i * (w + 40) : (UI_W - w) / 2, BAR + HEAD + i / 2 * h, w, h };
+}
 static void draw_line_card(struct ui_box c, enum line style)
 {
     int h = c.h - 88, w = h * 3 / 4, x = c.x + (c.w - w) / 2, foot = c.y + h - (style < STRIP ? 44 : 28), side = 20;
     ui_round((struct ui_box){ x, c.y, w, h }, CARD_RADIUS, style == line ? 0 : 0xaa);
     int edge = style == line ? 5 : 2;
     ui_round((struct ui_box){ x + edge, c.y + edge, w - 2 * edge, h - 2 * edge }, CARD_RADIUS - edge, 255);
-    ui_round((struct ui_box){ x + side, c.y + side, w / 3, w * 4 / 9 }, 6, 0xaa);
+    if (*current.path) draw_cover((struct ui_box){ x + side, c.y + side, w / 3, w * 4 / 9 }, current.path, "");
+    else ui_round((struct ui_box){ x + side, c.y + side, w / 3, w * 4 / 9 }, 6, 0xaa);
     for (int i = 0; i < 3; ++i) ui_round((struct ui_box){ x + side + w / 3 + 14, c.y + side + 8 + i * 26, w / 2 - 20 * i - 20, 8 }, 4, i ? 0xcc : 0x88);
     for (int i = 0; i < 4; ++i) ui_round((struct ui_box){ x + side + i * (w - 2 * side + 8) / 4, c.y + side + w * 4 / 9 + 24, (w - 2 * side) / 4 - 8, w / 3 - 10 }, 5, 0xcc);
     bool middle = setting("book_middle", 0);
@@ -2126,13 +2130,19 @@ static void draw_line_card(struct ui_box c, enum line style)
         int sw = (w - 2 * side) / (TABS + 2), sx = x + side + (i + 1) * sw;
         if (i < 0) { ui_frame((struct ui_box){ sx + sw / 2 - 11, foot + 3, 22, 22 }, 3, 11, 0x77); continue; } /* a ring for the search mark */
         if (i == TABS && middle) continue; /* the book is Home */
-        if (i == (middle ? 2 : TABS)) { ui_round((struct ui_box){ sx + sw / 2 - 10, foot, 20, 28 }, 3, 0x88); continue; }
+        if (i == (middle ? 2 : TABS)) {
+            if (*current.path) draw_cover((struct ui_box){ sx + sw / 2 - 10, foot, 20, 28 }, current.path, "");
+            else ui_round((struct ui_box){ sx + sw / 2 - 10, foot, 20, 28 }, 3, 0x88);
+            continue;
+        }
         bool home = i == 2;
         if (style == WORDS) ui_round((struct ui_box){ sx + 6, foot + 12, sw - 12, 8 }, 4, home ? 0 : 0xaa);
-        else ui_frame((struct ui_box){ sx + sw / 2 - 12, foot + 4, 24, 24 }, 3, 7, home ? 0 : 0xaa);
+        else {
+            ui_frame((struct ui_box){ sx + sw / 2 - 10, foot - 4, 20, 20 }, 3, 6, home ? 0 : 0xaa);
+            ui_round((struct ui_box){ sx + 6, foot + 22, sw - 12, 6 }, 3, home ? 0 : 0xcc); /* its name */
+        }
     }
     if (style == STRIP) ui_round((struct ui_box){ x + w / 2 - 34, foot + 14, 68, 6 }, 3, 0x77);
-    if (style == MASCOT) ui_text((struct ui_box){ x, foot - 20, w, 44 }, UI_MASCOT, sz.small, UI_ICON, UI_CENTER, 0, 1);
     ui_text((struct ui_box){ c.x, c.y + h + 8, c.w, 64 }, line_names[style], sz.body, style == line ? UI_BOLD : UI_REGULAR, UI_CENTER, style == line ? 0 : 0x55, 1);
 }
 
@@ -2209,12 +2219,12 @@ static void draw_dialog(void)
                                           "Receive books?", "Return to Kindle software?", "Delete this collection?" },
         *const notes[] = { "", "Your reading position is saved.", "Press the power button to turn it on again.",
                            "Its notes, highlights and reading position go with it.", "You will need its password to join it again.",
-                           receive_note, "ereaderOS stays installed. To come back, open KUAL and choose Start ereaderOS.", "Its books stay in the library." },
+                           receive_note, "ereaderOS stays installed. Open KUAL to come back.", "Its books stay in the library." },
         *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept", "Return", "Delete" };
     ui_round(DIALOG, CARD_RADIUS, 0x88);
     ui_round((struct ui_box){ DIALOG.x + 2, DIALOG.y + 2, DIALOG.w - 4, DIALOG.h - 4 }, CARD_RADIUS - 2, 255);
     ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 40, DIALOG.w - 80, 64 }, titles[dialog], sz.title, UI_BOLD, UI_CENTER, 0, 1);
-    ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 112, DIALOG.w - 80, 96 }, notes[dialog], sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
+    ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 112, DIALOG.w - 80, 144 }, notes[dialog], sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
     ui_fill((struct ui_box){ DIALOG.x + 2, CANCEL.y, DIALOG.w - 4, 1 }, 0xcc);
     ui_fill((struct ui_box){ CONFIRM.x, CANCEL.y + 24, 1, CANCEL.h - 48 }, 0xcc);
     ui_text(CANCEL, dialog == ASK_RECEIVE ? "Decline" : "Cancel", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
@@ -3142,7 +3152,7 @@ static void on_touch(struct ui_touch t)
         return;
     }
     if (on_line && touch && !page_back && line >= STRIP) { raise_dock(); return; }
-    if (on_line && touch && (!page_back || slot_at(t.x) == THE_BOOK)) {
+    if (on_line && touch && !page_back) {
         int slot = slot_at(t.x);
         if (slot == SEEK || slot == THE_BOOK) (void)press_icon(t, slot_box(slot, NAVBAR));
         go_to(slot, t.gesture == UI_HOLD);
@@ -3196,7 +3206,7 @@ static int next_minute(void)
 }
 
 /* The page that says whether the owner's pictures are ready. */
-static bool picture_page(void) { return tab == SETTINGS && settings_page == PERSONAL_PAGE && !sheet && !panel && !dialog; }
+static bool picture_page(void) { return tab == SETTINGS && settings_page == SLEEP && !sheet && !panel && !dialog; }
 
 /* A list that a new book changes, while nothing covers it. */
 static bool lists_books(void) { return !sheet && !panel && !dialog && details < 0 && !searching && tab != SETTINGS && tab != APPS; }
@@ -3338,11 +3348,11 @@ int ereaderos_home_main(int, char **)
     }
 }
 
-/* An icon over a title, and how to go on at the foot; the mark stands larger. */
-static void draw_note(int y, const char *icon, const char *title, const char *note)
+/* An icon of the given size over a title, and how to go on at the foot. */
+static void draw_note(int y, int size, const char *icon, const char *title, const char *note)
 {
-    bool mark = !strcmp(icon, UI_MASCOT) || !strcmp(icon, UI_MASCOT_ASLEEP);
-    int size = mark ? 208 : 112, gap = mark ? 0 : 8;
+    bool mark = !strcmp(icon, UI_MASCOT) || !strcmp(icon, UI_ASLEEP);
+    int gap = mark ? 0 : 8; /* the sleeper is an icon, with an icon's margin */
     ui_text((struct ui_box){ 0, y, UI_W, size + 24 }, icon, size, UI_ICON, UI_CENTER, mark ? 0x11 : 0x33, 1);
     ui_text((struct ui_box){ 0, y + size + gap, UI_W, 72 }, title, sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
     ui_text((struct ui_box){ 0, UI_H - 200, UI_W, 72 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 1);
@@ -3354,8 +3364,8 @@ int ereaderos_off_screen(bool empty)
     int result = ui_open();
     if (result < 0) return result;
     ui_fill(SCREEN, 255);
-    if (empty) draw_note(560, UI_BATTERY_0, "Battery empty", "Charge it, then press power to start");
-    else draw_note(480, UI_MASCOT, "Powered off", "Press power to start");
+    if (empty) draw_note(560, 112, UI_BATTERY_0, "Battery empty", "Charge it, then press power to start");
+    else draw_note(480, 208, UI_MASCOT, "Powered off", "Press power to start");
     result = ui_show(SCREEN, UI_FLASH);
     ui_close();
     return result;
@@ -3416,7 +3426,7 @@ static void draw_sleeping(const struct item *book)
     char small[4128];
     snprintf(small, sizeof small, "%.*s.sdr/ereaderos-cover-fill.gray", (int)(extension(at(book->path)) - at(book->path) - 1), at(book->path));
     if ((cover_ready(at(book->path)) && draw_whole(SLEEP_COVER ".gray", UI_W, UI_H)) || draw_whole(small, 240, 320)) return;
-    ui_text((struct ui_box){ 2 * M, 480, UI_W - 4 * M, 232 }, UI_MASCOT_ASLEEP, 208, UI_ICON, UI_CENTER, 0x11, 1);
+    ui_text((struct ui_box){ 2 * M, 440, UI_W - 4 * M, 312 }, UI_ASLEEP, 288, UI_ICON, UI_CENTER, 0x11, 1);
     ui_text((struct ui_box){ 2 * M, 760, UI_W - 4 * M, 240 }, at(book->title), sz.display, UI_BOLD, UI_CENTER, 0, 3);
     ui_text((struct ui_box){ 2 * M, 1020, UI_W - 4 * M, 80 }, at(book->detail), sz.title, UI_REGULAR, UI_CENTER, 0x55, 1);
 }
@@ -3448,13 +3458,12 @@ int ereaderos_sleep_screen(bool show)
         bool cover = list.shown && choice;
         if (cover) home_fill(); /* the book Home leads with */
         if (cover && choice == 1 && cover_style() != COVER_FRAMED) { draw_sleeping(&list.items[shelves.lead]); goto shown; }
-        int y = cover ? 1000 : 480;
         if (cover) {
             struct ui_box c = { UI_W / 2 - 270, 220, 540, 720 };
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
             draw_cover(c, at(list.items[shelves.lead].path), at(list.items[shelves.lead].title));
         }
-        draw_note(y, cover ? UI_ASLEEP : UI_MASCOT_ASLEEP, "Sleeping", "Press power to wake");
+        draw_note(cover ? 968 : 480, cover ? 160 : 288, UI_ASLEEP, "Sleeping", "Press power to wake");
     shown:;
     } else {
         memcpy(pixels, saved, bytes);

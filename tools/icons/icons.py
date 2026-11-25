@@ -104,7 +104,7 @@ def main():
     name = os.path.join(os.path.dirname(__file__), '../../src/runtime/ereaderos-icons.ttf')
     font = TTFont(name)
     glyf, hmtx = font['glyf'], font['hmtx']
-    keep = {0xf000, 0xf001, 0xf002}
+    keep = {0xf000, 0xf001}
     cmap = {cp: g for cp, g in font.getBestCmap().items() if cp in keep}
     order = ['.notdef'] + [cmap[cp] for cp in sorted(keep)]
     glyphs, widths = {g: glyf[g] for g in order}, {g: hmtx[g] for g in order}
