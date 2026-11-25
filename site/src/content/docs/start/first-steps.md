@@ -14,4 +14,4 @@ The bar at the bottom opens **Home**, **Library**, **Files**, **Apps** and **Set
 | Return from a book | Open the reader's menu at the top, then **ereaderOS Home** |
 | Sleep or wake | Press the power button |
 
-A hold on a tab is a shortcut: **Home** clears the screen, **Library** searches, **Apps** opens the terminal and **Settings** opens Wi-Fi.
+A hold on a tab is a shortcut: **Home** clears the screen, **Apps** opens the terminal and **Settings** opens Wi-Fi.

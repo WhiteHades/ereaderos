@@ -44,11 +44,12 @@
 constexpr int M = 48, BAR = 96, HEAD = 24, TYPED = 120, CHIPS = 80, CRUMBS = 80, FOOT = 112, TABS = 5, EDGE = 64,
     SIDE = 112, TAB = (UI_W - 2 * SIDE) / TABS, LABEL_H = 64, ROW = 120,
     COVER_W = 180, COVER_H = 240, COLUMN = (UI_W - 2 * M - COVER_W) / 3, CAPTION_H = 56, SHELF_H = COVER_H + CAPTION_H,
-    RADIUS = 16, CARD_RADIUS = 24, HERO_W = 360, HERO_H = 480, KEYCAP = 112, KEYS_Y = UI_H - 5 * KEYCAP, FIELD_H = 96, LIST_Y = BAR + HEAD + FIELD_H + CHIPS;
+    RADIUS = 16, CARD_RADIUS = 24, HERO_W = 360, HERO_H = 480, KEYCAP = 112, KEYS_Y = UI_H - 5 * KEYCAP, LIST_Y = BAR + HEAD + CHIPS;
 static constexpr struct ui_box SCREEN = { 0, 0, UI_W, UI_H }, STATUS = { 0, 0, UI_W, BAR },
     BELOW = { 0, BAR, UI_W, UI_H - BAR },
-    FIELD = { M, BAR + HEAD, UI_W - 2 * M - 104, FIELD_H - 16 }, VIEW = { UI_W - M - 84, BAR + HEAD - 8, 108, FIELD_H },
-    FILTER = { 0, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS }, SORT = { UI_W / 2, BAR + HEAD + FIELD_H, UI_W / 2, CHIPS },
+    /* The library's one row: which books, their order, and covers or a list. */
+    FILTER = { 0, BAR + HEAD, UI_W / 2, CHIPS }, SORT = { UI_W / 2, BAR + HEAD, UI_W / 2 - M - 120, CHIPS },
+    VIEW = { UI_W - M - 84, BAR + HEAD, 108, CHIPS },
     TYPED_DONE = { UI_W - 200, BAR, 200, TYPED }, UP = { 0, BAR + HEAD, UI_W, CRUMBS },
     SHEET = { 0, BAR, UI_W, 392 }, OPEN_SHEET = { 0, 0, UI_W, BAR + 392 }, HANDLE = { 0, BAR + 324, UI_W, 68 },
     DIMMER = { M - 16, BAR + 216, 96, 120 }, SLIDER = { M + 80, BAR + 216, UI_W - 2 * M - 160, 120 },
@@ -98,7 +99,7 @@ enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE };
-struct item { uint32_t path, title, detail, series; float part; int16_t progress; uint16_t notes; enum kind kind; uint8_t format; bool finished; int64_t when, added; };
+struct item { uint32_t path, title, detail, series; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512]; bool terminal; };
 
 /* One list at a time (books or one folder); strings live in one growing arena,
@@ -293,6 +294,7 @@ static int compare(const void *a, const void *b)
 {
     const struct item *x = &list.items[*(const uint32_t *)a], *y = &list.items[*(const uint32_t *)b];
     if (x->kind != y->kind) return x->kind - y->kind;
+    if (searching && *query && x->rank != y->rank) return y->rank - x->rank; /* the best match first */
     if (order == BY_RECENT && x->when != y->when) return (x->when < y->when) - (x->when > y->when);
     /* By author: one key for every book, author, series (none sorts first), number, title. */
     int by = order == BY_AUTHOR ? strcasecmp(at(x->detail), at(y->detail)) : 0;
@@ -303,10 +305,56 @@ static int compare(const void *a, const void *b)
     return by ? by : strcasecmp(at(x->title), at(y->title));
 }
 
-/* Case-insensitive substring search over title and author. */
-static bool matches(const struct item *it)
+/* Search ranks as fff does (github.com/dmtrKovalenko/fff, after frizbee's
+ * Smith-Waterman, both MIT): each word of the query is found in the title,
+ * author or series, its letters in order but not always together, one typo
+ * forgiven in four letters; a letter that starts a word or follows the last
+ * one found counts more, and a gap between them costs. */
+enum { HIT = 16, START = 8, RUN = 4, GAP = 1, TYPO = 12, NONE = -30000 };
+static int fold(unsigned char c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static int word_score(const char *w, int m, const char *t)
 {
-    return !*query || strcasestr(at(it->title), query) || strcasestr(at(it->detail), query);
+    int n = (int)strnlen(t, 255), typos = m < 4 ? 0 : m / 4, missed = 0, best = NONE;
+    for (int i = 0, j = 0; i < m; ++i) { /* letters in order, fast, before the full count */
+        int k = j;
+        while (k < n && fold(t[k]) != fold(w[i])) ++k;
+        if (k < n) j = k + 1;
+        else if (++missed > typos) return NONE;
+    }
+    int16_t row[2][2][256]; /* [query letter parity][found here, best so far][text position] */
+    for (int j = 0; j <= n; ++j) row[0][0][j] = NONE, row[0][1][j] = 0;
+    for (int i = 1; i <= m; ++i) {
+        int16_t (*was)[256] = row[(i - 1) & 1], (*now)[256] = row[i & 1];
+        now[0][0] = NONE, now[1][0] = (int16_t)(was[1][0] - TYPO);
+        for (int j = 1; j <= n; ++j) {
+            int found = NONE;
+            if (fold(w[i - 1]) == fold(t[j - 1])) {
+                int from = was[0][j - 1] + RUN > was[1][j - 1] ? was[0][j - 1] + RUN : was[1][j - 1];
+                found = from + HIT + (j == 1 || strchr(" -:,.;_('\"/", t[j - 2]) ? START : 0);
+            }
+            int kept = now[1][j - 1] - GAP, skipped = was[1][j] - TYPO, b = found > kept ? found : kept;
+            now[0][j] = (int16_t)found, now[1][j] = (int16_t)(b > skipped ? b : skipped);
+        }
+    }
+    for (int j = 0; j <= n; ++j) if (row[m & 1][1][j] > best) best = row[m & 1][1][j];
+    return best > 0 ? best : NONE;
+}
+
+/* Every word must be found; the title counts most, then author, then series. */
+static bool matches(struct item *it)
+{
+    int total = 0;
+    for (const char *w = query; *w;) {
+        while (*w == ' ') ++w;
+        int m = (int)strcspn(w, " ");
+        if (!m) break;
+        int t = word_score(w, m, at(it->title)), a = word_score(w, m, at(it->detail)) - 2,
+            s = it->series ? word_score(w, m, at(it->series)) - 4 : NONE, best = t > a ? t : a;
+        if ((best = best > s ? best : s) <= 0) return false;
+        total += best, w += m;
+    }
+    it->rank = (int16_t)(total < INT16_MAX ? total : INT16_MAX);
+    return true;
 }
 
 /* The view: one pass to filter, then a sort of what remains. The Files tab
@@ -318,11 +366,11 @@ static void refine(void)
     if (shelf == COLLECTION && c == collections_count()) shelf = ALL;
     list.shown = 0;
     for (uint32_t i = 0; i < list.count; ++i) {
-        const struct item *it = &list.items[i];
+        struct item *it = &list.items[i];
         bool keep_it = tab == FILES || shelf == ALL || (shelf == READING && opened(it) && !it->finished) ||
                        (shelf == NEW && !opened(it) && !it->finished) || (shelf == FINISHED && it->finished) ||
                        (shelf == NOTED && it->notes) || (shelf == COLLECTION && collections_has(c, at(it->path)));
-        if (keep_it && (!searching || matches(it))) list.view[list.shown++] = i;
+        if (keep_it && (!searching || !*query || matches(it))) list.view[list.shown++] = i;
     }
     enum order saved = order;
     if (tab == FILES) order = BY_TITLE;
@@ -889,7 +937,8 @@ static struct ui_box action(int i)
 }
 static size_t per_page(void)
 {
-    return tab == LIBRARY_TAB && grid && !searching ? 8 : (size_t)((list_bottom() - list_top()) / row_h());
+    if (tab == LIBRARY_TAB && grid && !searching) return 4 * (size_t)((list_bottom() - LIST_Y - 32 + 56) / (SHELF_H + 56));
+    return (size_t)((list_bottom() - list_top()) / row_h());
 }
 static size_t pages(void) { return list.shown ? (list.shown + per_page() - 1) / per_page() : 1; }
 static struct ui_box shrink(struct ui_box b, int dx, int dy) { return (struct ui_box){ b.x + dx, b.y + dy, b.w - 2 * dx, b.h - 2 * dy }; }
@@ -1158,12 +1207,9 @@ static void draw_library(void)
         static const char *const order_names[] = { "By recent", "By title", "By author" };
         draw_title("Library", nullptr, nullptr);
         ui_text(VIEW, grid ? UI_LIST : UI_APPS, sz.icon, UI_ICON, UI_CENTER, 0, 1);
-        ui_round(FIELD, RADIUS, 0xee);
-        ui_text((struct ui_box){ FIELD.x + 24, FIELD.y, 56, FIELD.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
-        ui_text((struct ui_box){ FIELD.x + 88, FIELD.y, FIELD.w - 112, FIELD.h }, "Search books", sz.body, UI_REGULAR, UI_LEFT, 0x77, 1);
         int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M - 56, FILTER.h }, shelf_label(), sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
         ui_text((struct ui_box){ M + w + 12, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
-        ui_text((struct ui_box){ SORT.x, SORT.y, SORT.w - M, SORT.h }, order_names[order], sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
+        ui_text(SORT, order_names[order], sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
     }
     size_t first = page * per_page();
     for (size_t i = first; i < list.shown && i < first + per_page(); ++i) {
@@ -2434,10 +2480,9 @@ static void on_library(struct ui_touch t)
 {
     if (searching) { on_keys(t); return; }
     if (on_pages(t)) return;
-    if (press(t, FIELD)) { searching = true; *query = '\0'; page = 0; refine(); draw(BELOW); return; }
     if (press_shape(t, FILTER, (struct ui_box){ M - 16, FILTER.y + 8, 340, FILTER.h - 16 }, RADIUS)) { panel = PICK_SHELF; panel_page = 0; draw(BELOW); return; }
     if (press_icon(t, VIEW)) { grid = !grid; set_setting("library_grid", grid); page = 0; draw(BELOW); return; }
-    if (press_shape(t, SORT, (struct ui_box){ UI_W - M - 260, SORT.y + 8, 276, SORT.h - 16 }, RADIUS)) { order = (enum order)((order + 1) % 3); page = 0; refine(); draw(BELOW); return; }
+    if (press_shape(t, SORT, (struct ui_box){ SORT.x + SORT.w - 260, SORT.y + 8, 276, SORT.h - 16 }, RADIUS)) { order = (enum order)((order + 1) % 3); page = 0; refine(); draw(BELOW); return; }
     size_t first = page * per_page();
     for (size_t i = first; i < list.shown && i < first + per_page(); ++i) {
         struct ui_box b = grid ? cell(i - first) : row((int)(i - first));
@@ -2787,8 +2832,8 @@ static bool on_drag(struct ui_touch t)
 }
 
 /* Takes the reader to a place, to the search, or to the book being read. A hold
- * on a place is its shortcut: Home clears the screen, Library searches, Apps
- * opens the terminal, Settings opens Wi-Fi. */
+ * on a place is its shortcut: Home clears the screen, Apps opens the terminal,
+ * Settings opens Wi-Fi. Search is the line's own mark, one way from every page. */
 static void go_to(int slot, bool held)
 {
     char reply[16];
@@ -2805,7 +2850,7 @@ static void go_to(int slot, bool held)
     snprintf(folder, sizeof folder, LIBRARY);
     load();
     if (held && tab == HOME) { draw(SCREEN); return; }
-    if (slot == SEEK || (held && tab == LIBRARY_TAB)) searching = true, *query = '\0', key_layer = 0, refine();
+    if (slot == SEEK) searching = true, *query = '\0', key_layer = 0, refine();
     if (held && tab == APPS) { open_terminal(); if (launching) return; }
     if (held && tab == SETTINGS) settings_page = WIFI_PAGE, wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
     draw(BELOW);
