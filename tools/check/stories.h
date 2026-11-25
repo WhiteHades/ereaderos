@@ -60,6 +60,9 @@ static size_t stories(void)
     STORY("restart asks first") { ++n; go(SETTINGS); tap("Advanced"); tap("Restart"); see("Restart ereaderOS?"); tap("Cancel"); see("Advanced"); }
     STORY("back by the edge") { ++n; go(SETTINGS); tap("Display"); swipe(10, 700, 400, 700); see("Connections"); }
     STORY("every place is one tap away") { ++n; go(SETTINGS); see("Connections"); go(APPS); see("Terminal"); go(FILES); see("Documents"); go(LIBRARY_TAB); see("All books"); go(HOME); see("Continue reading"); }
+    STORY("slides along the bar go round, in the owner's order") { ++n; go(SETTINGS); swipe(800, 1400, 300, 1400); see("All books"); swipe(300, 1400, 800, 1400); see("Connections");
+        (void)ereaderos_config_set(layouts[TAB_ORDER].key, "salfh"); apply_settings(); go(LIBRARY_TAB); swipe(300, 1400, 800, 1400); see("Terminal"); go(HOME); swipe(800, 1400, 300, 1400); see("Connections");
+        (void)ereaderos_config_set(layouts[TAB_ORDER].key, layouts[TAB_ORDER].own); apply_settings(); }
     STORY("slide along the line to the next place, from inside a page too") { ++n; swipe(800, 1400, 300, 1400); see("Terminal"); swipe(300, 1400, 800, 1400); see("Continue reading"); go(SETTINGS); tap("Display"); swipe(300, 1400, 800, 1400); see("Terminal"); }
     STORY("back from a page inside a page") { ++n; go(SETTINGS); tap("Advanced"); tap("Device status"); tap("Advanced"); see("Restart"); tap("Settings"); see("Connections"); }
     STORY("the terminal from Apps") { ++n; go(APPS); tap("Terminal"); if (!launching) fail("story", "%s", story); launching = false; }

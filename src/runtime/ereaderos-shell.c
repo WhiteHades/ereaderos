@@ -3457,8 +3457,8 @@ static void on_touch(struct ui_touch t)
     }
     if (on_line && t.gesture == UI_UP_SWIPE) { if (line < STRIP) go_to(THE_BOOK, false, false); else raise_dock(); return; }
     if (slide) {
-        int next = tab_place(tab) + (t.gesture == UI_LEFT_SWIPE ? 1 : -1);
-        if (next >= 0 && next < TABS) go_to(FIRST_PLACE + next, false, true);
+        /* The places in the owner's order, round and round: past the last comes the first again. */
+        go_to(FIRST_PLACE + (tab_place(tab) + (t.gesture == UI_LEFT_SWIPE ? 1 : TABS - 1)) % TABS, false, true);
         return;
     }
     if (on_line && touch && !page_back && line >= STRIP) { raise_dock(); return; }
