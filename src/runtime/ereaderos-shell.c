@@ -4981,7 +4981,7 @@ int ereaderos_home_main(int, char **)
                 if (pictures_came) pictures_came = false, start_covers();
                 if (lists_books()) { load(); update_quietly(); }
                 else if (picture_page()) update_quietly();
-                if (covers_after) covers_after = false, start_covers(); /* the quick pass shown: the reader's for the rest */
+                if (covers_after || quick_covers) covers_after = false, start_covers(); /* the quick pass shown: the reader's for the rest; or books came while a pass ran */
                 continue;
             }
             if (discover.job >= 0 && p[7].revents) { discover_ended(); continue; }
@@ -5088,9 +5088,8 @@ int ereaderos_home_main(int, char **)
                 if (gone && !lists_books() && !*recovered && !sheet && !dialog) update_quietly(); /* the bar's cover goes on any page */
                 if (pictures_came && cover_job < 0) { pictures_came = false, start_covers(); if (picture_page()) update_quietly(); }
                 books_stale |= books;
-                if (books) quick_covers = true; /* on any page: a new book has its cover when the reader comes to it */
+                if (books) quick_covers = true, start_covers(); /* first, on any page: its cover is made while the page redraws */
                 if (books && lists_books()) { load(); update_quietly(); }
-                if (books) start_covers();
                 continue;
             }
             if (!ready && keep) { keep = false, page_keep(left, inverted); continue; }
