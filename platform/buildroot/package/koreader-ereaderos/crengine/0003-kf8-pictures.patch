@@ -1,0 +1,24 @@
+crengine: an AZW3 (KF8) picture, named kindle:embed:NNNN in base 32, resolves to the
+image the MOBI reader registered for that resource, instead of an empty frame.
+
+--- a/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
++++ b/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
+@@ -21778,6 +21778,18 @@
+ //            }
+ //        }
+     }
++    if ( refName.startsWith(U"kindle:embed:") ) {
++        // ereaderOS: KF8 (AZW3) names a picture by its resource number, in base 32 from 1,
++        // as recindex does in decimal: the same picture the MOBI reader registered.
++        int n = 0;
++        for ( int i = 13; i < refName.length() && refName[i] != '?' && n >= 0; i++ ) {
++            lChar32 c = refName[i];
++            int d = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'V' ? c - 'A' + 10 : c >= 'a' && c <= 'v' ? c - 'a' + 10 : -1;
++            n = d < 0 || n > 0xffffff ? -1 : n * 32 + d;
++        }
++        if ( n > 0 )
++            refName = lString32(MOBI_IMAGE_NAME_PREFIX) + fmt::decimal(n);
++    }
+     if ( refName.length()<2 )
+         return lString32::empty_str;
+     if (percentDecode)
