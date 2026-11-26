@@ -25,6 +25,8 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   let os: Live | null = null, module: Promise<WebAssembly.Module> | null = null, ready: Promise<void> | null = null;
   let image: ImageData | null = null, off = false, light = -1, pictured = false;
   let reading: { book: number; page: number; menu: boolean } | null = null;
+  // The cue invites a try on the page; in the closer look it would only cover the device.
+  const tell = (text: string) => { hint.textContent = text; hint.toggleAttribute('data-cue', text === CUE); };
   const idle = () => new Promise<void>((r) => ('requestIdleCallback' in window ? requestIdleCallback(() => r(), { timeout: 300 }) : setTimeout(r, 16)));
 
   // ---- drawing ----
@@ -75,7 +77,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     const list = r.book < 0 ? new Map([[0, terminal]]) : pages[r.book];
     const first = Math.min(...list.keys()), last = Math.max(...list.keys());
     const page = Math.max(first, Math.min(last, to));
-    hint.textContent = page !== to && r.book >= 0 ? 'These are the pages this demo holds. Your own device opens the whole book.' : CUE;
+    tell(page !== to && r.book >= 0 ? 'These are the pages this demo holds. Your own device opens the whole book.' : CUE);
     r.page = page;
     const img = fetchPicture(list.get(page)!);
     for (const next of [page + 1, page + 2]) if (list.has(next)) fetchPicture(list.get(next)!);
@@ -101,11 +103,13 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     canvas.width = w; canvas.height = h;
     os = next; image = null; light = -1; pictured = false;
     flush();
+    fit(); // the look may have opened or closed while it started: its size is the one asked for now
     screen.classList.add('on');
-    hint.textContent = CUE;
+    tell(CUE);
     tick();
   };
-  const start = () => (ready ??= boot().catch(() => { ready = module = null; })); // the picture stays; the next touch tries again
+  // The picture stays, and says the next touch tries again.
+  const start = () => (ready ??= boot().catch(() => { ready = module = null; tell('The running Kindle could not start here. Touch it to try again.'); }));
   const fit = () => {
     const [w, h] = size();
     if (!os || (!screen.clientWidth && !native) || (canvas.width === w && canvas.height === h)) return;
@@ -119,15 +123,17 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   const leave = () => {
     const r = reading!;
     ++serial;
-    reading = null; hint.textContent = CUE;
+    reading = null; tell(CUE);
     os!.live_back(r.book, r.page);
     flush();
   };
   let said = '';
   const say = () => {
-    const now = os && !off ? (reading ? (reading.book < 0 ? 'Terminal' : `Page ${reading.page + 1} of ${titles[reading.book]}`) : words(os.live_says())) : 'Off';
+    const awake = os && !off && !os.live_asleep();
+    const now = !os || off ? 'Off' : !awake ? words(os.live_says()) : reading ? (reading.book < 0 ? 'Terminal' : `Page ${reading.page + 1} of ${titles[reading.book]}`) : words(os.live_says());
     if (said !== now) said = now, screen.dispatchEvent(new CustomEvent('says', { detail: now }));
     screen.classList.toggle('sheet', now.startsWith('Quick controls')); // the slides on quick controls are the device's, not the page's
+    screen.classList.toggle('reading', !!reading && !!awake); // so is the swipe up from a book's bottom edge, while a book shows
   };
   const words = (at: number) => { const m = new Uint8Array(os!.memory.buffer, at); return new TextDecoder().decode(m.subarray(0, m.indexOf(0))); };
   const after = () => {
@@ -199,7 +205,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   };
   const opened = () => {
     const book = os!.live_book();
-    if (book === -2) { os!.live_back(-1, 0); flush(); hint.textContent = 'The reader opens on its files here. Open a book to read.'; return; }
+    if (book === -2) { os!.live_back(-1, 0); flush(); tell('The reader opens on its files here. Open a book to read.'); return; }
     reading = { book, page: 0, menu: false };
     void turn(book < 0 ? 0 : os!.live_page(book));
   };
@@ -278,7 +284,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     Settings: () => place('Settings'), LocalSend: () => [...place('Settings'), [322, 345]],
   };
   return {
-    canvas, bind, press, cancel,
+    canvas, bind, press, cancel, start,
     /** Draws at the panel's own pixels while the device is looked at closely. */
     crisp(on: boolean) { native = on; if (os) fit(); },
     async open(book: number) {

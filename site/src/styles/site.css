@@ -5,7 +5,7 @@
 .sl-markdown-content p { text-wrap: pretty; }
 .site-title { font-weight: 600; letter-spacing: -0.01em; }
 
-.made { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem var(--space-m); margin-block-start: var(--space-l); padding-block-start: var(--space-m); border-block-start: 1px solid var(--line); }
+.made { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem var(--space-m); margin-block-start: var(--space-l); padding-block-start: var(--space-m); border-block-start: 1px solid var(--line); color: var(--ink-soft); font-size: 0.875rem; }
 .made svg { inline-size: 1em; block-size: 1em; vertical-align: -0.12em; fill: currentColor; }
 .note { margin-block-start: var(--space-m); color: var(--ink-soft); font-size: 0.8125rem; line-height: 1.6; max-inline-size: 70ch; }
 
@@ -43,6 +43,9 @@
 /* While quick controls show, their part of the screen (the top 488 of 1448 rows) keeps its slides from the page; the rest still scrolls. */
 .screen .hold { display: none; }
 .screen.sheet .hold { display: block; block-size: 33.7%; pointer-events: auto; touch-action: none; }
+/* In a book, the bottom sixteenth keeps its swipe up (Home) from the page. */
+.screen .edge { display: none; }
+.screen.reading .edge { display: block; inset-block-start: auto; block-size: 6.25%; pointer-events: auto; touch-action: none; }
 .screen > * { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; pointer-events: none; }
 .screen canvas { visibility: hidden; }
 .screen.on canvas { visibility: visible; }
@@ -110,8 +113,10 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
 .viewer .model { place-self: stretch; contain: size; touch-action: none; user-select: none; -webkit-user-select: none; } /* sized by the stage, never by its canvas */
 .viewer .model:focus-visible { outline: 2px solid oklch(1 0 none / 0.5); outline-offset: -8px; border-radius: 1rem; }
 .viewer .model canvas { display: block; inline-size: 100%; block-size: 100%; }
-.viewer .face { inline-size: min(88vw, 34rem, 58dvh); }
+.viewer .stage:has(> .face) { grid-template-columns: min(88vw, 34rem, 58dvh); justify-content: center; } /* the face's percentages count from its own width */
+.viewer .face { inline-size: 100%; }
 .viewer .face { border-color: oklch(0.36 0 none); }
+.viewer .hint[data-cue] { opacity: 0; } /* the cue is the page's, not the look's; the region stays for what is said later */
 .viewer .hint { position: absolute; inset-inline: 1rem; inset-block-end: max(0.75rem, env(safe-area-inset-bottom)); margin: 0; color: oklch(0.85 0 none); pointer-events: none; }
 .viewer .close { position: fixed; inset-block-start: max(1rem, env(safe-area-inset-top)); inset-inline-end: max(1rem, env(safe-area-inset-right)); display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; border: 1px solid oklch(1 0 none / 0.25); border-radius: 999px; background: oklch(1 0 none / 0.1); color: inherit; cursor: pointer; touch-action: manipulation; }
 .viewer .close svg { inline-size: 1.25rem; block-size: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
