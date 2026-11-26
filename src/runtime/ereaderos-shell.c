@@ -513,6 +513,9 @@ static size_t coll_rows(size_t out[], size_t most)
         if (coll_parent(collections_key(c)) == scope && (!scope || !strncmp(collections_key(c), coll_scope, scope))) out[n++] = c;
     return n;
 }
+/* How deep the picker stands (0 at the top), and the page each level above it was on, for Back. */
+static size_t coll_depth(void) { size_t d = *coll_scope != 0; for (const char *c = coll_scope; *c; ++c) d += *c == '/'; return d < 8 ? d : 7; }
+static size_t coll_return[8];
 /* A collection's name as its level shows it: the last part. */
 static const char *coll_leaf(size_t c)
 {
@@ -3140,7 +3143,8 @@ static void on_dialog(struct ui_touch t)
         if (dialog == ASK_DELETE) { details = -1; books_stale = true; load(); }
         else if (dialog == ASK_COLLECTION) {
             if (collections_remove(asked_collection)) unsaved();
-            if (panel_page >= panel_pages(collections_count() + 1 + (panel == PICK_SHELF ? COLLECTION : 0))) --panel_page;
+            size_t level[256], n = panel == PICK_SHELF ? (*coll_scope ? 0 : COLLECTION) + coll_rows(level, 256) + 1 : collections_count() + 1;
+            while (panel_page && panel_page >= panel_pages(n)) --panel_page; /* the level it stands on, not all of them */
             refine_for_tab();
         }
         else if (dialog == ASK_DICT) {
@@ -3854,7 +3858,7 @@ static void close_panel(void)
     if (panel == NAME_COLLECTION) panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF;
     else if (panel == PICK_SHELF && *coll_scope) { /* up one level */
         size_t up = coll_parent(coll_scope);
-        coll_scope[up] = '\0', panel_page = 0;
+        coll_scope[up] = '\0', panel_page = coll_return[coll_depth()]; /* the page it was opened from */
     }
     else if (panel == DISCOVER && discover.typing && discover.n) discover.typing = false; /* to the books found */
     else {
@@ -4018,7 +4022,7 @@ static void on_panel(struct ui_touch t)
         if (collection && !all && strcmp(collections_key(c), "favorites") && hold(t, b)) { asked_collection = c; dialog = ASK_COLLECTION; draw(BELOW); return; }
         if (!press(t, b)) continue;
         if (i + 1 == n) { panel = NAME_COLLECTION; *new_name = *panel_note = '\0'; key_layer = 1; draw(BELOW); return; }
-        if (shelves && collection && !all && coll_nested(c)) { snprintf(coll_scope, sizeof coll_scope, "%s", collections_key(c)), panel_page = 0; draw(BELOW); return; }
+        if (shelves && collection && !all && coll_nested(c)) { coll_return[coll_depth()] = panel_page, snprintf(coll_scope, sizeof coll_scope, "%s", collections_key(c)), panel_page = 0; draw(BELOW); return; }
         if (panel == PICK_COLLECTIONS) {
             const char *book = at(list.items[details].path);
             if (collections_put(collections_key(c), book, !collections_has(c, book))) unsaved();
