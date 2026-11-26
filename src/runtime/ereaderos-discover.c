@@ -247,13 +247,34 @@ static bool gray(const uint8_t *data, size_t size, int width, int height, bool f
     return ok && !rename(temp, path);
 }
 
-/* A cover as Home draws one: 240 x 320 gray, filled and cropped evenly. */
+/* A cover as Home draws it, 240 x 320 gray, filled and cropped evenly: kept already made (a Kindle takes
+ * about 0.1 s to make one), else made from the picture, itself kept. */
 static bool cover(const char *url, const char *path)
 {
-    size_t size;
+    char key[460], version[128];
+    long long age = 0;
+    size_t size = 0;
+    snprintf(key, sizeof key, "gray %s", url);
+    char *made = kept(key, &size, &age, version);
+    bool ok = made && size == COVER_W * COVER_H && age < FRESH_COVER;
+    if (ok) { /* pixels, zeros among them: written by length, whole or not at all */
+        char fresh[80];
+        snprintf(fresh, sizeof fresh, "%s.new", path);
+        int fd = open(fresh, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        ok = fd >= 0 && write(fd, made, size) == (ssize_t)size;
+        if (fd >= 0) close(fd);
+        ok = ok && !rename(fresh, path);
+        if (!ok) (void)unlink(fresh);
+    }
+    free(made);
+    if (ok) return true;
     char *jpeg = fetch_kept(url, 1 << 20, &size, FRESH_COVER);
-    bool ok = jpeg && gray((const uint8_t *)jpeg, size, COVER_W, COVER_H, true, path);
+    ok = jpeg && gray((const uint8_t *)jpeg, size, COVER_W, COVER_H, true, path);
     free(jpeg);
+    static uint8_t pixels[COVER_W * COVER_H];
+    int fd = ok ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+    if (fd >= 0 && read(fd, pixels, sizeof pixels) == (ssize_t)sizeof pixels) keep(key, "", (const char *)pixels, sizeof pixels);
+    if (fd >= 0) close(fd);
     return ok;
 }
 
@@ -402,7 +423,7 @@ static bool take(const char *url, int number, void (*read)(char *, int, char *, 
         char down[600], dv[128];
         long long since = 0;
         size_t dn;
-        snprintf(down, sizeof down, "down %.*s", (int)strcspn(url, "?"), url);
+        snprintf(down, sizeof down, "down %.*s%s", (int)strcspn(url, "?"), url, strstr(url, "search=") || strstr(url, "query=") ? " search" : ""); /* a slow search, not every list */
         char *mark = kept(down, &dn, &since, dv);
         free(mark);
         size_t size;
