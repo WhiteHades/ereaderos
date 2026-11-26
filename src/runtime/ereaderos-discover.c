@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Discover's worker, its own process so Home never waits on the network. Free books from Standard Ebooks
  * (standardebooks.org: their editions are CC0, the texts public domain in the United States).
- *   ereaderos-discover search WORDS             results to /run/ereaderos/discover/list, covers beside it
+ *   ereaderos-discover search WORDS [PAGE]      results to /run/ereaderos/discover/list, covers beside it
+ *   ereaderos-discover browse WHAT [PAGE]       the same, for popular, newest or a subject
+ *   ereaderos-discover about ID                 a book's abstract, length, ease and subjects
  *   ereaderos-discover get ID TITLE AUTHOR       the book into /mnt/us/documents/Books, resumed and checked
  * Progress and the end are one line in /run/ereaderos/discover/state: "searching", "N found",
  * "GOT TOTAL", "done PATH" or "failed WHY". */
@@ -144,14 +146,21 @@ int ereaderos_gray(int argc, char **argv)
     return !ok;
 }
 
-static int search(const char *words)
+/* Words as a URL takes them. */
+static void escaped(const char *words, char *out, size_t size)
 {
-    char url[512], query[200] = "";
-    size_t n = 0, size;
-    for (const unsigned char *w = (const unsigned char *)words; *w && n + 4 < sizeof query; ++w) /* the words as a URL takes them */
-        n += (size_t)(*w == ' ' ? snprintf(query + n, 4, "+") : strchr("-_.~", *w) || (*w >= '0' && *w <= '9') || ((*w | 32) >= 'a' && (*w | 32) <= 'z')
-            ? snprintf(query + n, 4, "%c", *w) : snprintf(query + n, 4, "%%%02X", *w));
-    snprintf(url, sizeof url, SITE "/ebooks?query=%s&per-page=%d", query, RESULTS);
+    size_t n = 0;
+    *out = '\0';
+    for (const unsigned char *w = (const unsigned char *)words; *w && n + 4 < size; ++w)
+        n += (size_t)(*w == ' ' ? snprintf(out + n, 4, "+") : strchr("-_.~", *w) || (*w >= '0' && *w <= '9') || ((*w | 32) >= 'a' && (*w | 32) <= 'z')
+            ? snprintf(out + n, 4, "%c", *w) : snprintf(out + n, 4, "%%%02X", *w));
+}
+
+/* One page of books from the site's lists (a search, the popular or newest, a subject): the list for
+ * Home, then their covers. The state says how many, and "more" when the site has a next page. */
+static int books(const char *url, int number)
+{
+    size_t size;
     state("searching");
     char *page = fetch(url, 1 << 21, &size);
     if (!page) { state("failed %s", "Standard Ebooks could not be reached"); return 1; }
@@ -177,9 +186,12 @@ static int search(const char *words)
         used += (size_t)snprintf(list + used, sizeof list - used, "%s\t%s\t%s\n", id, title, author);
         ++found;
     }
+    char next[32];
+    snprintf(next, sizeof next, "page=%d&", number + 1);
+    bool more = strstr(page, next) != nullptr;
     free(page);
     (void)ereaderos_write_file(HERE "list", list);
-    state("%zu found", found); /* the books show at once; their covers follow */
+    state("%zu found%s", found, more ? " more" : ""); /* the books show at once; their covers follow */
     /* The covers over six connections at once, as a browser opens them: each waits on the server far
      * longer than on the wire, so six together take a sixth of the time. Home redraws when this ends. */
     enum { LANES = 6 };
@@ -296,11 +308,65 @@ static int get(const char *id, const char *title, const char *author)
     return 1;
 }
 
+static int search(const char *words, int number)
+{
+    char url[512], query[200];
+    escaped(words, query, sizeof query);
+    snprintf(url, sizeof url, SITE "/ebooks?query=%s&per-page=%d&page=%d", query, RESULTS, number);
+    return books(url, number);
+}
+
+/* The site's own shelves: popular, newest, or one of its subjects (a name of letters and dashes). */
+static int browse(const char *what, int number)
+{
+    char url[512];
+    if (!strcmp(what, "popular") || !strcmp(what, "newest"))
+        snprintf(url, sizeof url, SITE "/ebooks?sort=%s&per-page=%d&page=%d", *what == 'p' ? "popularity" : "newest", RESULTS, number);
+    else if (*what && strspn(what, "abcdefghijklmnopqrstuvwxyz-") == strlen(what))
+        snprintf(url, sizeof url, SITE "/subjects/%s?per-page=%d&page=%d", what, RESULTS, number);
+    else return 2;
+    return books(url, number);
+}
+
+/* A book's page, in one line for Home: its one-line abstract, its length in words, how easy it reads,
+ * and its subjects, tab-separated, in /run/ereaderos/discover/about. */
+static int about(const char *id)
+{
+    char url[400], line[1200] = "", abstract[500] = "", ease[60] = "", subjects[300] = "";
+    size_t size;
+    snprintf(url, sizeof url, SITE "%s", id);
+    state("reading");
+    char *page = fetch(url, 1 << 21, &size);
+    if (!page) { state("failed %s", "Standard Ebooks could not be reached"); return 1; }
+    static const char abstract_at[] = "property=\"schema:abstract\" content=\"", words_at[] = "schema:wordCount\" content=\"";
+    char *a = strstr(page, abstract_at), *w = strstr(page, words_at), *e = strstr(page, "reading ease of ");
+    if (a) a += sizeof abstract_at - 1, snprintf(abstract, sizeof abstract, "%.*s", (int)strcspn(a, "\""), a);
+    long long words = w ? atoll(w + sizeof words_at - 1) : 0;
+    if (e && (e = strchr(e, '(')) != nullptr) snprintf(ease, sizeof ease, "%.*s", (int)strcspn(e + 1, ")"), e + 1);
+    size_t used = 0;
+    for (char *s = page; (s = strstr(s, "href=\"/subjects/")) && used + 40 < sizeof subjects; s += 16) {
+        int n = (int)strcspn(s + 16, "\"");
+        char name[40];
+        snprintf(name, sizeof name, "%.*s", n, s + 16);
+        if (!strstr(subjects, name)) used += (size_t)snprintf(subjects + used, sizeof subjects - used, "%s%s", used ? "," : "", name);
+    }
+    free(page);
+    for (char *c = abstract; *c; ++c) if (*c == '\t' || *c == '\n') *c = ' ';
+    snprintf(line, sizeof line, "%s\t%lld\t%s\t%s\n", abstract, words, ease, subjects);
+    (void)ereaderos_write_file(HERE "about", line);
+    state("about %s", id);
+    return 0;
+}
+
 int ereaderos_discover(int argc, char **argv)
 {
     (void)mkdir("/run/ereaderos", 0755), (void)mkdir(HERE, 0755); /* /run is memory: nothing kept across a start */
-    if (argc == 3 && !strcmp(argv[1], "search")) return search(argv[2]);
+    int number = argc == 4 ? atoi(argv[3]) : 1;
+    if (number < 1 || number > 999) number = 1;
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "search")) return search(argv[2], number);
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "browse")) return browse(argv[2], number);
+    if (argc == 3 && !strcmp(argv[1], "about") && !strncmp(argv[2], "/ebooks/", 8)) return about(argv[2]);
     if (argc == 5 && !strcmp(argv[1], "get") && !strncmp(argv[2], "/ebooks/", 8)) return get(argv[2], argv[3], argv[4]);
-    fputs("usage: ereaderos-discover search WORDS | get ID TITLE AUTHOR\n", stderr);
+    fputs("usage: ereaderos-discover search WORDS [PAGE] | browse popular|newest|SUBJECT [PAGE] | about ID | get ID TITLE AUTHOR\n", stderr);
     return 2;
 }
