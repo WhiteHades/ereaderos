@@ -2154,7 +2154,7 @@ static size_t settings_entries(struct entry e[18])
         ROW_OF("Connections", SECTION);
         ROW_OF("Wi-Fi", WIFI_OPEN, "%s", !wifi_on() ? "Off" : *wifi_ssid ? wifi_ssid : "Not connected");
         ROW_OF("LocalSend", LOCALSEND_OPEN, "%s", setting("localsend", 1) ? "On" : "Off");
-        int sources = setting("discover_standard", 1) + setting("discover_gutenberg", 1);
+        int sources = setting("discover_standard", 1) + setting("discover_gutenberg", 0);
         ROW_OF("Discover", SOURCES_OPEN, "%s", sources == 2 ? "2 sources" : sources ? "1 source" : "Off");
         ROW_OF("Device", SECTION);
         light_text(ereaderos_light_get(), text);
@@ -2247,7 +2247,7 @@ static size_t settings_entries(struct entry e[18])
     case SOURCES_PAGE: /* where Discover finds books, each its own choice */
         ROW_OF("Sources", SECTION);
         ROW_OF("Standard Ebooks", SOURCE_STANDARD, "%s", setting("discover_standard", 1) ? "On" : "Off");
-        ROW_OF("Project Gutenberg", SOURCE_GUTENBERG, "%s", setting("discover_gutenberg", 1) ? "On" : "Off");
+        ROW_OF("Project Gutenberg", SOURCE_GUTENBERG, "%s", setting("discover_gutenberg", 0) ? "On" : "Off");
         break;
     case UPDATE_PAGE: {
         char release[512];
@@ -3171,7 +3171,7 @@ static const char *on_shelves[DISCOVER_SHELVES];
 static size_t shelves_on(void)
 {
     size_t n = 0;
-    bool standard = setting("discover_standard", 1), gutenberg = setting("discover_gutenberg", 1);
+    bool standard = setting("discover_standard", 1), gutenberg = setting("discover_gutenberg", 0);
     for (size_t i = 0; i < DISCOVER_SHELVES; ++i)
         if (!strcmp(discover_shelves[i], "most-read") ? gutenberg : standard) on_shelves[n++] = discover_shelves[i];
     return n;
@@ -4254,7 +4254,7 @@ static void on_settings(struct ui_touch t)
         case PIN_SWITCH: pin_open(ereaderos_pin_set() ? PIN_OFF : PIN_NEW); draw(BELOW); return;
         case PIN_CHANGE: pin_open(PIN_OLD); draw(BELOW); return;
         case SOURCE_STANDARD: case SOURCE_GUTENBERG: /* Discover starts again from what is on */
-            flip(e[i].act == SOURCE_STANDARD ? "discover_standard" : "discover_gutenberg", 1);
+            flip(e[i].act == SOURCE_STANDARD ? "discover_standard" : "discover_gutenberg", e[i].act == SOURCE_STANDARD);
             discover_stop(), discover.n = 0, discover.about = SIZE_MAX, discover.telling = false;
             draw(SCREEN);
             return;
