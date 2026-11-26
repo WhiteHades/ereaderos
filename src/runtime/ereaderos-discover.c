@@ -232,6 +232,23 @@ static bool text_at(const char *from, const char *end, char *out, size_t size)
     return *p == '<';
 }
 
+/* One axis of a scale: output pixel i covers source pixels first[i] onwards, the k-th by w[i * most + k] 256ths
+ * of it; a picture smaller than its box is spread, each output pixel one source pixel's worth, blended. */
+static int *axis(int n, double scale, int offset, int most, uint16_t *w)
+{
+    int *first = w ? malloc(sizeof *first * (size_t)n) : nullptr;
+    for (int i = 0; first && i < n; ++i) {
+        double a = (i + offset) / scale, b = (i + offset + 1) / scale;
+        if (b - a < 1) { double c = (a + b) / 2; a = c - 0.5, b = c + 0.5; }
+        first[i] = (int)floor(a);
+        for (int k = 0; k < most; ++k) {
+            double lo = fmax(a, first[i] + k), hi = fmin(b, first[i] + k + 1);
+            w[i * most + k] = hi > lo ? (uint16_t)lrint((hi - lo) * 256) : 0;
+        }
+    }
+    return first;
+}
+
 /* A picture as Home draws it: gray, WIDTH x HEIGHT, its clear parts white. `fill` crops evenly to fill the
  * box (a cover); else the whole picture fits inside it (a logo). Written whole, then put in place. */
 static bool gray(const uint8_t *data, size_t size, int width, int height, bool fill, const char *path)
@@ -239,25 +256,41 @@ static bool gray(const uint8_t *data, size_t size, int width, int height, bool f
     int w, h, channels;
     uint8_t *image = size < INT_MAX ? stbi_load_from_memory(data, (int)size, &w, &h, &channels, 2) : nullptr;
     if (!image) return false;
-    uint8_t *out = malloc((size_t)width * (size_t)height);
     double a = (double)width / w, b = (double)height / h, scale = fill == (a > b) ? a : b;
-    int dx = (int)(w * scale - width) / 2, dy = (int)(h * scale - height) / 2;
+    int dx = (int)(w * scale - width) / 2, dy = (int)(h * scale - height) / 2, most = (int)ceil(1 / scale) + 2;
     /* Each cover pixel is the average of all the picture under it, the edge pixels by how much of them it
-     * covers: no detail skipped, so no jagged edges or moiré. Outside the picture is the page: white. */
-    for (int y = 0; out && y < height; ++y)
+     * covers: no detail skipped, so no jagged edges or moiré. Outside the picture is the page: white. Done
+     * one axis at a time in whole numbers (256ths of a pixel), a cover from a 1400 x 2100 picture in tens of ms. */
+    uint16_t *wx = calloc((size_t)width * (size_t)most, sizeof *wx), *wy = calloc((size_t)height * (size_t)most, sizeof *wy);
+    int *fx = axis(width, scale, dx, most, wx), *fy = axis(height, scale, dy, most, wy);
+    uint32_t *across = malloc((size_t)h * (size_t)width * sizeof *across), *sx = calloc((size_t)width, sizeof *sx);
+    uint8_t *out = malloc((size_t)width * (size_t)height);
+    bool made = wx && wy && fx && fy && across && sx && out;
+    for (int x = 0; made && x < width; ++x) for (int k = 0; k < most; ++k) sx[x] += wx[x * most + k];
+    for (int y = 0; made && y < h; ++y) { /* each picture row, across: the page's white under clear parts */
+        const uint8_t *row = image + 2 * (size_t)y * (size_t)w;
         for (int x = 0; x < width; ++x) {
-            double x0 = (x + dx) / scale, x1 = (x + dx + 1) / scale, y0 = (y + dy) / scale, y1 = (y + dy + 1) / scale, sum = 0, area = 0;
-            if (x1 - x0 < 1) { double c = (x0 + x1) / 2; x0 = c - 0.5, x1 = c + 0.5; } /* larger than the picture: one pixel's worth, blended */
-            if (y1 - y0 < 1) { double c = (y0 + y1) / 2; y0 = c - 0.5, y1 = c + 0.5; }
-            for (int sy = (int)floor(y0); sy < (int)ceil(y1); ++sy)
-                for (int sx = (int)floor(x0); sx < (int)ceil(x1); ++sx) {
-                    double wx = fmin(x1, sx + 1) - fmax(x0, sx), wy = fmin(y1, sy + 1) - fmax(y0, sy);
-                    if (wx <= 0 || wy <= 0) continue;
-                    const uint8_t *p = sx < 0 || sy < 0 || sx >= w || sy >= h ? (const uint8_t[]){ 255, 255 } : image + 2 * ((size_t)sy * (size_t)w + (size_t)sx);
-                    sum += wx * wy * (p[0] * p[1] + 255 * (255 - p[1])) / 255.0, area += wx * wy;
-                }
-            out[(size_t)y * (size_t)width + (size_t)x] = (uint8_t)lrint(area > 0 ? sum / area : 255);
+            uint32_t sum = 0;
+            for (int k = 0, at = fx[x]; k < most; ++k, ++at) {
+                unsigned alpha = at < 0 || at >= w ? 0 : row[2 * at + 1], v = alpha == 255 ? row[2 * at] /* opaque, as a JPEG is */
+                    : (((at < 0 || at >= w ? 0 : row[2 * at] * alpha) + 255 * (255 - alpha)) * 257 + 32896) >> 16; /* x / 255, rounded, with no divide: the A9 has none */
+                sum += wx[x * most + k] * v;
+            }
+            across[(size_t)y * (size_t)width + (size_t)x] = sum;
         }
+    }
+    for (int y = 0; made && y < height; ++y) /* then down */
+        for (int x = 0; x < width; ++x) {
+            uint64_t sum = 0, area = 0;
+            for (int k = 0, at = fy[y]; k < most; ++k, ++at) {
+                uint16_t weight = wy[y * most + k];
+                sum += (uint64_t)weight * (at < 0 || at >= h ? 255u * sx[x] : across[(size_t)at * (size_t)width + (size_t)x]), area += weight;
+            }
+            area *= sx[x];
+            out[(size_t)y * (size_t)width + (size_t)x] = (uint8_t)(area ? (sum + area / 2) / area : 255);
+        }
+    free(wx), free(wy), free(fx), free(fy), free(across), free(sx);
+    if (!made) free(out), out = nullptr;
     stbi_image_free(image);
     char temp[PATH_MAX];
     if ((size_t)snprintf(temp, sizeof temp, "%s.part", path) >= sizeof temp) { free(out); return false; }
