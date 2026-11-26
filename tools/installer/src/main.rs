@@ -8,6 +8,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use rune::{AppSpec, Color, Cx, El, Icon, TextStyle, Tx, Waker, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, PaletteSeed, Progress};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
@@ -20,6 +21,9 @@ const DOWNLOAD: &str = "https://github.com/WhiteHades/ereaderos/releases/latest/
 const GUIDE: &str = "https://ereaderos.org/start/install/";
 const JAILBREAK: &str = "https://kindlemodding.org/jailbreak-wizard.html";
 const NEED_MB: u64 = 300;
+const ADD_DEVICE: &str = "https://ereaderos.org/contribute/add-a-device/";
+/// What KUAL's Describe this Kindle writes, and install writes when it stops on an unsupported Kindle.
+const DESCRIBED: &str = "ereaderos-this-kindle.txt";
 
 // The ereaderOS mark, as in assets/ereaderos-logo.svg: an e whose crossbar runs on like a line of text.
 static LOGO: Icon = Icon {
@@ -28,11 +32,9 @@ static LOGO: Icon = Icon {
     body: r#"<g transform="translate(-8.8 -6.95)"><path d="M11.8 24.5H41M36.2 24.5c0-7-5.4-12.5-12.2-12.5S11.8 17.5 11.8 24.5 17.3 37 24.3 37c4.3 0 7.6-1.6 10-4.6" fill="none" stroke="currentColor" stroke-width="5.4" stroke-linecap="round" stroke-linejoin="round"/></g>"#,
 };
 
-// The ereaderOS palette: white page, black ink, the panel's grays.
+// The ereaderOS palette: white page, black ink; the kit derives the grays.
 const PAGE: Color = gray(1.0);
 const INK: Color = gray(0.0);
-const SOFT: Color = gray(0.33);
-const LINE: Color = gray(0.87);
 const fn gray(v: f32) -> Color { Color { r: v, g: v, b: v, a: 1.0 } }
 // The ereaderOS type scale: a large regular title, body text, and body text in bold.
 const TITLE: TextStyle = TextStyle::new(30.0, 400.0);
@@ -42,14 +44,15 @@ const STRONG: TextStyle = TextStyle::new(15.0, 700.0);
 #[derive(Clone, PartialEq)]
 enum Kindle {
     Missing,
-    /// A Kindle drive: its folder, free megabytes, and whether KUAL is on it.
-    Drive { root: PathBuf, free_mb: u64, kual: bool },
+    /// A Kindle drive: its folder, free megabytes, whether KUAL is on it, and the description
+    /// KUAL's Describe this Kindle left when this Kindle is not supported yet.
+    Drive { root: PathBuf, free_mb: u64, kual: bool, described: Option<String> },
     /// A Kindle already running ereaderOS, by the name it gives on LocalSend.
     Running(String),
 }
 
 #[derive(Clone, PartialEq)]
-enum Work { Idle, Busy(String), Copied, Ejected, Failed(String) }
+enum Work { Idle, Busy(String, Option<f32>), Copied, Ejected, Failed(String) }
 
 enum Msg { Found(Kindle), Work(Work) }
 
@@ -72,7 +75,8 @@ fn find() -> Kindle {
         let root = disk.mount_point();
         if root.join("documents").is_dir() && root.join("system").is_dir() {
             let kual = root.join("documents/KUAL.kual").exists() || root.join("extensions").is_dir();
-            return Kindle::Drive { root: root.to_path_buf(), free_mb: disk.available_space() >> 20, kual };
+            let described = std::fs::read_to_string(root.join(DESCRIBED)).ok().filter(|d| !d.trim().is_empty());
+            return Kindle::Drive { root: root.to_path_buf(), free_mb: disk.available_space() >> 20, kual, described };
         }
     }
     Kindle::Missing
@@ -103,19 +107,19 @@ fn sha256(bytes: &[u8]) -> String {
 }
 
 /// The release ZIP: next to this app or in Downloads, else downloaded, then checked.
-fn package(say: &dyn Fn(&str)) -> Result<Vec<u8>, String> {
+fn package(say: &dyn Fn(&str, Option<f32>)) -> Result<Vec<u8>, String> {
     let mut places = vec![std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf))];
     places.push(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| PathBuf::from(h).join("Downloads")));
     for dir in places.into_iter().flatten() {
         if let Ok(bytes) = std::fs::read(dir.join(ZIP)) {
-            say("Checking the download");
+            say("Checking the download", None);
             if let Ok(sum) = std::fs::read_to_string(dir.join(format!("{ZIP}.sha256"))) {
                 if !sum.starts_with(&sha256(&bytes)) { return Err("The download is damaged. Download it again.".into()); }
             }
             return Ok(bytes);
         }
     }
-    say("Downloading ereaderOS");
+    say("Downloading ereaderOS", None);
     // curl ships with Windows 10 and later, macOS and Linux, so the app carries no TLS stack.
     let get = |url: &str| -> Result<Vec<u8>, String> {
         let out = run("curl").args(["-fsSL", "--proto", "=https", "--tlsv1.2", "--max-filesize", "268435456", url]).output()
@@ -128,7 +132,7 @@ fn package(say: &dyn Fn(&str)) -> Result<Vec<u8>, String> {
         }
     };
     let bytes = get(DOWNLOAD)?;
-    say("Checking the download");
+    say("Checking the download", None);
     let sum = String::from_utf8(get(&format!("{DOWNLOAD}.sha256"))?).unwrap_or_default();
     if !sum.starts_with(&sha256(&bytes)) { return Err("The download is damaged. Try again.".into()); }
     Ok(bytes)
@@ -136,11 +140,13 @@ fn package(say: &dyn Fn(&str)) -> Result<Vec<u8>, String> {
 
 /// Unpacks the extension beside the old one, verifies every file against its list,
 /// syncs it, then swaps it in: a pulled cable never leaves half a folder.
-fn copy(root: &Path, say: &dyn Fn(&str)) -> Result<(), String> {
+fn copy(root: &Path, say: &dyn Fn(&str, Option<f32>)) -> Result<(), String> {
     if !root.join("documents").is_dir() || !root.join("system").is_dir() { return Err("This is not a Kindle drive.".into()); }
     let bytes = package(say)?;
-    say("Copying to the Kindle");
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| "The download is damaged. Try again.")?;
+    let total = (0..zip.len()).filter_map(|i| zip.by_index_raw(i).ok().map(|e| e.size())).sum::<u64>().max(1);
+    let mut done = 0u64;
+    say("Copying to the Kindle", Some(0.0));
     let ext = root.join("extensions");
     let new = ext.join(".ereaderos-new");
     let _ = std::fs::remove_dir_all(&new);
@@ -153,12 +159,22 @@ fn copy(root: &Path, say: &dyn Fn(&str)) -> Result<(), String> {
         if entry.is_dir() { std::fs::create_dir_all(&path).map_err(full)?; continue; }
         if let Some(dir) = path.parent() { std::fs::create_dir_all(dir).map_err(full)?; }
         let mut out = std::fs::File::create(&path).map_err(full)?;
-        std::io::copy(&mut entry, &mut out).map_err(full)?;
+        // In 1 MB steps, so the bar moves through the 50 MB system image too.
+        let mut chunk = vec![0u8; 1 << 20];
+        loop {
+            let got = entry.read(&mut chunk).map_err(|_| "The download is damaged. Try again.")?;
+            if got == 0 { break; }
+            out.write_all(&chunk[..got]).map_err(full)?;
+            done += got as u64;
+            say("Copying to the Kindle", Some(done as f32 / total as f32));
+        }
         out.sync_all().map_err(full)?;
     }
-    say("Checking the copy");
+    say("Checking the copy", Some(0.0));
     let sums = std::fs::read_to_string(new.join("payload/SHA256SUMS")).map_err(|_| "The copy is incomplete. Try again.")?;
-    for line in sums.lines() {
+    let lines = sums.lines().count().max(1);
+    for (n, line) in sums.lines().enumerate() {
+        say("Checking the copy", Some(n as f32 / lines as f32));
         let (sum, file) = line.split_once("  ").ok_or("The copy is incomplete. Try again.")?;
         let read = std::fs::read(new.join("payload").join(file)).map_err(|_| "The copy is incomplete. Try again.")?;
         if sha256(&read) != sum { return Err("The copy on the Kindle is damaged. Try again.".into()); }
@@ -171,6 +187,7 @@ fn copy(root: &Path, say: &dyn Fn(&str)) -> Result<(), String> {
 
 /// A helper program, without the console window Windows would flash for it.
 fn run(program: &str) -> std::process::Command {
+    #[cfg_attr(not(windows), allow(unused_mut))] // only Windows sets a flag on it
     let mut command = std::process::Command::new(program);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
@@ -208,26 +225,34 @@ fn open(url: &str) {
 
 // ---- the window ------------------------------------------------------------
 
-/// One step: a filled dot when done, a ring when not yet, and a line under it.
-fn step(n: &str, title: &str, note: &str, done: bool) -> El {
-    let dot = el().size(14.0, 14.0).radius(7.0).border(2.0, INK).fill(if done { INK } else { PAGE });
-    row().w_full().gap(16.0).py(14.0).border_sides([0.0, 0.0, 1.0, 0.0], LINE)
+/// The ereaderOS look on the kit: white page and black ink, or the reverse when the computer is dark.
+fn kit(dark: bool) -> Kit {
+    let (bg, fg) = if dark { (INK, PAGE) } else { (PAGE, INK) };
+    let mut k = Kit::from_palette(PaletteSeed { bg, fg, accent: fg });
+    k.radius.md = 12.0;
+    k
+}
+
+/// One step: a filled dot when done, a ring when not yet, its title, what it says, and what it is doing.
+fn step(k: &Kit, n: &str, title: &str, note: &str, done: bool, busy: Option<f32>) -> El {
+    let (ink, soft) = (k.c.std_text, k.c.text_weak);
+    let dot = el().size(14.0, 14.0).radius(7.0).border(2.0, ink).fill(if done { ink } else { k.c.bg_base });
+    let mut words = col().grow(1.0).shrink().gap(6.0)
+        .child(text(format!("{n}  {title}")).font(STRONG).color(ink))
+        .child(text(note.to_owned()).font(BODY).color(soft).w_full());
+    if let Some(v) = busy { words = words.child(Progress::new(Some(v)).show_value().build(k)); }
+    row().w_full().gap(16.0).py(14.0).border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
         .child(col().pt(5.0).child(dot))
-        .child(col().grow(1.0).shrink().gap(4.0)
-            .child(text(format!("{n}  {title}")).font(STRONG).color(INK))
-            .child(text(note.to_owned()).font(BODY).color(SOFT).w_full()))
+        .child(words)
 }
 
-fn button(key: &str, label: &str, primary: bool, press: fn(&mut State)) -> El {
-    el().key(key).role("button").label(label.to_owned()).focusable(true).h(48.0).px(20.0).center().radius(12.0)
-        .fill(if primary { INK } else { PAGE }).border(1.0, INK)
-        .child(text(label.to_owned()).font(STRONG).color(if primary { PAGE } else { INK }))
-        .on_press(press)
-}
-
-fn view(s: &State, _: &mut Cx<State>) -> El {
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let k = kit(cx.system_dark());
+    let described = match &s.kindle { Kindle::Drive { described: Some(d), .. } => Some(d.clone()), _ => None };
     let (found, checked) = match &s.kindle {
         Kindle::Missing => ("Connect the Kindle with a USB cable that carries data.".to_owned(), None),
+        Kindle::Drive { described: Some(_), .. } => ("Kindle found.".to_owned(),
+            Some("ereaderOS does not run on this Kindle yet. Its description is ready to share, so it can be added.".to_owned())),
         Kindle::Drive { kual, free_mb, .. } => ("Kindle found.".to_owned(), Some(if !kual {
             "This Kindle is not jailbroken yet. Follow the jailbreak guide, then connect it again.".to_owned()
         } else if *free_mb < NEED_MB {
@@ -235,46 +260,50 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         } else { "Jailbroken, with room for ereaderOS.".to_owned() })),
         Kindle::Running(name) => (format!("{name} runs ereaderOS."), Some("Nothing to check.".to_owned())),
     };
-    let ready = matches!(&s.kindle, Kindle::Drive { kual: true, free_mb, .. } if *free_mb >= NEED_MB);
+    let ready = described.is_none() && matches!(&s.kindle, Kindle::Drive { kual: true, free_mb, .. } if *free_mb >= NEED_MB);
     let running = matches!(s.kindle, Kindle::Running(_));
     let copied = matches!(s.work, Work::Copied | Work::Ejected) || running;
-    let copy_note = match &s.work {
-        Work::Idle if running => "Nothing to copy.".to_owned(),
-        Work::Idle => "The installer copies one folder to the Kindle and checks every file.".to_owned(),
-        Work::Busy(what) => format!("{what}…"),
-        Work::Copied | Work::Ejected => "Copied and checked.".to_owned(),
-        Work::Failed(why) => why.clone(),
+    let (copy_note, busy) = match &s.work {
+        Work::Idle if running => ("Nothing to copy.".to_owned(), None),
+        Work::Idle => ("The installer copies one folder to the Kindle and checks every file.".to_owned(), None),
+        Work::Busy(what, v) => (format!("{what}…"), *v),
+        Work::Copied | Work::Ejected => ("Copied and checked.".to_owned(), None),
+        Work::Failed(why) => (why.clone(), None),
     };
     let finish = if running { "Done. Send books with LocalSend.".to_owned() }
         else if s.work == Work::Ejected { "Unplug the Kindle. Open KUAL, choose ereaderOS, then Install ereaderOS. This window says when it runs.".to_owned() }
         else { "On the Kindle: KUAL, then ereaderOS, then Install ereaderOS.".to_owned() };
 
-    let action = if running { button("done", "Close", true, |_| std::process::exit(0)) }
-        else if s.work == Work::Copied { button("eject", "Eject the Kindle", true, eject_now) }
-        else if matches!(s.work, Work::Busy(_)) || s.work == Work::Ejected { el() }
-        else if ready { button("copy", "Copy ereaderOS", true, copy_now) }
-        else if matches!(s.kindle, Kindle::Drive { kual: false, .. }) { button("jailbreak", "Open the jailbreak guide", true, |_| open(JAILBREAK)) }
+    let main = |label: &str| Button::new(label).variant(ButtonVariant::Contrast).control_size(ControlSize::ExtraLarge);
+    let action = if let Some(d) = described {
+        main("Copy the description").on_press_tx(move |_: &mut State, tx: &mut Tx| tx.copy(d.clone())).build(&k).key("copy-description")
+    } else if running { main("Close").on_press(|_: &mut State| std::process::exit(0)).build(&k).key("done") }
+        else if s.work == Work::Copied { main("Eject the Kindle").on_press(eject_now).build(&k).key("eject") }
+        else if matches!(s.work, Work::Busy(..)) || s.work == Work::Ejected { el() }
+        else if ready { main("Copy ereaderOS").on_press(copy_now).build(&k).key("copy") }
+        else if matches!(s.kindle, Kindle::Drive { kual: false, .. }) { main("Open the jailbreak guide").on_press(|_: &mut State| open(JAILBREAK)).build(&k).key("jailbreak") }
         else { el() };
+    let help: (&str, &'static str) = if matches!(s.kindle, Kindle::Drive { described: Some(_), .. }) { ("How a Kindle is added", ADD_DEVICE) } else { ("Help", GUIDE) };
 
-    col().w_full().h_full().padding(32.0).gap(8.0).fill(PAGE)
-        .child(row().gap(10.0).items_center().child(icon(&LOGO, 30.0).color(INK)).child(text("ereaderOS").font(TITLE).color(INK)))
-        .child(text("for Kindle Paperwhite 4").font(BODY).color(SOFT))
+    col().w_full().h_full().padding(32.0).gap(8.0).fill(k.c.bg_base)
+        .child(row().gap(10.0).items_center().child(icon(&LOGO, 30.0).color(k.c.std_text)).child(text("ereaderOS").font(TITLE).color(k.c.std_text)))
+        .child(text("for Kindle Paperwhite 4").font(BODY).color(k.c.text_weak))
         .child(col().w_full().pt(16.0)
-            .child(step("1", "Connect", &found, s.kindle != Kindle::Missing))
-            .child(step("2", "Check", checked.as_deref().unwrap_or("Waiting for the Kindle."), ready || running || copied))
-            .child(step("3", "Copy", &copy_note, copied))
-            .child(step("4", "Install on the Kindle", &finish, running)))
+            .child(step(&k, "1", "Connect", &found, s.kindle != Kindle::Missing, None))
+            .child(step(&k, "2", "Check", checked.as_deref().unwrap_or("Waiting for the Kindle."), ready || running || copied, None))
+            .child(step(&k, "3", "Copy", &copy_note, copied, busy))
+            .child(step(&k, "4", "Install on the Kindle", &finish, running, None)))
         .child(el().grow(1.0))
         .child(row().w_full().gap(12.0).child(action).child(el().grow(1.0))
-            .child(button("help", "Help", false, |_| open(GUIDE))))
+            .child(Button::new(help.0).variant(ButtonVariant::Outline).control_size(ControlSize::ExtraLarge).on_press(move |_: &mut State| open(help.1)).build(&k).key("help")))
 }
 
 fn copy_now(s: &mut State) {
     let Kindle::Drive { root, .. } = s.kindle.clone() else { return };
-    s.work = Work::Busy("Starting".into());
+    s.work = Work::Busy("Starting".into(), None);
     let (inbox, waker) = (s.inbox.clone(), s.waker.clone());
     std::thread::spawn(move || {
-        let say = |what: &str| State::post(&inbox, &waker, Msg::Work(Work::Busy(what.to_owned())));
+        let say = |what: &str, v: Option<f32>| State::post(&inbox, &waker, Msg::Work(Work::Busy(what.to_owned(), v)));
         let done = match copy(&root, &say) { Ok(()) => Work::Copied, Err(why) => Work::Failed(why) };
         State::post(&inbox, &waker, Msg::Work(done));
     });
@@ -320,7 +349,7 @@ fn main() {
     // `--copy DRIVE` copies and checks without a window, for scripts and for its own test.
     let args: Vec<String> = std::env::args().collect();
     if let [_, flag, drive] = args.as_slice() && flag == "--copy" {
-        let done = copy(Path::new(drive), &|what| println!("{what}"));
+        let done = copy(Path::new(drive), &|what, v| if v.is_none_or(|v| v == 0.0) { println!("{what}") });
         match done { Ok(()) => println!("Copied and checked."), Err(why) => { eprintln!("{why}"); std::process::exit(1) } }
         return;
     }

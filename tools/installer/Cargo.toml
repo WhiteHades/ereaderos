@@ -15,6 +15,8 @@ publish = false
 if-addrs = "0.15.0"
 rune = { path = "../../../../reference/rune/crates/rune", default-features = false, features = ["accessibility"] }
 rune-gpu = { path = "../../../../reference/rune/crates/rune-gpu" }
+# The kit's buttons and progress bar, without its code highlighter.
+rune-kit = { path = "../../../../reference/rune/crates/rune-kit", default-features = false }
 sha2 = "0.11.1"
 sysinfo = { version = "0.40.4", default-features = false, features = ["disk"] }
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
