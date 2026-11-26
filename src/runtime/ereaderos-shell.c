@@ -99,7 +99,7 @@ enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION, ASK_RESTORE, ASK_RESET, ASK_ERASE, ASK_DICT };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER, PICK_ORDER, PICK_ZONE, SETUP };
-struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
+struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank, done_year; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512], logo[128]; bool terminal, warm; }; /* logo: its own, made gray */
 
 /* One list at a time (books or one folder); strings live in one growing arena,
@@ -267,6 +267,9 @@ static void facts(size_t index, const char *path, const char *name)
             if (books_lua_number(m, end, "[\"percent_finished\"] = ", &number) && number >= 0 && number <= 1)
                 it->progress = (int16_t)(number * 10000 + 0.5);
             it->finished = memmem(m, (size_t)meta.st_size, "[\"status\"] = \"complete\"", 23) != nullptr;
+            char day[16] = ""; /* the day it was marked finished: KOReader's and Library's marks both date it */
+            if (it->finished) books_lua_string(m, end, "[\"modified\"] = \"", day, sizeof day);
+            it->done_year = (int16_t)atoi(day);
             it->notes = notes_count(m, (size_t)meta.st_size);
             it->when = meta.st_mtime + (1LL << 40); /* opened books first, latest first */
             munmap((void *)m, (size_t)meta.st_size);
@@ -1058,7 +1061,7 @@ static void record_session(void)
 /* Totals for Home and the Reading page, read again only after a session. */
 static struct {
     long today, week, month, all, days[7];
-    int streak, books_month;
+    int streak, books_month, finished_year;
     struct { uint32_t path; long seconds; } top[3];
 } stats;
 static bool stats_stale = true;
@@ -1111,6 +1114,10 @@ static void stats_read(void)
         p = eol + 1;
     }
     for (int d = read_on[0] ? 0 : 1; d < 400 && read_on[d]; ++d) ++stats.streak;
+    struct tm year;
+    time_t now_t = time(nullptr);
+    localtime_r(&now_t, &year);
+    for (size_t i = 0; i < list.count; ++i) stats.finished_year += list.items[i].kind == BOOK && list.items[i].done_year == year.tm_year + 1900;
     for (size_t b = 0; b < book_count; ++b)
         for (int k = 0; k < 3; ++k)
             if (books[b].seconds > stats.top[k].seconds) {
@@ -1628,6 +1635,9 @@ static void draw_week(int top, int height)
 
 /* The Reading page: today large, the last seven days as bars, the totals,
  * and the books read most this month. It counts any reader app's time. */
+static struct ui_box step_back(struct ui_box r);
+static struct ui_box step_on(struct ui_box r);
+static struct ui_box goal_row(void) { return (struct ui_box){ 0, BAR + HEAD + 152 + 200 + 64 + 4 * 96, UI_W, 104 }; }
 static void draw_stats(void)
 {
     char text[64];
@@ -1646,7 +1656,19 @@ static void draw_stats(void)
     }
     snprintf(text, sizeof text, "%d %s", stats.streak, stats.streak == 1 ? "day" : "days");
     draw_row((struct ui_box){ 0, y, UI_W, 96 }, nullptr, nullptr, "Days in a row", nullptr, text, false);
-    y += 96 + 8;
+    y += 96;
+    /* The year's goal, books finished against it, a step either way. */
+    struct ui_box goal = goal_row();
+    int want = setting("goal_books", 12);
+    snprintf(text, sizeof text, "%d of %d", stats.finished_year, want);
+    draw_row((struct ui_box){ goal.x, goal.y, step_back(goal).x, goal.h }, nullptr, nullptr, "Finished this year", nullptr, nullptr, false);
+    ui_text(step_back(goal), UI_BACK, sz.small, UI_ICON, UI_LEFT, want > 1 ? 0 : 0xcc, 1);
+    ui_text((struct ui_box){ step_back(goal).x + step_back(goal).w, goal.y, step_on(goal).x - step_back(goal).x - step_back(goal).w, goal.h }, text, sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
+    ui_text(step_on(goal), UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0, 1);
+    int bar = (UI_W - 2 * M) * (stats.finished_year < want ? stats.finished_year : want) / (want > 0 ? want : 1);
+    ui_round((struct ui_box){ M, goal.y + goal.h - 10, UI_W - 2 * M, 8 }, 4, 0xdd);
+    if (bar > 0) ui_round((struct ui_box){ M, goal.y + goal.h - 10, bar, 8 }, 4, 0);
+    y = goal.y + goal.h + 8;
     if (!stats.top[0].seconds) return;
     ui_text((struct ui_box){ M, y, 600, LABEL_H }, "Most read this month", sz.caption, UI_BOLD, UI_LEFT, 0x55, 1);
     y += LABEL_H;
@@ -4478,7 +4500,12 @@ static void on_touch(struct ui_touch t)
         return;
     }
     if (panel) { on_panel(t); return; }
-    if (stats_open) { if (press_back(t)) stats_open = false, draw(BELOW); return; }
+    if (stats_open) {
+        if (press_back(t)) { stats_open = false, draw(BELOW); return; }
+        int by = press_icon(t, step_back(goal_row())) ? -1 : press_icon(t, step_on(goal_row())) ? 1 : 0, want = setting("goal_books", 12) + by;
+        if (by && want >= 1 && want <= 365) set_setting("goal_books", want), draw(BELOW); /* a book a day at most */
+        return;
+    }
     if (details >= 0) on_details(t);
     else if (tab == HOME) on_home(t);
     else if (tab == LIBRARY_TAB) on_library(t);
