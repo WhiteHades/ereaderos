@@ -141,6 +141,9 @@ static char wifi_ssid[33], wifi_note[80], join_ssid[33], password[64];
 static int wpa_events = -1, forget_id = -1;
 static time_t join_at; /* when a join began, so one that hears nothing says so */
 static bool join_typed; /* the join is of a password just typed, not a saved one */
+static char retype[33]; /* a saved network whose password was wrong: a tap on it asks for the password again */
+static bool scanned; /* a scan has answered since the page opened: none found is said, not looked for for ever */
+static time_t scan_at; /* when it was asked: one that never answers ends after 15 s */
 static bool join_secured, show_password;
 /* ereaderos-update does the work; its lines arrive through a pipe. */
 static struct {
@@ -843,6 +846,15 @@ static int fields(char *line, char *f[], int max)
     return k;
 }
 
+/* Asks for the networks in reach; until they answer, the page says it is looking. */
+static void wifi_scan(void)
+{
+    char reply[64] = "";
+    scanned = false, scan_at = time(nullptr);
+    /* Refused (busy scanning already is not a refusal) or unreachable: the scan is over, with Look again. */
+    if (ereaderos_wpa("SCAN", reply, sizeof reply) <= 0 || (strncmp(reply, "OK", 2) && !strstr(reply, "BUSY"))) scanned = true;
+}
+
 static void wifi_refresh(void)
 {
     char reply[4096], saved[2048] = "";
@@ -897,7 +909,7 @@ static void wifi_listen(void)
     if (fd >= 0) (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     if (fd >= 0 && send(fd, "ATTACH", 6, 0) == 6 && recv(fd, reply, sizeof reply, 0) >= 2) {
         wpa_events = fd;
-        (void)ereaderos_wpa("SCAN", reply, sizeof reply);
+        wifi_scan();
         wifi_refresh();
         return;
     }
@@ -1863,7 +1875,7 @@ enum act : uint8_t {
     WIFI_OPEN, LOCALSEND_OPEN, UPDATE_OPEN, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN,
     TEXT_SIZE, NIGHT_MODE, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, BOOK_SPOT, LIBRARY_VIEW, /* choices among names */
     PICK, NIGHT_FROM, NIGHT_TO, ZONE, /* a name picked; then steps, one back or on */
-    NETWORK, SLEEP_NOW_ACT, TERMINAL, REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, RESET_ORDER, /* commands */
+    NETWORK, WIFI_SCAN, SLEEP_NOW_ACT, TERMINAL, REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, RESET_ORDER, /* commands */
     WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, /* switches, from Wi-Fi's on */
 };
 struct entry { const char *name, *icon; enum act act; uint8_t arg; char value[48]; };
@@ -2038,10 +2050,12 @@ static size_t settings_entries(struct entry e[18])
         if (*wifi_note) ROW_OF(wifi_note, INFO);
         ROW_OF("Networks", SECTION);
         for (size_t i = 0; i < net_count && n < 12; ++i) {
-            ROW_OF(nets[i].ssid, NETWORK, "%s", nets[i].current ? "Connected" : nets[i].id >= 0 ? "Saved" : "");
+            ROW_OF(nets[i].ssid, NETWORK, "%s", nets[i].current ? "Connected" : !strcmp(nets[i].ssid, retype) ? "Wrong password"
+                   : nets[i].id >= 0 ? "Saved" : "");
             e[n - 1].arg = (uint8_t)i;
         }
-        if (!net_count) ROW_OF("Looking for networks…", INFO);
+        if (!net_count && !scanned) ROW_OF("Looking for networks…", INFO);
+        else if (!net_count) ROW_OF("No networks found", INFO), ROW_OF("Look again", WIFI_SCAN);
         break;
     case LOCALSEND_PAGE: {
         uint64_t id = ereaderos_device_id();
@@ -3158,6 +3172,7 @@ static void on_join(struct ui_touch t)
     if (k == 2) {
         if (strlen(password) < 8) { snprintf(wifi_note, sizeof wifi_note, "A Wi-Fi password has at least 8 characters."); draw(BELOW); return; }
         wifi_join(join_ssid, password, join_secured);
+        if (!strcmp(retype, join_ssid)) *retype = '\0'; /* its new password is on its way */
         memset(password, 0, sizeof password);
         settings_page = WIFI_PAGE;
         draw(BELOW);
@@ -3211,8 +3226,9 @@ static void on_settings(struct ui_touch t)
         case COVER_SWITCH: flip("cover", 1); break;
         case DISPLAY_OPEN: settings_page = DISPLAY_PAGE; break;
         case LOCALSEND_OPEN: settings_page = LOCALSEND_PAGE; break;
-        case WIFI_OPEN: settings_page = WIFI_PAGE, wifi_from = TOP; *wifi_note = '\0'; wifi_refresh(); (void)ereaderos_wpa("SCAN", reply, sizeof reply); break;
+        case WIFI_OPEN: settings_page = WIFI_PAGE, wifi_from = TOP; *wifi_note = '\0'; wifi_refresh(); wifi_scan(); break;
         case WIFI_SWITCH: wifi_toggle(); break;
+        case WIFI_SCAN: wifi_scan(); break;
         case RECEIVE_SWITCH:
             flip("localsend", 1);
             (void)ereaderos_request(setting("localsend", 1) ? "localsend on" : "localsend off", reply, sizeof reply);
@@ -3221,7 +3237,10 @@ static void on_settings(struct ui_touch t)
             const struct network *w = &nets[e[i].arg];
             char command[32];
             if (w->current || (t.gesture == UI_HOLD && w->id >= 0)) { forget_id = w->id; dialog = ASK_FORGET; break; }
-            if (w->id >= 0) {
+            if (w->id >= 0 && !strcmp(w->ssid, retype)) { /* its saved password is wrong: the new one replaces it */
+                snprintf(command, sizeof command, "REMOVE_NETWORK %d", w->id);
+                (void)ereaderos_wpa(command, reply, sizeof reply), (void)ereaderos_wpa("SAVE_CONFIG", reply, sizeof reply);
+            } else if (w->id >= 0) {
                 snprintf(command, sizeof command, "SELECT_NETWORK %d", w->id);
                 (void)ereaderos_wpa(command, reply, sizeof reply);
                 snprintf(join_ssid, sizeof join_ssid, "%s", w->ssid);
@@ -3311,7 +3330,7 @@ static void on_sheet(struct ui_touch t)
             sheet = false;
             if (c == 3) { dialog = ASK_POWER_OFF; draw(BELOW); return; }
             details = -1, panel = NO_PANEL, stats_open = false, tab = SETTINGS, settings_page = behind[c], wifi_from = TOP;
-            if (c == 0) wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
+            if (c == 0) wifi_refresh(), wifi_scan();
             load();
             draw(BELOW);
             return;
@@ -3495,7 +3514,6 @@ static void go_to(int slot, bool held, bool along)
         search_from.tab = tab, search_from.shelf = shelf, search_from.page = page, search_from.settings = settings_page;
         memcpy(search_from.name, shelf_name, sizeof shelf_name), memcpy(search_from.folder, folder, sizeof folder);
     }
-    char reply[16];
     if (slot < 0) return;
     /* The book being read stands in Home's place: a tap opens it, a hold goes Home, and a slide from place to
      * place lands on Home itself. */
@@ -3515,7 +3533,7 @@ static void go_to(int slot, bool held, bool along)
     if (held && tab == HOME) { draw(SCREEN); return; }
     if (slot == SEEK) shelf = ALL, searching = true, *query = '\0', key_layer = 0, refine(); /* all books, whatever shelf was left */
     if (held && tab == APPS) { open_terminal(); if (launching) return; }
-    if (held && tab == SETTINGS) settings_page = WIFI_PAGE, wifi_from = TOP, wifi_refresh(), (void)ereaderos_wpa("SCAN", reply, sizeof reply);
+    if (held && tab == SETTINGS) settings_page = WIFI_PAGE, wifi_from = TOP, wifi_refresh(), wifi_scan();
     draw(BELOW);
 }
 
@@ -3927,7 +3945,7 @@ int ereaderos_home_main(int, char **)
             struct pollfd p[] = { { input, POLLIN, 0 }, { signals, POLLIN, 0 }, { cover_job, POLLIN, 0 }, { library_watch, POLLIN, 0 },
                                   { wpa_events, POLLIN, 0 }, { run_watch, POLLIN, 0 }, { update.fd, POLLIN, 0 }, { discover.job, POLLIN, 0 } };
             /* Until wpa_supplicant answers after Wi-Fi turns on, look again each second. */
-            int wait = wifi_on() && wpa_events < 0 && next_minute() > 1000 ? 1000 : next_minute();
+            int wait = ((wifi_on() && wpa_events < 0) || join_at || (!scanned && scan_at)) && next_minute() > 1000 ? 1000 : next_minute(); /* joins and scans are timed each second */
             if (keep && wait > 120) wait = 120;
             struct ui_touch lift;
             struct timespec at_now;
@@ -3998,15 +4016,26 @@ int ereaderos_home_main(int, char **)
                     /* A join ends in a note that says what happened and what to do; never "Joining" for ever. */
                     bool joining = !strncmp(wifi_note, "Joining", 7);
                     const char *id = strstr(event, " id=");
+                    /* The network an event is about, by its id: not the last one tapped, which may be another or none. */
+                    char about[33] = "";
+                    for (size_t i = 0; id && i < net_count && !*about; ++i) if (nets[i].id == atoi(id + 4)) snprintf(about, sizeof about, "%s", nets[i].ssid);
                     if (strstr(event, "WRONG_KEY")) {
                         char command[32], reply[16];
-                        if (joining && join_typed && id) { /* a password just typed and wrong is not kept: a tap asks again */
+                        const char *named = strstr(event, " ssid=\"");
+                        if (!*about && named) { char raw[140]; snprintf(raw, sizeof raw, "%.*s", (int)strcspn(named + 7, "\""), named + 7); unescape(raw, about); }
+                        bool typed = joining && join_typed && !strcmp(about, join_ssid);
+                        if (typed && id) { /* a password just typed and wrong is not kept: a tap asks again */
                             snprintf(command, sizeof command, "REMOVE_NETWORK %d", atoi(id + 4));
                             (void)ereaderos_wpa(command, reply, sizeof reply), (void)ereaderos_wpa("SAVE_CONFIG", reply, sizeof reply);
                         }
-                        snprintf(wifi_note, sizeof wifi_note, "Wrong password for %s. Tap it to type it again.", join_ssid);
+                        if (*about) snprintf(wifi_note, sizeof wifi_note, "Wrong password for %s. Tap it to type it again.", about);
+                        if (!typed && *about) snprintf(retype, sizeof retype, "%s", about); /* a saved one: the tap asks too, until a new one is given */
                     }
-                    else if (strstr(event, "CTRL-EVENT-CONNECTED")) *wifi_note = '\0', join_at = 0;
+                    else if (strstr(event, "CTRL-EVENT-CONNECTED")) {
+                        *wifi_note = '\0', join_at = 0;
+                        if (*about && !strcmp(about, retype)) *retype = '\0'; /* it joined after all */
+                    }
+                    else if (strstr(event, "CTRL-EVENT-SCAN-RESULTS") || strstr(event, "CTRL-EVENT-SCAN-FAILED")) scanned = true;
                     else if (joining && strstr(event, "CTRL-EVENT-ASSOC-REJECT"))
                         snprintf(wifi_note, sizeof wifi_note, "%s turned the Kindle away. Restart the router and try again.", join_ssid);
                     else if (joining && join_at && time(nullptr) - join_at > 30)
@@ -4042,6 +4071,15 @@ int ereaderos_home_main(int, char **)
             if (!ready && keep) { keep = false, page_keep(left, inverted); continue; }
             if (!ready) {
                 if (*recovered) continue; /* the recovery screen has no status bar to keep current */
+                if (!scanned && scan_at && time(nullptr) - scan_at > 15) { /* a scan that never answers ends too */
+                    scanned = true;
+                    if (tab == SETTINGS && settings_page == WIFI_PAGE && !sheet && !dialog && details < 0) update_quietly();
+                }
+                if (join_at && time(nullptr) - join_at > 30) { /* a join that hears nothing ends on its own, events or not */
+                    if (!strncmp(wifi_note, "Joining", 7)) snprintf(wifi_note, sizeof wifi_note, "%s did not answer. Move closer to it and try again.", join_ssid);
+                    join_at = 0;
+                    if (tab == SETTINGS && settings_page == WIFI_PAGE && !sheet && !dialog && details < 0) update_quietly();
+                }
                 char before[sizeof status_text];
                 memcpy(before, status_text, sizeof before);
                 if (ereaderos_dark() != night_shown) { apply_settings(); draw(SCREEN); continue; }
