@@ -3126,7 +3126,13 @@ static bool turn(struct ui_touch t, size_t *now, size_t all);
 /* ---- Discover: free books from Standard Ebooks, found and fetched by ereaderos-discover, its own process so
  * Home never waits on the network. Its state comes back through one file that the run watch sees. ---- */
 #define FOUND EREADEROS_RUN "/discover/"
-enum { FOUND_ROW = 200 };
+/* A result row holds its cover and, from the cover's top at the text size in use, two lines of title, the
+ * author and the source, each line a font's step (size + 1). */
+static int found_row(void)
+{
+    int text = 20 + 2 * (sz.body + 1) + 12 + (sz.caption + 1) + 8 + (sz.caption + 1); /* the next row's 20 above its text is the gap */
+    return text > 200 ? text : 200;
+}
 static struct ui_box discover_action(void) { return (struct ui_box){ M, NAV - FOOT - 120, UI_W - 2 * M, 104 }; } /* a book page's one action */
 /* Above it, the formats the book's source has, one segment each, the one it comes in filled. */
 static struct ui_box discover_formats(void) { return (struct ui_box){ M, NAV - FOOT - 120 - 32 - CHIPS, UI_W - 2 * M, CHIPS }; }
@@ -3137,7 +3143,7 @@ static struct ui_box discover_format(unsigned have, int f)
     return (struct ui_box){ row.x + row.w * k / count, row.y, row.w * (k + 1) / count - row.w * k / count, row.h };
 }
 static bool discover_busy(void);
-static size_t found_rows(void) { int n = (NAV - FOOT - BAR - HEAD - CHIPS) / FOUND_ROW; return n > 0 ? (size_t)n : 1; }
+static size_t found_rows(void) { int n = (NAV - FOOT - BAR - HEAD - CHIPS) / found_row(); return n > 0 ? (size_t)n : 1; }
 /* The site's shelves: its own two orders, then its subjects, as it names them in its addresses. */
 static const char *const discover_shelves[] = { "popular", "newest", "most-read", "adventure", "autobiography", "biography", "childrens", "comedy",
     "drama", "fantasy", "fiction", "horror", "memoir", "mystery", "nonfiction", "philosophy", "poetry", "satire", "science-fiction",
@@ -3528,19 +3534,19 @@ static void draw_discover(void)
     if (note) { ui_text((struct ui_box){ M, top + 80, UI_W - 2 * M, 160 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 3); return; }
     size_t first = discover.page * found_rows();
     for (size_t i = first; i < discover.n && i < first + found_rows(); ++i) {
-        int y = top + (int)(i - first) * FOUND_ROW;
+        int y = top + (int)(i - first) * found_row();
         char cover[64], path[640];
         snprintf(cover, sizeof cover, FOUND "%zu.gray", i);
         draw_gray((struct ui_box){ M, y + 20, 120, 160 }, cover, discover.found[i].title);
-        struct ui_box title = ui_text((struct ui_box){ M + 152, y + 36, UI_W - 2 * M - 152 - 56, sz.body * 3 }, discover.found[i].title, sz.body, UI_BOLD, UI_LEFT, 0, 2);
-        struct ui_box by = ui_text((struct ui_box){ M + 152, title.y + title.h + 12, UI_W - 2 * M - 152 - 56, sz.caption * 3 / 2 }, discover.found[i].author, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
-        struct ui_box mark = { M + 152, by.y + by.h + 8, 0, sz.caption * 3 / 2 }; /* on this Kindle, and where it is from */
+        struct ui_box title = ui_text((struct ui_box){ M + 152, y + 20, UI_W - 2 * M - 152 - 56, 2 * (sz.body + 1) }, discover.found[i].title, sz.body, UI_BOLD, UI_LEFT, 0, 2);
+        struct ui_box by = ui_text((struct ui_box){ M + 152, title.y + title.h + 12, UI_W - 2 * M - 152 - 56, sz.caption + 1 }, discover.found[i].author, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+        struct ui_box mark = { M + 152, by.y + by.h + 8, 0, sz.caption + 1 }; /* on this Kindle, and where it is from */
         bool here = discover_have(i, path, sizeof path);
         if (here) mark = ui_text((struct ui_box){ mark.x, mark.y, 400, mark.h }, "On this Kindle", sz.caption, UI_BOLD, UI_LEFT, 0x33, 1);
         char from[48];
         snprintf(from, sizeof from, "%s%s", here ? " \u00b7 " : "", discover_source(discover.found[i].id));
         ui_text((struct ui_box){ mark.x + mark.w, mark.y, UI_W - M - 56 - mark.x - mark.w, mark.h }, from, sz.caption, UI_REGULAR, UI_LEFT, 0x77, 1);
-        ui_text((struct ui_box){ UI_W - M - 56, y, 56, FOUND_ROW }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x77, 1); /* it opens its page */
+        ui_text((struct ui_box){ UI_W - M - 56, y, 56, found_row() }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x77, 1); /* it opens its page */
     }
     /* Pages across the site's pages: "Page 3" while it has more, "Page 3 of 4" once the last is here. */
     size_t at = discover_before() + discover.page + 1, all = discover_before() + found_pages();
@@ -3665,7 +3671,7 @@ static void on_discover(struct ui_touch t)
     if (next || back) return;
     size_t first = discover.page * found_rows();
     for (size_t i = first; i < discover.n && i < first + found_rows(); ++i)
-        if (press(t, (struct ui_box){ 0, BAR + HEAD + CHIPS + (int)(i - first) * FOUND_ROW, UI_W, FOUND_ROW })) {
+        if (press(t, (struct ui_box){ 0, BAR + HEAD + CHIPS + (int)(i - first) * found_row(), UI_W, found_row() })) {
             char *argv[] = { "ereaderos-discover", "about", discover.found[i].id, nullptr };
             discover.about = i, discover.telling = false, discover.words = discover.readers = 0;
             *discover.abstract = *discover.ease = *discover.subjects = *discover.language = *discover.released = *discover.description = '\0';
@@ -4578,7 +4584,7 @@ static void on_touch(struct ui_touch t)
 {
     if (panel == PIN_PAD && pin.ask == PIN_UNLOCK) { if (t.gesture == UI_TAP) on_pin(t); return; } /* locked: only the pad */
     /* A question that waited behind another is asked before anything else is done: this touch was meant for the page before it. */
-    if (receive_waiting && !dialog && t.gesture != UI_KEYUP) { receive_waiting = false; read_receive(); if (dialog == ASK_RECEIVE) { draw(BELOW); return; } }
+    if (receive_waiting && !dialog && t.gesture != UI_KEYUP) { receive_waiting = false; read_receive(); if (dialog == ASK_RECEIVE) { update_quietly(); return; } } /* no flash: the touch only made way for it */
     if (t.gesture == UI_KEYUP) { key_lifted(); return; }
     if (t.gesture == UI_KEY) { /* only a typing page has a keyboard, and only its keys come here */
         if (panel) on_panel(t);

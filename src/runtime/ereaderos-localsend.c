@@ -247,13 +247,17 @@ static void named(const char *name, int i, char out[512])
 {
     const char *dot = strrchr(name, '.');
     int stem = dot && dot != name ? (int)(dot - name) : (int)strlen(name);
-    if (i == 1) snprintf(out, 512, INBOX "/%s", name);
-    else snprintf(out, 512, INBOX "/%.*s (%d)%s", stem, name, i, dot && dot != name ? dot : "");
+    const char *ext = dot && dot != name ? dot : "";
+    if (i == 1) { snprintf(out, 512, INBOX "/%s", name); return; }
+    /* The number fits in FAT's 255 bytes: the stem gives way, cut between whole UTF-8 characters. */
+    int room = 255 - (int)strlen(ext) - snprintf(nullptr, 0, " (%d)", i);
+    if (stem > room) for (stem = room > 0 ? room : 0; stem && ((unsigned char)name[stem] & 0xc0) == 0x80; --stem) {}
+    snprintf(out, 512, INBOX "/%.*s (%d)%s", stem, name, i, ext);
 }
 
 /* The file goes in under a free name in one step that fails on a taken one, even one taken a moment
  * before (a copy over USB): it never replaces a book. */
-static void finish(struct conn *c)
+static bool finish(struct conn *c)
 {
     char final[512];
     struct file *f = c->target;
@@ -267,6 +271,7 @@ static void finish(struct conn *c)
     if (!moved) { f->saved = true; if (--session.left == 0) session.id[0] = '\0'; }
     else unlink(c->temp);
     *c->temp = '\0';
+    return !moved;
 }
 
 /* ---- HTTP ------------------------------------------------------------------- */
@@ -476,8 +481,7 @@ static void complete(struct conn *c)
 {
     if (c->out >= 0) {
         bool whole = c->target->done == c->target->size;
-        if (whole) finish(c);
-        reply(c, whole ? 200 : 400, nullptr);
+        reply(c, !whole ? 400 : finish(c) ? 200 : 500, nullptr); /* done only once the file is in under its name */
     } else if (!respond(c)) return;
     drop(c);
 }
