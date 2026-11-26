@@ -104,47 +104,113 @@ void ui_fill(struct ui_box b, uint8_t gray)
     for (int y = 0; y < b.h && b.y + y < clip; ++y) memset(px + (size_t)(b.y + y) * stride + b.x, gray, (size_t)b.w);
 }
 
-/* How far row y of a box with corner radius r starts in from its side. */
-static int inset(int y, int h, int r)
+/* Rounded shapes with smooth edges: each pixel on a curve takes the share of it the shape covers, worked
+ * out from its distance to the true outline, so a curve or a ring never shows steps. The panel's sixteen
+ * grays carry the shares. Straight runs are whole rows, filled at once. */
+static void blend(uint8_t *p, uint8_t gray, float a)
 {
-    int d = y < r ? r - y : y >= h - r ? y - h + r + 1 : 0;
-    return d ? (int)(r - sqrt(r * r - (d - 0.5) * (d - 0.5)) + 0.5) : 0;
+    if (a >= 0.998f) *p = gray;
+    else if (a > 0.002f) *p = (uint8_t)lrintf((float)*p + ((float)gray - (float)*p) * a);
+}
+/* How much of pixel x, y a box from x0, y0 to x1, y1 with corners of radius r covers, 0 to 1. */
+static float share(float x0, float y0, float x1, float y1, float r, int x, int y)
+{
+    float hw = (x1 - x0) / 2, hh = (y1 - y0) / 2;
+    if (r > hw) r = hw;
+    if (r > hh) r = hh;
+    if (hw <= 0 || hh <= 0) return 0;
+    float qx = fabsf((float)x + 0.5f - x0 - hw) - hw + r, qy = fabsf((float)y + 0.5f - y0 - hh) - hh + r;
+    float ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0, in = qx > qy ? qx : qy, d = sqrtf(ox * ox + oy * oy) + (in < 0 ? in : 0) - r;
+    return d >= 0.5f ? 0 : d <= -0.5f ? 1 : 0.5f - d;
 }
 
 void ui_round(struct ui_box b, int r, uint8_t gray)
 {
-    for (int y = 0; y < b.h && b.y + y < clip; ++y) {
-        int in = inset(y, b.h, r);
-        memset(px + (size_t)(b.y + y) * stride + b.x + in, gray, (size_t)(b.w - 2 * in));
+    int right = b.x + wide(b), edge = r;
+    float x0 = (float)b.x, y0 = (float)b.y, x1 = (float)(b.x + b.w), y1 = (float)(b.y + b.h);
+    for (int y = b.y; y < b.y + b.h && y < clip; ++y) {
+        uint8_t *row = px + (size_t)y * stride;
+        if (y - b.y >= edge && b.y + b.h - y > edge) { memset(row + b.x, gray, (size_t)(right - b.x)); continue; }
+        int a = b.x + edge, z = b.x + b.w - edge < right ? b.x + b.w - edge : right;
+        if (z > a) memset(row + a, gray, (size_t)(z - a));
+        else a = z = right;
+        for (int x = b.x; x < a && x < right; ++x) blend(row + x, gray, share(x0, y0, x1, y1, (float)r, x, y));
+        for (int x = z; x < right; ++x) blend(row + x, gray, share(x0, y0, x1, y1, (float)r, x, y));
     }
 }
 
+/* A ring w wide: the box less the box inside it, whose corners are as much smaller. */
 void ui_frame(struct ui_box b, int w, int r, uint8_t gray)
 {
-    for (int y = 0; y < b.h && b.y + y < clip; ++y) {
-        uint8_t *row = px + (size_t)(b.y + y) * stride + b.x;
-        int out = inset(y, b.h, r), right = wide(b) == b.w ? b.w - 2 * out : wide(b) - out;
-        if (y < w || y >= b.h - w) { memset(row + out, gray, (size_t)right); continue; }
-        int in = w + inset(y - w, b.h - 2 * w, r > w ? r - w : 0), n = in - out;
-        memset(row + out, gray, (size_t)n);
-        if (wide(b) == b.w) memset(row + b.w - in, gray, (size_t)n);
+    int right = b.x + wide(b), edge = (r > w ? r : w) + 1;
+    float x0 = (float)b.x, y0 = (float)b.y, x1 = (float)(b.x + b.w), y1 = (float)(b.y + b.h), inner = r > w ? (float)(r - w) : 0;
+    for (int y = b.y; y < b.y + b.h && y < clip; ++y) {
+        uint8_t *row = px + (size_t)y * stride;
+        bool band = y - b.y < w || b.y + b.h - y <= w; /* the top or bottom line, straight between the corners */
+        bool middle = y - b.y >= edge && b.y + b.h - y > edge;
+        for (int x = b.x; x < right; ++x) {
+            bool side = x - b.x < edge || b.x + b.w - x <= edge;
+            if (middle && !side) { x = b.x + b.w - edge - 1; continue; } /* the open middle: nothing to draw */
+            if (!middle && !side) {
+                if (band) { int z = b.x + b.w - edge < right ? b.x + b.w - edge : right; memset(row + x, gray, (size_t)(z - x)); x = z - 1; }
+                else x = b.x + b.w - edge - 1;
+                continue;
+            }
+            float part = share(x0, y0, x1, y1, (float)r, x, y) - share(x0 + (float)w, y0 + (float)w, x1 - (float)w, y1 - (float)w, inner, x, y);
+            if (part > 0) blend(row + x, gray, part);
+        }
     }
 }
 
+/* What lies outside the rounded corners, in the page's own gray: a picture's corners rounded. */
 void ui_corners(struct ui_box b, int r, uint8_t gray)
 {
-    for (int y = 0; y < r; ++y) {
-        int in = inset(y, b.h, r);
-        uint8_t *top = px + (size_t)(b.y + y) * stride + b.x, *bottom = px + (size_t)(b.y + b.h - 1 - y) * stride + b.x;
-        bool whole = wide(b) == b.w;
-        if (b.y + y < clip) { memset(top, gray, (size_t)in); if (whole) memset(top + b.w - in, gray, (size_t)in); }
-        if (b.y + b.h - 1 - y < clip) { memset(bottom, gray, (size_t)in); if (whole) memset(bottom + b.w - in, gray, (size_t)in); }
+    int right = b.x + wide(b);
+    float x0 = (float)b.x, y0 = (float)b.y, x1 = (float)(b.x + b.w), y1 = (float)(b.y + b.h);
+    for (int y = b.y; y < b.y + b.h && y < clip; ++y) {
+        if (y - b.y >= r && b.y + b.h - y > r) continue;
+        uint8_t *row = px + (size_t)y * stride;
+        for (int x = b.x; x < right; ++x) {
+            if (x - b.x >= r && b.x + b.w - x > r) { x = b.x + b.w - r - 1; continue; }
+            blend(row + x, gray, 1 - share(x0, y0, x1, y1, (float)r, x, y));
+        }
+    }
+}
+
+void ui_picture(struct ui_box b, const uint8_t *src, int width, int height)
+{
+    ui_image(b, src, width, height);
+    if (!base.is_nightmode) return;
+    for (int y = b.y; y < b.y + b.h && y < clip; ++y)
+        for (uint8_t *p = px + (size_t)y * stride + b.x, *end = p + wide(b); p < end; ++p) *p ^= 0xff;
+}
+
+/* Shrunk by half or more: each pixel averages all of the picture under it, so nothing is skipped and
+ * edges stay smooth. Less than that: bilinear, in fixed point with 8-bit weights. */
+static void ui_image_area(struct ui_box b, const uint8_t *src, int width, int height)
+{
+    float fx = (float)width / (float)b.w, fy = (float)height / (float)b.h;
+    for (int y = 0; y < b.h && b.y + y < clip; ++y) {
+        float y0 = (float)y * fy, y1 = y0 + fy;
+        uint8_t *out = px + (size_t)(b.y + y) * stride + b.x;
+        for (int x = 0; x < wide(b); ++x) {
+            float x0 = (float)x * fx, x1 = x0 + fx, sum = 0, area = 0;
+            for (int sy = (int)y0; sy < height && (float)sy < y1; ++sy) {
+                float wy = fminf(y1, (float)sy + 1) - fmaxf(y0, (float)sy);
+                for (int sx = (int)x0; sx < width && (float)sx < x1; ++sx) {
+                    float wt = wy * (fminf(x1, (float)sx + 1) - fmaxf(x0, (float)sx));
+                    sum += wt * src[(size_t)sy * (size_t)width + (size_t)sx], area += wt;
+                }
+            }
+            out[x] = (uint8_t)lrintf(area > 0 ? sum / area : 255);
+        }
     }
 }
 
 /* Fixed point with 8-bit weights: every product stays inside 32 bits. */
 void ui_image(struct ui_box b, const uint8_t *src, int width, int height)
 {
+    if (b.w > 0 && b.h > 0 && (width >= 2 * b.w || height >= 2 * b.h)) { ui_image_area(b, src, width, height); return; }
     uint32_t sx = ((uint32_t)(width - 1) << 16) / (uint32_t)(b.w > 1 ? b.w - 1 : 1);
     uint32_t sy = ((uint32_t)(height - 1) << 16) / (uint32_t)(b.h > 1 ? b.h - 1 : 1);
     for (int y = 0; y < b.h && b.y + y < clip; ++y) {
