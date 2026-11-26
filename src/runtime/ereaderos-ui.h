@@ -90,6 +90,11 @@ struct ui_box ui_text(struct ui_box box, const char *text, int px, enum ui_font 
 bool ui_words_fit(const char *text, int width, int px, enum ui_font font);
 /* How many lines the text takes at this width and size, drawing nothing. */
 int ui_text_lines(const char *text, int width, int px, enum ui_font font);
+/* Where one line of text at this size, centred in the box, puts its baseline. */
+int ui_baseline(struct ui_box box, int px);
+/* A mark standing on a baseline as a digit does, its ink `height` px tall and its right edge at `right`:
+ * low and high are its ink in the icon font's units. Returns the box it covers. */
+struct ui_box ui_mark(int right, int baseline, const char *mark, int low, int high, int height, uint8_t gray);
 /* A photo (a cover, a picture) as it is, night or not: the panel inverts night pages, so a photo goes down
  * inverted first and comes out as it was. Icons and logos stay with ui_image and invert with the page. */
 void ui_picture(struct ui_box box, const uint8_t *pixels, int width, int height);
