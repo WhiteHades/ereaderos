@@ -186,7 +186,7 @@ static bool from_books(const char *s)
 {
     for (int i = 0; i < BOOKS; ++i) if (strstr(books[i].title, s) || strstr(s, books[i].title) || strstr(s, books[i].name) || strstr(s, books[i].author)) return true;
     for (size_t i = 0; i < discover.n; ++i) /* what a source sends is its books' own words, as the library's are */
-        if (!strcmp(s, discover.found[i].title) || !strcmp(s, discover.found[i].author)) return true;
+        if (!strcmp(s, discover.found[i].title) || (*discover.found[i].author && strstr(s, discover.found[i].author))) return true;
     if (*s && (strstr(discover.description, s) || strstr(discover.abstract, s))) return true; /* and what it says of them */
     /* A highlight's place: its chapter, from the book, then ", Page N". */
     const char *page = strstr(s, ", Page ");
