@@ -3545,12 +3545,12 @@ static void draw_discover(void)
         char cover[64], path[640];
         snprintf(cover, sizeof cover, FOUND "%zu.gray", i);
         if (grid) { /* Library's cell: the cover and its title, and under them, in the gap between rows, that it is here already
-             * (its words, as in the list; at the largest size they run a little into the gutter) */
+             * (its words, as in the list, as short as the cover is wide at every size) */
             struct ui_box b = cell(i - first);
             draw_gray((struct ui_box){ b.x, b.y, COVER_W, COVER_H }, cover, discover.found[i].title);
             ui_text((struct ui_box){ b.x, b.y + COVER_H + 16, COVER_W, sz.caption + 1 }, discover.found[i].title, sz.caption, UI_REGULAR, UI_LEFT, 0x22, 1);
             if (discover_have(i, path, sizeof path))
-                ui_text((struct ui_box){ b.x, b.y + COVER_H + 16 + sz.caption + 1, COVER_W + 32, sz.caption + 1 }, "On this Kindle", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+                ui_text((struct ui_box){ b.x, b.y + COVER_H + 16 + sz.caption + 1, COVER_W, sz.caption + 1 }, "In library", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
             continue;
         }
         draw_gray((struct ui_box){ M, y + 20, 120, 160 }, cover, discover.found[i].title);
@@ -3558,7 +3558,7 @@ static void draw_discover(void)
         struct ui_box by = ui_text((struct ui_box){ M + 152, title.y + title.h + 12, UI_W - 2 * M - 152 - 56, sz.caption + 1 }, discover.found[i].author, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
         struct ui_box mark = { M + 152, by.y + by.h + 8, 0, sz.caption + 1 }; /* on this Kindle, and where it is from */
         bool here = discover_have(i, path, sizeof path);
-        if (here) mark = ui_text((struct ui_box){ mark.x, mark.y, 400, mark.h }, "On this Kindle", sz.caption, UI_BOLD, UI_LEFT, 0x33, 1);
+        if (here) mark = ui_text((struct ui_box){ mark.x, mark.y, 400, mark.h }, "In library", sz.caption, UI_BOLD, UI_LEFT, 0x33, 1);
         char from[48];
         snprintf(from, sizeof from, "%s%s", here ? " \u00b7 " : "", discover_source(discover.found[i].id));
         ui_text((struct ui_box){ mark.x + mark.w, mark.y, UI_W - M - 56 - mark.x - mark.w, mark.h }, from, sz.caption, UI_REGULAR, UI_LEFT, 0x77, 1);
