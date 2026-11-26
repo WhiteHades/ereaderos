@@ -98,7 +98,7 @@ enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
 enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE, SOURCES_PAGE, CHOICE_PAGE };
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
-enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER, PICK_ORDER };
+enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER, PICK_ORDER, PICK_ZONE, SETUP };
 struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512], logo[128]; bool terminal, warm; }; /* logo: its own, made gray */
 
@@ -115,6 +115,7 @@ static enum order order;
 static enum page_id settings_page;
 static enum dialog dialog;
 static enum panel panel;
+static bool setup_on; /* the first start is running: its pages come back to it */
 static char shelf_name[128], new_name[40], panel_note[64];
 /* The place a search began, where its Back returns: the place, its shelf, page, settings page and folder. */
 static struct { enum tab tab; enum shelf shelf; char name[128], folder[4096]; size_t page; enum page_id settings; } search_from;
@@ -745,6 +746,70 @@ static void sleep_text(char out[24])
     else snprintf(out, 24, "Never");
 }
 
+/* Cities, each with its clock as the C library reads one (a POSIX TZ rule): its offset, and its summer time
+ * when it keeps one, so the clock moves on the right days with no table of dates to keep up to date. */
+static const struct city { const char *name, *rule; uint8_t region; } cities[] = {
+    { "Adelaide", "ACST-9:30ACDT,M10.1.0,M4.1.0/3", 4 }, { "Amsterdam", "CET-1CEST,M3.5.0,M10.5.0/3", 3 }, { "Anchorage", "AKST9AKDT,M3.2.0,M11.1.0", 1 },
+    { "Athens", "EET-2EEST,M3.5.0/3,M10.5.0/4", 3 }, { "Auckland", "NZST-12NZDT,M9.5.0,M4.1.0/3", 4 }, { "Azores", "<-01>1<+00>,M3.5.0/0,M10.5.0/1", 3 },
+    { "Bangkok", "<+07>-7", 2 }, { "Beijing", "CST-8", 2 }, { "Berlin", "CET-1CEST,M3.5.0,M10.5.0/3", 3 },
+    { "Bogotá", "<-05>5", 1 }, { "Brisbane", "AEST-10", 4 }, { "Brussels", "CET-1CEST,M3.5.0,M10.5.0/3", 3 },
+    { "Bucharest", "EET-2EEST,M3.5.0/3,M10.5.0/4", 3 }, { "Buenos Aires", "<-03>3", 1 }, { "Cairo", "EET-2EEST,M4.5.5/0,M10.5.4/24", 0 },
+    { "Caracas", "<-04>4", 1 }, { "Chatham Islands", "<+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45", 4 }, { "Chicago", "CST6CDT,M3.2.0,M11.1.0", 1 },
+    { "Copenhagen", "CET-1CEST,M3.5.0,M10.5.0/3", 3 }, { "Darwin", "ACST-9:30", 4 }, { "Delhi", "IST-5:30", 2 },
+    { "Denver", "MST7MDT,M3.2.0,M11.1.0", 1 }, { "Dhaka", "<+06>-6", 2 }, { "Dubai", "<+04>-4", 2 },
+    { "Dublin", "GMT0IST,M3.5.0/1,M10.5.0", 3 }, { "Fiji", "<+12>-12", 4 }, { "Halifax", "AST4ADT,M3.2.0,M11.1.0", 1 },
+    { "Helsinki", "EET-2EEST,M3.5.0/3,M10.5.0/4", 3 }, { "Ho Chi Minh City", "<+07>-7", 2 }, { "Hong Kong", "HKT-8", 2 },
+    { "Honolulu", "HST10", 4 }, { "Istanbul", "<+03>-3", 3 }, { "Jakarta", "WIB-7", 2 },
+    { "Johannesburg", "SAST-2", 0 }, { "Kabul", "<+0430>-4:30", 2 }, { "Karachi", "PKT-5", 2 },
+    { "Kathmandu", "<+0545>-5:45", 2 }, { "Kiritimati", "<+14>-14", 4 }, { "Kolkata", "IST-5:30", 2 },
+    { "Kuala Lumpur", "<+08>-8", 2 }, { "Kyiv", "EET-2EEST,M3.5.0/3,M10.5.0/4", 3 }, { "Lagos", "WAT-1", 0 },
+    { "Lima", "<-05>5", 1 }, { "Lisbon", "WET0WEST,M3.5.0/1,M10.5.0", 3 }, { "London", "GMT0BST,M3.5.0/1,M10.5.0", 3 },
+    { "Los Angeles", "PST8PDT,M3.2.0,M11.1.0", 1 }, { "Madrid", "CET-1CEST,M3.5.0,M10.5.0/3", 3 }, { "Manila", "PST-8", 2 },
+    { "Melbourne", "AEST-10AEDT,M10.1.0,M4.1.0/3", 4 }, { "Mexico City", "CST6", 1 }, { "Moscow", "MSK-3", 3 },
+    { "Mumbai", "IST-5:30", 2 }, { "Nairobi", "EAT-3", 0 }, { "New York", "EST5EDT,M3.2.0,M11.1.0", 1 },
+    { "Nouméa", "<+11>-11", 4 }, { "Nuuk", "<-02>2<-01>,M3.5.0/-1,M10.5.0/0", 1 }, { "Oslo", "CET-1CEST,M3.5.0,M10.5.0/3", 3 },
+    { "Pago Pago", "SST11", 4 }, { "Paris", "CET-1CEST,M3.5.0,M10.5.0/3", 3 }, { "Perth", "AWST-8", 4 },
+    { "Phoenix", "MST7", 1 }, { "Prague", "CET-1CEST,M3.5.0,M10.5.0/3", 3 }, { "Reykjavík", "GMT0", 3 },
+    { "Riyadh", "<+03>-3", 2 }, { "Rome", "CET-1CEST,M3.5.0,M10.5.0/3", 3 }, { "Santiago", "<-04>4<-03>,M9.1.6/24,M4.1.6/24", 1 },
+    { "São Paulo", "<-03>3", 1 }, { "Seoul", "KST-9", 2 }, { "Shanghai", "CST-8", 2 },
+    { "Singapore", "<+08>-8", 2 }, { "St. John's", "NST3:30NDT,M3.2.0,M11.1.0", 1 }, { "Stockholm", "CET-1CEST,M3.5.0,M10.5.0/3", 3 },
+    { "Sydney", "AEST-10AEDT,M10.1.0,M4.1.0/3", 4 }, { "Taipei", "CST-8", 2 }, { "Tashkent", "<+05>-5", 2 },
+    { "Tehran", "<+0330>-3:30", 2 }, { "Tokyo", "JST-9", 2 }, { "Tonga", "<+13>-13", 4 },
+    { "Toronto", "EST5EDT,M3.2.0,M11.1.0", 1 }, { "UTC", "UTC0", 5 }, { "Vancouver", "PST8PDT,M3.2.0,M11.1.0", 1 },
+    { "Vienna", "CET-1CEST,M3.5.0,M10.5.0/3", 3 }, { "Warsaw", "CET-1CEST,M3.5.0,M10.5.0/3", 3 }, { "Yangon", "<+0630>-6:30", 2 },
+    { "Zurich", "CET-1CEST,M3.5.0,M10.5.0/3", 3 },
+};
+enum { CITIES = sizeof cities / sizeof *cities };
+static const char *const regions[] = { "Africa", "Americas", "Asia", "Europe", "Pacific", "UTC" };
+enum { REGIONS = sizeof regions / sizeof *regions };
+static int city_now(void) /* the city the clock follows, or -1 for a bare offset */
+{
+    char name[48];
+    if (ereaderos_config_get("zone", name, sizeof name)) return -1;
+    for (int i = 0; i < CITIES; ++i) if (!strcmp(cities[i].name, name)) return i;
+    return -1;
+}
+/* A city's clock ahead of UTC now, as "UTC+5:30", worked out by its own rule. */
+static void city_offset(int i, char out[16])
+{
+    char was[64];
+    snprintf(was, sizeof was, "%s", getenv("TZ") ? getenv("TZ") : "UTC0");
+    setenv("TZ", cities[i].rule, 1), tzset();
+    struct tm tm;
+    time_t now = time(nullptr);
+    long off = localtime_r(&now, &tm) ? tm.tm_gmtoff / 60 : 0;
+    setenv("TZ", was, 1), tzset();
+    if (!off) { /* a C library that reads no rules (the site's): the rule's own standard offset, west counted positive */
+        const char *r = cities[i].rule;
+        r = *r == '<' ? strchr(r, '>') + 1 : r + strspn(r, "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+        int sign = *r == '-' ? -1 : 1, h = atoi(r + (*r == '-' || *r == '+')), m = strchr(r, ':') && strchr(r, ':') < r + 5 ? atoi(strchr(r, ':') + 1) : 0;
+        off = -sign * (h * 60 + m);
+    }
+    if (off % 60) snprintf(out, 16, "UTC%c%ld:%02ld", off < 0 ? '-' : '+', labs(off) / 60, labs(off) % 60);
+    else if (off) snprintf(out, 16, "UTC%+ld", off / 60);
+    else snprintf(out, 16, "UTC");
+}
+
 /* Minutes ahead of UTC, as clocks anywhere are; earlier versions kept whole hours, of any size. */
 static int zone_minutes(void)
 {
@@ -797,31 +862,25 @@ static void apply_settings(void)
     ui_contrast(setting("contrast", 0));
     layouts_read();
     line_layout((enum line)((unsigned)setting("line", WORDS) % LINES));
-    int offset = zone_minutes();
+    int offset = zone_minutes(), city = city_now();
     char tz[24];
     if (offset) snprintf(tz, sizeof tz, "<%+03d%02d>%s%d:%02d", offset / 60, abs(offset % 60), offset > 0 ? "-" : "", abs(offset) / 60, abs(offset) % 60);
     else snprintf(tz, sizeof tz, "UTC0");
-    setenv("TZ", tz, 1);
+    setenv("TZ", city >= 0 ? cities[city].rule : tz, 1); /* a city's own rule, summer time and all; else the offset kept before */
     tzset();
     ui_night(night_shown = ereaderos_dark());
 }
 
 static void zone_text(char out[48])
 {
+    int city = city_now();
+    if (city >= 0) { snprintf(out, 48, "%s", cities[city].name); return; }
     int offset = zone_minutes();
     if (offset % 60) snprintf(out, 48, "UTC%c%d:%02d", offset < 0 ? '-' : '+', abs(offset) / 60, abs(offset) % 60);
     else if (offset) snprintf(out, 48, "UTC%+d", offset / 60);
     else snprintf(out, 48, "UTC");
 }
 
-/* The next offset in use anywhere: half hours, and the three quarter hours. */
-static void next_zone(int step)
-{
-    int offset = zone_minutes() / 15 * 15;
-    do offset += step * 15;
-    while (offset % 30 && offset != 345 && offset != 525 && offset != 765);
-    if (offset >= -720 && offset <= 840) set_setting("utc_minutes", offset);
-}
 
 /* Wi-Fi */
 
@@ -1242,7 +1301,7 @@ static void draw_crumb(void)
     struct ui_box in = crumb_bar();
     int px = line < STRIP && sz.body < 40 ? sz.body : sz.caption;
     ui_fill(in, 255);
-    ui_text((struct ui_box){ M, in.y, 56, in.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
+    if (*page_back) ui_text((struct ui_box){ M, in.y, 56, in.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ M + 36, in.y, 300, in.h }, page_back, px, UI_REGULAR, UI_LEFT, 0x33, 1);
     ui_text((struct ui_box){ 320, in.y, UI_W - 640, in.h }, page_title, px, UI_BOLD, UI_CENTER, 0, 1);
     if (page_action) ui_text((struct ui_box){ UI_W - SIDE - 200, in.y, 200, in.h }, page_action, px, UI_REGULAR, UI_RIGHT, 0, 1);
@@ -1891,9 +1950,9 @@ static bool cover_ready(const char *book)
 /* Settings pages are data: sections and rows, each row with what it does. */
 enum act : uint8_t {
     SECTION, INFO, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN, /* pages, from the light's sheet */
-    WIFI_OPEN, LOCALSEND_OPEN, SOURCES_OPEN, UPDATE_OPEN, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN,
+    WIFI_OPEN, LOCALSEND_OPEN, SOURCES_OPEN, UPDATE_OPEN, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN, ZONE,
     TEXT_SIZE, NIGHT_MODE, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, BOOK_SPOT, LIBRARY_VIEW, /* choices among names */
-    PICK, NIGHT_FROM, NIGHT_TO, ZONE, /* a name picked; then steps, one back or on */
+    PICK, NIGHT_FROM, NIGHT_TO, /* a name picked; then steps, one back or on */
     NETWORK, WIFI_SCAN, SLEEP_NOW_ACT, TERMINAL, REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, RESET_ORDER, /* commands */
     WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, SOURCE_STANDARD, SOURCE_GUTENBERG, /* switches, from Wi-Fi's on */
 };
@@ -2198,6 +2257,7 @@ static const char *const page_titles[] = { "Settings", "Sleep", "Date and time",
 static const char *page_parent(void)
 {
     return settings_page == TOP ? nullptr : settings_page == STATUS_PAGE ? "Advanced" : settings_page == JOIN_PAGE ? "Wi-Fi"
+        : settings_page == WIFI_PAGE && setup_on ? "Setup" /* the first start it came from */
         : settings_page == WIFI_PAGE && wifi_from == UPDATE_PAGE ? "Software update" : settings_page == CHOICE_PAGE ? page_titles[choice_parent] : "Settings";
 }
 
@@ -2377,10 +2437,90 @@ static void draw_line_card(struct ui_box c, enum line style)
 static size_t panel_pages(size_t n) { return (n + panel_rows(n) - 1) / panel_rows(n); }
 static struct ui_box panel_row(size_t i) { return (struct ui_box){ 0, BAR + HEAD + (int)i * sz.row, UI_W, sz.row }; }
 
+/* ---- The time zone, by city; and the first start, which sets the clock, Wi-Fi, and says how books come in. ---- */
+static unsigned setup_step;
+/* First the part of the world, then its cities: no more than a few pages either way. */
+static int zone_region = -1;
+static size_t region_cities(int r, int out[CITIES])
+{
+    size_t n = 0;
+    for (int i = 0; i < CITIES; ++i) if (cities[i].region == r) out[n++] = i;
+    return n;
+}
+static void zone_open(void) { panel = PICK_ZONE, zone_region = -1, panel_page = 0; }
+static void draw_zone(void)
+{
+    int now = city_now(), list[CITIES];
+    if (zone_region < 0) {
+        draw_title("Time zone", setup_on ? "Welcome" : "Date and time", nullptr);
+        for (int r = 0; r < REGIONS; ++r) {
+            struct ui_box b = panel_row((size_t)r);
+            draw_row((struct ui_box){ b.x, b.y, b.w - 72, b.h }, nullptr, nullptr, regions[r], now >= 0 && cities[now].region == r ? cities[now].name : nullptr, nullptr, false);
+            if (now >= 0 && cities[now].region == r) ui_text((struct ui_box){ UI_W - M - 72, b.y, 72, b.h }, UI_CHECK, sz.icon, UI_ICON, UI_RIGHT, 0, 1);
+        }
+        return;
+    }
+    size_t n = region_cities(zone_region, list), shown = panel_rows(n);
+    draw_title(regions[zone_region], "Time zone", nullptr);
+    for (size_t k = 0; k < shown && panel_page * shown + k < n; ++k) {
+        int i = list[panel_page * shown + k];
+        struct ui_box b = panel_row(k);
+        char off[16];
+        city_offset(i, off);
+        draw_row((struct ui_box){ b.x, b.y, b.w - 72 - 220, b.h }, nullptr, nullptr, cities[i].name, nullptr, nullptr, false);
+        ui_text((struct ui_box){ UI_W - M - 72 - 220, b.y, 200, b.h }, off, sz.caption, UI_REGULAR, UI_RIGHT, 0x55, 1);
+        if (i == now) ui_text((struct ui_box){ UI_W - M - 72, b.y, 72, b.h }, UI_CHECK, sz.icon, UI_ICON, UI_RIGHT, 0, 1);
+    }
+    draw_pages(panel_page, panel_pages(n));
+}
+/* A new Kindle starts here once: a Kindle set up before (its clock or Wi-Fi already kept) never does. */
+static void setup_check(void)
+{
+    char v[16];
+    if (!ereaderos_config_get("setup", v, sizeof v)) return;
+    if (!ereaderos_config_get("zone", v, sizeof v) || !ereaderos_config_get("utc_minutes", v, sizeof v) || !ereaderos_config_get("wifi", v, sizeof v)) {
+        (void)ereaderos_config_set("setup", "1");
+        return;
+    }
+    setup_on = true, setup_step = 0, panel = SETUP;
+}
+static struct ui_box setup_row(void) { return (struct ui_box){ 0, BAR + HEAD + 360, UI_W, sz.row }; }
+static void draw_setup(void)
+{
+    static const char *const titles[] = { "Welcome", "Wi-Fi", "Books" };
+    draw_title(titles[setup_step], setup_step ? titles[setup_step - 1] : "", setup_step < 2 ? "Next" : "Start"); /* "": a bar with no way back */
+    int y = BAR + HEAD + 48;
+    char value[48];
+    if (setup_step == 0) {
+        ui_text((struct ui_box){ M, y, UI_W - 2 * M, sz.display * 3 }, "Welcome to ereaderOS", sz.display, UI_BOLD, UI_LEFT, 0, 2);
+        ui_text((struct ui_box){ M, y + 200, UI_W - 2 * M, sz.body * 3 }, "Set the clock to where you are.", sz.body, UI_REGULAR, UI_LEFT, 0x33, 2);
+        zone_text(value);
+        draw_row(setup_row(), UI_CLOCK, nullptr, "Time zone", city_now() >= 0 ? value : "Choose", nullptr, true);
+    } else if (setup_step == 1) {
+        ui_text((struct ui_box){ M, y, UI_W - 2 * M, sz.display * 3 }, "Connect to Wi-Fi", sz.display, UI_BOLD, UI_LEFT, 0, 2);
+        ui_text((struct ui_box){ M, y + 200, UI_W - 2 * M, sz.body * 3 }, "For free books in Discover and for updates. You can do this later.", sz.body, UI_REGULAR, UI_LEFT, 0x33, 3);
+        draw_row(setup_row(), UI_WIFI, nullptr, "Wi-Fi", !wifi_on() ? "Off" : *wifi_ssid ? wifi_ssid : "Choose", nullptr, true);
+    } else {
+        static const char *const ways[][3] = {
+            { UI_RECEIVE, "LocalSend", "From a phone or computer on the same Wi-Fi" },
+            { UI_FOLDER, "USB cable", "Copy books into the documents folder" },
+            { UI_DISCOVER, "Discover", "Free books from Standard Ebooks and Project Gutenberg" },
+        };
+        ui_text((struct ui_box){ M, y, UI_W - 2 * M, sz.display * 3 }, "Add your books", sz.display, UI_BOLD, UI_LEFT, 0, 2);
+        for (int i = 0; i < 3; ++i) {
+            int ry = y + 200 + i * (sz.row + 40);
+            ui_text((struct ui_box){ M, ry, 72, sz.row }, ways[i][0], sz.icon, UI_ICON, UI_LEFT, 0, 1);
+            ui_text((struct ui_box){ M + 96, ry + 8, UI_W - 2 * M - 96, sz.body * 3 / 2 }, ways[i][1], sz.body, UI_BOLD, UI_LEFT, 0, 1);
+            ui_text((struct ui_box){ M + 96, ry + 8 + sz.body * 3 / 2, UI_W - 2 * M - 96, sz.caption * 3 }, ways[i][2], sz.caption, UI_REGULAR, UI_LEFT, 0x55, 2);
+        }
+    }
+}
 static void draw_discover(void);
 static void draw_panel(void)
 {
     if (panel == DISCOVER) { draw_discover(); return; }
+    if (panel == PICK_ZONE) { draw_zone(); return; }
+    if (panel == SETUP) { draw_setup(); return; }
     if (panel == NAME_COLLECTION) {
         /* Back leaves it unsaved; Create makes it. One control each. */
         draw_title("New collection", details >= 0 ? "Collections" : "Show", nullptr);
@@ -3407,6 +3547,9 @@ static void discover_progress(void)
 /* Back from a panel: to the page it opened from. */
 static void close_panel(void)
 {
+    if (panel == SETUP) { if (setup_step) --setup_step; return; } /* the first start is left only by its last page */
+    if (panel == PICK_ZONE && zone_region >= 0) { zone_region = -1, panel_page = 0; return; }
+    if (panel == PICK_ZONE && setup_on) { panel = SETUP; return; }
     if (panel == NAME_COLLECTION) panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF;
     else if (panel == DISCOVER && discover.typing && discover.n) discover.typing = false; /* to the books found */
     else {
@@ -3415,9 +3558,53 @@ static void close_panel(void)
     }
 }
 
+static void zone_chosen(int i)
+{
+    (void)ereaderos_config_set("zone", cities[i].name);
+    stats_stale = true, panel = setup_on ? SETUP : NO_PANEL;
+    apply_settings();
+    draw(SCREEN);
+}
+static void on_zone(struct ui_touch t)
+{
+    int list[CITIES];
+    if (press_back(t)) { close_panel(); draw(BELOW); return; }
+    if (zone_region < 0) {
+        for (int r = 0; r < REGIONS; ++r)
+            if (press(t, panel_row((size_t)r))) {
+                size_t n = region_cities(r, list), at = 0;
+                if (n == 1) { zone_chosen(list[0]); return; } /* UTC is a choice of its own */
+                while (at < n && list[at] != city_now()) ++at;
+                zone_region = r, panel_page = at < n ? at / panel_rows(n) : 0; /* opens where the city in use is */
+                draw(BELOW);
+                return;
+            }
+        return;
+    }
+    size_t n = region_cities(zone_region, list), shown = panel_rows(n);
+    if (turn(t, &panel_page, panel_pages(n))) return;
+    for (size_t k = 0; k < shown && panel_page * shown + k < n; ++k)
+        if (press(t, panel_row(k))) { zone_chosen(list[panel_page * shown + k]); return; }
+}
+
+static void on_setup(struct ui_touch t)
+{
+    if (setup_step && press_back(t)) { close_panel(); draw(BELOW); return; }
+    if (press_icon(t, DONE)) {
+        if (setup_step < 2) ++setup_step;
+        else { (void)ereaderos_config_set("setup", "1"); setup_on = false, panel = NO_PANEL, tab = HOME; }
+        draw(BELOW);
+        return;
+    }
+    if (setup_step == 0 && press(t, setup_row())) { zone_open(); draw(BELOW); return; }
+    if (setup_step == 1 && press(t, setup_row())) { panel = NO_PANEL, tab = SETTINGS, settings_page = WIFI_PAGE; draw(BELOW); }
+}
+
 static void on_panel(struct ui_touch t)
 {
     if (panel == DISCOVER) { on_discover(t); return; }
+    if (panel == PICK_ZONE) { on_zone(t); return; }
+    if (panel == SETUP) { on_setup(t); return; }
     if (panel == NAME_COLLECTION) {
         if (press_back(t)) { close_panel(); draw(BELOW); return; }
         int k = key_hit(t, new_name, sizeof new_name);
@@ -3674,6 +3861,7 @@ static void on_settings(struct ui_touch t)
     char reply[64];
     struct entry e[18];
     size_t n = settings_entries(e);
+    if (setup_on && settings_page == WIFI_PAGE && press_back(t)) { settings_page = TOP, panel = SETUP; draw(BELOW); return; } /* back to the first start */
     if (settings_page != TOP && press_back(t)) { settings_page = page_up(); draw(BELOW); return; }
     if (settings_page == JOIN_PAGE) { on_join(t); return; }
     for (size_t i = 0; i < n; ++i) {
@@ -3681,12 +3869,9 @@ static void on_settings(struct ui_touch t)
             struct ui_box b = entry_box(e, n, i);
             int by = press_icon(t, step_back(b)) ? -1 : press_icon(t, step_on(b)) ? 1 : 0;
             if (!by) continue;
-            if (e[i].act == ZONE) next_zone(by), stats_stale = true;
-            else {
-                const char *key = e[i].act == NIGHT_FROM ? "dark_from" : "dark_to";
-                set_setting(key, (setting(key, e[i].act == NIGHT_FROM ? 20 : 7) + 24 + by) % 24);
-                (void)ereaderos_config_set("dark_hold", "0"); /* a hold was timed to the old schedule: the new one rules */
-            }
+            const char *key = e[i].act == NIGHT_FROM ? "dark_from" : "dark_to";
+            set_setting(key, (setting(key, e[i].act == NIGHT_FROM ? 20 : 7) + 24 + by) % 24);
+            (void)ereaderos_config_set("dark_hold", "0"); /* a hold was timed to the old schedule: the new one rules */
             apply_settings();
             draw(SCREEN);
             return;
@@ -3763,6 +3948,7 @@ static void on_settings(struct ui_touch t)
         case HOME_BLOCKS: arrange(); return;
         case PERSONAL_OPEN: settings_page = PERSONAL_PAGE; break;
         case LINE_OPEN: panel = LINE_STYLE; break;
+        case ZONE: zone_open(); break;
         case RESET_ORDER:
             for (int o = TAB_ORDER; o <= CONTROLS; ++o) (void)ereaderos_config_set(layouts[o].key, layouts[o].own);
             layouts_read();
@@ -4399,6 +4585,7 @@ int ereaderos_home_main(int, char **)
     int signals = signalfd(-1, &stop, SFD_CLOEXEC);
     ereaderos_warm_end(); /* one a shell before this one left */
     discover_init();
+    setup_check();
     /* Books that arrive (LocalSend, a copy in Terminal) show up at once. */
     library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(library_watch, LIBRARY, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
@@ -4425,7 +4612,7 @@ int ereaderos_home_main(int, char **)
         if (home_shown) memcpy(px, home_shown, bytes), aside ? ui_show_back() : (void)ui_show(SCREEN, UI_SETTLE);
         record_session(); /* the app's time, once Home is in sight */
         launching = sheet = searching = false;
-        panel = NO_PANEL;
+        panel = setup_on ? SETUP : NO_PANEL; /* the first start stays until it is done, an app opened in it or not */
         if (ereaderos_read_file(EREADEROS_RECOVERED, recovered, sizeof recovered) < 0) *recovered = '\0';
         dialog = NO_DIALOG;
         details = -1;
