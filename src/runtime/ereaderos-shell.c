@@ -129,7 +129,8 @@ static bool stats_open;
 static char folder[4096] = LIBRARY, status_text[64], query[48];
 static bool launching;
 static size_t coverless;
-static int cover_job = -1, library_watch = -1, picture_watch = -1, run_watch = -1, current_watch = -1;
+static int cover_job = -1, library_watch = -1, picture_watch = -1, run_watch = -1;
+static int current_watches[8], current_watched; /* the current book's folder and each one above it, up to the library */
 static bool pictures_came; /* while the job ran */
 /* The book list stays until a change can make it wrong: a new or removed book,
  * a cover, a return from an app, or the Files tab reusing the list. */
@@ -143,6 +144,7 @@ static char wifi_ssid[33], wifi_note[80], join_ssid[33], password[64];
 static int wpa_events = -1, forget_id = -1;
 static time_t join_at; /* when a join began, so one that hears nothing says so */
 static bool join_typed; /* the join is of a password just typed, not a saved one */
+static int join_replaces = -1; /* the saved profile a retyped password replaces once it joins; kept until then */
 static char retype[33]; /* a saved network whose password was wrong: a tap on it asks for the password again */
 static bool scanned; /* a scan has answered since the page opened: none found is said, not looked for for ever */
 static time_t scan_at; /* when it was asked: one that never answers ends after 15 s */
@@ -276,9 +278,9 @@ static void facts(size_t index, const char *path, const char *name)
         }
     }
     if (fd >= 0) close(fd);
-    /* KOReader's edit of a book's details stands over what the book says of itself, as in KOReader; it lives
-     * beside the sidecar, so a book never opened (named by its file) costs no look. */
-    char *slash = fd >= 0 ? strrchr(sidecar, '/') : nullptr;
+    /* KOReader's edit of a book's details stands over what the book says of itself, as in KOReader. It lives
+     * beside the sidecar, which for a book never opened is where KOReader would put it: Discover writes it there. */
+    char *slash = strrchr(sidecar, '/');
     if (slash && (size_t)(slash - sidecar) + 21 < sizeof sidecar) {
         snprintf(slash + 1, sizeof sidecar - (size_t)(slash + 1 - sidecar), "custom_metadata.lua");
         char custom[2048];
@@ -994,10 +996,12 @@ static void wifi_set(const char *ssid_text, const char *key, const char *value)
 static void wifi_join(const char *ssid, const char *pass, bool secured)
 {
     char reply[16], id[8], hex[70], value[80];
-    int saved = -1; /* a network saved before takes the new password in its own profile: no second one */
-    for (size_t i = 0; i < net_count; ++i) if (nets[i].id >= 0 && !strcmp(nets[i].ssid, ssid)) saved = nets[i].id;
-    if (saved < 0 && ereaderos_wpa("ADD_NETWORK", reply, sizeof reply) <= 0) return;
-    snprintf(id, sizeof id, "%d", saved >= 0 ? saved : atoi(reply));
+    /* A new password goes into a profile of its own; one saved before stays as it was until the new one joins,
+     * so a wrong retype loses nothing. */
+    join_replaces = -1;
+    for (size_t i = 0; i < net_count; ++i) if (nets[i].id >= 0 && !strcmp(nets[i].ssid, ssid)) join_replaces = nets[i].id;
+    if (ereaderos_wpa("ADD_NETWORK", reply, sizeof reply) <= 0) return;
+    snprintf(id, sizeof id, "%d", atoi(reply));
     uint64_t h = ereaderos_device_id();
     size_t n = 0;
     for (const char *c = ssid; *c && n < 64; ++c, n += 2) {
@@ -2854,9 +2858,19 @@ static void watch_current(void)
     char *slash = strrchr(now, '/');
     if (slash) *slash = '\0'; else *now = '\0';
     if (!strcmp(now, dir)) return;
-    if (current_watch >= 0) (void)inotify_rm_watch(library_watch, current_watch), current_watch = -1;
+    while (current_watched) (void)inotify_rm_watch(library_watch, current_watches[--current_watched]);
     snprintf(dir, sizeof dir, "%s", now);
-    if (*dir && strcmp(dir, LIBRARY) && library_watch >= 0) current_watch = inotify_add_watch(library_watch, dir, IN_DELETE | IN_MOVED_FROM);
+    /* A folder renamed anywhere above the book takes it away too: each one up to the library is watched, and
+     * for itself being moved or deleted as well as for what leaves it. */
+    for (char up[4096]; *now && strcmp(now, LIBRARY) && library_watch >= 0 && current_watched < 8
+                        && (!current_watched || !strncmp(now, LIBRARY "/", sizeof LIBRARY));) { /* above its own folder, only inside the library */
+        snprintf(up, sizeof up, "%s", now);
+        int wd = inotify_add_watch(library_watch, up, IN_DELETE | IN_MOVED_FROM | IN_MOVE_SELF | IN_DELETE_SELF);
+        if (wd >= 0) current_watches[current_watched++] = wd;
+        char *cut = strrchr(now, '/');
+        if (!cut) break;
+        *cut = '\0';
+    }
 }
 
 static void refine_for_tab(void)
@@ -3112,7 +3126,13 @@ static bool turn(struct ui_touch t, size_t *now, size_t all);
 /* ---- Discover: free books from Standard Ebooks, found and fetched by ereaderos-discover, its own process so
  * Home never waits on the network. Its state comes back through one file that the run watch sees. ---- */
 #define FOUND EREADEROS_RUN "/discover/"
-enum { FOUND_ROW = 200 };
+/* A result row holds its cover and, from the cover's top at the text size in use, two lines of title, the
+ * author and the source, each line a font's step (size + 1). */
+static int found_row(void)
+{
+    int text = 20 + 2 * (sz.body + 1) + 12 + (sz.caption + 1) + 8 + (sz.caption + 1); /* the next row's 20 above its text is the gap */
+    return text > 200 ? text : 200;
+}
 static struct ui_box discover_action(void) { return (struct ui_box){ M, NAV - FOOT - 120, UI_W - 2 * M, 104 }; } /* a book page's one action */
 /* Above it, the formats the book's source has, one segment each, the one it comes in filled. */
 static struct ui_box discover_formats(void) { return (struct ui_box){ M, NAV - FOOT - 120 - 32 - CHIPS, UI_W - 2 * M, CHIPS }; }
@@ -3123,7 +3143,7 @@ static struct ui_box discover_format(unsigned have, int f)
     return (struct ui_box){ row.x + row.w * k / count, row.y, row.w * (k + 1) / count - row.w * k / count, row.h };
 }
 static bool discover_busy(void);
-static size_t found_rows(void) { int n = (NAV - FOOT - BAR - HEAD - CHIPS) / FOUND_ROW; return n > 0 ? (size_t)n : 1; }
+static size_t found_rows(void) { int n = (NAV - FOOT - BAR - HEAD - CHIPS) / found_row(); return n > 0 ? (size_t)n : 1; }
 /* The site's shelves: its own two orders, then its subjects, as it names them in its addresses. */
 static const char *const discover_shelves[] = { "popular", "newest", "most-read", "adventure", "autobiography", "biography", "childrens", "comedy",
     "drama", "fantasy", "fiction", "horror", "memoir", "mystery", "nonfiction", "philosophy", "poetry", "satire", "science-fiction",
@@ -3194,13 +3214,14 @@ static bool discover_run(char *const argv[])
     if (discover.job >= 0) return false;
     (void)mkdir(FOUND, 0755);
     (void)inotify_add_watch(run_watch, FOUND, IN_CLOSE_WRITE | IN_MOVED_TO);
-    pid_t pid = fork();
+    pid_t home = getpid(), pid = fork();
     if (pid == 0) {
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, nullptr);
         (void)setpgid(0, 0); /* a group of its own: stopping it stops the cover fetches it started too */
         (void)prctl(PR_SET_PDEATHSIG, SIGTERM); /* and it ends with this Home: a new one never reads its files */
+        if (getppid() != home) _exit(0); /* this Home had ended before the worker could ask */
         execv("/usr/bin/ereaderos-discover", argv);
         _exit(127);
     }
@@ -3289,7 +3310,7 @@ static void time_text(char *out, size_t size) /* at 250 words a minute, as most 
 /* About this book: the whole description, a paragraph a part, then the details, a fact a part; the parts
  * fill pages as they come, none cut. */
 enum { TELL_PARTS = 48 };
-static struct { const char *label, *text; } tell[TELL_PARTS];
+static struct { const char *label, *text; bool goes_on; } tell[TELL_PARTS]; /* goes_on: the next part is this paragraph's rest */
 static size_t tell_parts(void)
 {
     static char copy[sizeof discover.description], facts[10][300];
@@ -3298,13 +3319,20 @@ static size_t tell_parts(void)
     for (char *p = copy, *next; *p && n < TELL_PARTS - 10; p = next) {
         next = p + strcspn(p, "\n");
         if (*next) *next++ = '\0';
-        if (*p) tell[n++] = (typeof(*tell)){ nullptr, p };
+        /* A long paragraph is cut at its sentences, so what a page cannot hold goes on to the next one. */
+        while (strlen(p) > 600 && n < TELL_PARTS - 11) {
+            char *stop = nullptr;
+            for (char *q = p + 200; q < p + 600; ++q) if (q[0] == '.' && q[1] == ' ') stop = q;
+            if (!stop) break;
+            stop[1] = '\0', tell[n++] = (typeof(*tell)){ .text = p, .goes_on = true }, p = stop + 2;
+        }
+        if (*p) tell[n++] = (typeof(*tell)){ .text = p };
     }
-    if (!n && *discover.abstract) tell[n++] = (typeof(*tell)){ nullptr, discover.abstract };
-#define FACT(name, ...) (snprintf(facts[v], sizeof *facts, __VA_ARGS__), tell[n++] = (typeof(*tell)){ name, facts[v++] })
+    if (!n && *discover.abstract) tell[n++] = (typeof(*tell)){ .text = discover.abstract };
+#define FACT(name, ...) (snprintf(facts[v], sizeof *facts, __VA_ARGS__), tell[n++] = (typeof(*tell)){ .label = name, .text = facts[v++] })
     FACT("Source", "%s", discover_source(discover.found[discover.about].id));
-    if (discover.words > 0) length_text(facts[v], sizeof *facts), tell[n++] = (typeof(*tell)){ "Length", facts[v++] };
-    if (discover.words > 0) time_text(facts[v], sizeof *facts), tell[n++] = (typeof(*tell)){ "Reading time", facts[v++] };
+    if (discover.words > 0) length_text(facts[v], sizeof *facts), tell[n++] = (typeof(*tell)){ .label = "Length", .text = facts[v++] };
+    if (discover.words > 0) time_text(facts[v], sizeof *facts), tell[n++] = (typeof(*tell)){ .label = "Reading time", .text = facts[v++] };
     if (*discover.language) FACT("Language", "%s", discover.language);
     if (*discover.ease) FACT("Reading ease", "%s", discover.ease);
     if (*discover.released) FACT("Released", "%s", discover.released);
@@ -3318,7 +3346,7 @@ static size_t tell_parts(void)
             shelf_title(one, name, sizeof name);
             used += (size_t)snprintf(facts[v] + used, sizeof *facts - used, "%s%s", used ? ", " : "", name);
         }
-        tell[n++] = (typeof(*tell)){ "Subjects", facts[v++] };
+        tell[n++] = (typeof(*tell)){ .label = "Subjects", .text = facts[v++] };
     }
 #undef FACT
     return n;
@@ -3328,7 +3356,7 @@ static int pitch(int px) { return px + 1; } /* a wrapped line's step, as the fon
 static int tell_height(size_t i, bool first)
 {
     int lh = pitch(sz.body);
-    if (!tell[i].label) return ui_text_lines(tell[i].text, UI_W - 2 * M, sz.body, UI_REGULAR) * lh + 32;
+    if (!tell[i].label) return ui_text_lines(tell[i].text, UI_W - 2 * M, sz.body, UI_REGULAR) * lh + (tell[i].goes_on ? 0 : 32);
     int lines = ui_text_lines(tell[i].text, UI_W - 2 * M - TELL_LABEL, sz.body, UI_REGULAR);
     return (lines > 0 ? lines : 1) * lh + 24 + (i && !tell[i - 1].label ? (first ? LABEL_H : LABEL_H + 24) : 0); /* the details' heading */
 }
@@ -3357,7 +3385,7 @@ static void draw_tell(void)
         bool first = i == starts[discover.told];
         int h = tell_height(i, first), lines = (h - 24) / lh;
         if (!tell[i].label) {
-            lines = (h - 32) / lh;
+            lines = (h - (tell[i].goes_on ? 0 : 32)) / lh;
             ui_text((struct ui_box){ M, y, UI_W - 2 * M, room_end - y }, tell[i].text, sz.body, UI_REGULAR, UI_LEFT, 0, lines > 0 ? lines : 1);
         } else {
             if (i && !tell[i - 1].label) { /* the details' heading, apart from a paragraph above it */
@@ -3506,19 +3534,19 @@ static void draw_discover(void)
     if (note) { ui_text((struct ui_box){ M, top + 80, UI_W - 2 * M, 160 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 3); return; }
     size_t first = discover.page * found_rows();
     for (size_t i = first; i < discover.n && i < first + found_rows(); ++i) {
-        int y = top + (int)(i - first) * FOUND_ROW;
+        int y = top + (int)(i - first) * found_row();
         char cover[64], path[640];
         snprintf(cover, sizeof cover, FOUND "%zu.gray", i);
         draw_gray((struct ui_box){ M, y + 20, 120, 160 }, cover, discover.found[i].title);
-        struct ui_box title = ui_text((struct ui_box){ M + 152, y + 36, UI_W - 2 * M - 152 - 56, sz.body * 3 }, discover.found[i].title, sz.body, UI_BOLD, UI_LEFT, 0, 2);
-        struct ui_box by = ui_text((struct ui_box){ M + 152, title.y + title.h + 12, UI_W - 2 * M - 152 - 56, sz.caption * 3 / 2 }, discover.found[i].author, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
-        struct ui_box mark = { M + 152, by.y + by.h + 8, 0, sz.caption * 3 / 2 }; /* on this Kindle, and where it is from */
+        struct ui_box title = ui_text((struct ui_box){ M + 152, y + 20, UI_W - 2 * M - 152 - 56, 2 * (sz.body + 1) }, discover.found[i].title, sz.body, UI_BOLD, UI_LEFT, 0, 2);
+        struct ui_box by = ui_text((struct ui_box){ M + 152, title.y + title.h + 12, UI_W - 2 * M - 152 - 56, sz.caption + 1 }, discover.found[i].author, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+        struct ui_box mark = { M + 152, by.y + by.h + 8, 0, sz.caption + 1 }; /* on this Kindle, and where it is from */
         bool here = discover_have(i, path, sizeof path);
         if (here) mark = ui_text((struct ui_box){ mark.x, mark.y, 400, mark.h }, "On this Kindle", sz.caption, UI_BOLD, UI_LEFT, 0x33, 1);
         char from[48];
         snprintf(from, sizeof from, "%s%s", here ? " \u00b7 " : "", discover_source(discover.found[i].id));
         ui_text((struct ui_box){ mark.x + mark.w, mark.y, UI_W - M - 56 - mark.x - mark.w, mark.h }, from, sz.caption, UI_REGULAR, UI_LEFT, 0x77, 1);
-        ui_text((struct ui_box){ UI_W - M - 56, y, 56, FOUND_ROW }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x77, 1); /* it opens its page */
+        ui_text((struct ui_box){ UI_W - M - 56, y, 56, found_row() }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x77, 1); /* it opens its page */
     }
     /* Pages across the site's pages: "Page 3" while it has more, "Page 3 of 4" once the last is here. */
     size_t at = discover_before() + discover.page + 1, all = discover_before() + found_pages();
@@ -3529,7 +3557,12 @@ static void draw_discover(void)
         ui_text(PREVIOUS, UI_BACK, sz.small, UI_ICON, UI_CENTER, back ? 0 : 0xcc, 1);
         ui_text((struct ui_box){ PREVIOUS.x + PREVIOUS.w, NAV - FOOT, NEXT.x - PREVIOUS.x - PREVIOUS.w, FOOT }, where, sz.caption, UI_REGULAR, UI_CENTER, 0x33, 1);
         ui_text(NEXT, UI_NEXT, sz.small, UI_ICON, UI_CENTER, on ? 0 : 0xcc, 1);
-    } else ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, "Free books from Standard Ebooks and Project Gutenberg", sz.caption, UI_REGULAR, UI_CENTER, 0x77, 1);
+    } else {
+        const char *gone = strstr(discover.state, " - "); /* a source that did not answer says so, not a shorter list alone */
+        char note[96];
+        snprintf(note, sizeof note, "%s%s", gone ? gone + 3 : "Free books from Standard Ebooks and Project Gutenberg", gone ? " did not answer" : "");
+        ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, note, sz.caption, UI_REGULAR, UI_CENTER, 0x77, 1);
+    }
 }
 
 /* A page of the shelf or search in view, from the site: nothing kept from the last. */
@@ -3638,7 +3671,7 @@ static void on_discover(struct ui_touch t)
     if (next || back) return;
     size_t first = discover.page * found_rows();
     for (size_t i = first; i < discover.n && i < first + found_rows(); ++i)
-        if (press(t, (struct ui_box){ 0, BAR + HEAD + CHIPS + (int)(i - first) * FOUND_ROW, UI_W, FOUND_ROW })) {
+        if (press(t, (struct ui_box){ 0, BAR + HEAD + CHIPS + (int)(i - first) * found_row(), UI_W, found_row() })) {
             char *argv[] = { "ereaderos-discover", "about", discover.found[i].id, nullptr };
             discover.about = i, discover.telling = false, discover.words = discover.readers = 0;
             *discover.abstract = *discover.ease = *discover.subjects = *discover.language = *discover.released = *discover.description = '\0';
@@ -4129,9 +4162,8 @@ static void on_settings(struct ui_touch t)
             const struct network *w = &nets[e[i].arg];
             char command[32];
             if (w->current || (t.gesture == UI_HOLD && w->id >= 0)) { forget_id = w->id; dialog = ASK_FORGET; break; }
-            if (w->id >= 0 && !strcmp(w->ssid, retype)) { /* its saved password is wrong: the new one replaces it */
-                snprintf(command, sizeof command, "REMOVE_NETWORK %d", w->id);
-                (void)ereaderos_wpa(command, reply, sizeof reply), (void)ereaderos_wpa("SAVE_CONFIG", reply, sizeof reply);
+            if (w->id >= 0 && !strcmp(w->ssid, retype)) {
+                /* its saved password is wrong: a new one is asked for, and replaces the saved profile only once it joins */
             } else if (w->id >= 0) {
                 snprintf(command, sizeof command, "SELECT_NETWORK %d", w->id);
                 (void)ereaderos_wpa(command, reply, sizeof reply);
@@ -4552,7 +4584,7 @@ static void on_touch(struct ui_touch t)
 {
     if (panel == PIN_PAD && pin.ask == PIN_UNLOCK) { if (t.gesture == UI_TAP) on_pin(t); return; } /* locked: only the pad */
     /* A question that waited behind another is asked before anything else is done: this touch was meant for the page before it. */
-    if (receive_waiting && !dialog && t.gesture != UI_KEYUP) { receive_waiting = false; read_receive(); if (dialog == ASK_RECEIVE) { draw(BELOW); return; } }
+    if (receive_waiting && !dialog && t.gesture != UI_KEYUP) { receive_waiting = false; read_receive(); if (dialog == ASK_RECEIVE) { update_quietly(); return; } } /* no flash: the touch only made way for it */
     if (t.gesture == UI_KEYUP) { key_lifted(); return; }
     if (t.gesture == UI_KEY) { /* only a typing page has a keyboard, and only its keys come here */
         if (panel) on_panel(t);
@@ -4943,15 +4975,23 @@ int ereaderos_home_main(int, char **)
                         const char *named = strstr(event, " ssid=\"");
                         if (!*about && named) { char raw[140]; snprintf(raw, sizeof raw, "%.*s", (int)strcspn(named + 7, "\""), named + 7); unescape(raw, about); }
                         bool typed = joining && join_typed && !strcmp(about, join_ssid);
-                        if (typed && id) { /* a password just typed and wrong is not kept: a tap asks again */
+                        if (typed && id) { /* a password just typed and wrong is not kept: a tap asks again; the saved one is there as before */
                             snprintf(command, sizeof command, "REMOVE_NETWORK %d", atoi(id + 4));
-                            (void)ereaderos_wpa(command, reply, sizeof reply), (void)ereaderos_wpa("SAVE_CONFIG", reply, sizeof reply);
+                            (void)ereaderos_wpa(command, reply, sizeof reply), (void)ereaderos_wpa("ENABLE_NETWORK all", reply, sizeof reply);
+                            (void)ereaderos_wpa("SAVE_CONFIG", reply, sizeof reply), join_replaces = -1;
                         }
                         if (*about) snprintf(wifi_note, sizeof wifi_note, "Wrong password for %s. Tap it to type it again.", about);
                         if (!typed && *about) snprintf(retype, sizeof retype, "%s", about); /* a saved one: the tap asks too, until a new one is given */
                     }
                     else if (strstr(event, "CTRL-EVENT-CONNECTED")) {
                         *wifi_note = '\0', join_at = 0;
+                        if (join_replaces >= 0 && id && atoi(id + 4) != join_replaces) { /* the new password joined: the old profile goes */
+                            char command[32], reply[16];
+                            snprintf(command, sizeof command, "REMOVE_NETWORK %d", join_replaces);
+                            (void)ereaderos_wpa(command, reply, sizeof reply), (void)ereaderos_wpa("ENABLE_NETWORK all", reply, sizeof reply);
+                            (void)ereaderos_wpa("SAVE_CONFIG", reply, sizeof reply);
+                        }
+                        join_replaces = -1;
                         if (*about && !strcmp(about, retype)) *retype = '\0'; /* it joined after all */
                     }
                     else if (strstr(event, "CTRL-EVENT-SCAN-RESULTS") || strstr(event, "CTRL-EVENT-SCAN-FAILED")) scanned = true;
@@ -4978,11 +5018,12 @@ int ereaderos_home_main(int, char **)
                 for (ssize_t n; (n = read(library_watch, events, sizeof events)) > 0;)
                     for (char *e = events; e < events + n; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len) {
                         const struct inotify_event *ev = (const struct inotify_event *)e;
+                        for (int w = 0; w < current_watched; ++w) /* a folder on the book's way moved or emptied: is the book still there? */
+                            if (ev->wd == current_watches[w] && *current.path && access(current.path, F_OK))
+                                *current.path = '\0', current.opened = false, gone = true;
                         if (!ev->len || ev->name[0] == '.') continue;
                         if (ev->wd == picture_watch) pictures_came = true;
                         else books = true;
-                        if (ev->wd == current_watch && *current.path && !strcmp(ev->name, strrchr(current.path, '/') + 1))
-                            *current.path = '\0', current.opened = false, gone = true;
                     }
                 if (gone && !lists_books() && !*recovered && !sheet && !dialog) update_quietly(); /* the bar's cover goes on any page */
                 if (pictures_came && cover_job < 0) { pictures_came = false, start_covers(); if (picture_page()) update_quietly(); }
