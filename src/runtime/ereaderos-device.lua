@@ -212,13 +212,17 @@ function M.hold(UIManager)
         local ok, result = pcall(paint, self, ...)
         for _, name in ipairs(refreshes) do rawset(screen, name, kept[name]) end
         if not ok then error(result, 0) end
-        if not before then self:setDirty(nil, "full") return result end
+        -- What came out different is refreshed on the loop's next turn: not in this repaint, which would hold the
+        -- first touch on the panel (0.8 s on a PW4), and not as a queued refresh, which waits for the next touch.
+        local w, h = screen:getWidth(), screen:getHeight()
+        local function later(...) local args = { ... } UIManager:nextTick(function() screen[args[1]](screen, 0, args[2], w, args[3]) end) end
+        if not before then later("refreshFull", 0, h) return result end
         local stride, top, bottom = tonumber(bb.stride), nil, nil
         for y = 0, tonumber(bb.h) - 1 do
             if ffi.C.memcmp(before + y * stride, bb.data + y * stride, stride) ~= 0 then top = top or y bottom = y end
         end
-        if top and screen:getRotationMode() ~= 0 then self:setDirty(nil, "full") -- rows of memory are not rows of the page
-        elseif top then self:setDirty(nil, "partial", require("ui/geometry"):new{ x = 0, y = top, w = screen:getWidth(), h = bottom - top + 1 }) end
+        if top and screen:getRotationMode() ~= 0 then later("refreshFull", 0, h) -- rows of memory are not rows of the page
+        elseif top then later("refreshPartial", top, bottom - top + 1) end
         return result
     end
 end
@@ -347,6 +351,9 @@ function M.resumed()
                 -- refresh held the first touch 0.9 s on a PW4). In night mode the panel inverts what the shell
                 -- inverted itself, so then the page is refreshed too.
                 M.quiet = true
+                -- Touch first; a second later the page is drawn whole and compared, so a picture that fell behind
+                -- is put right without holding the first tap (drawing it at once cost 0.8 s on a PW4).
+                UIManager:scheduleIn(1, function() if M.quiet then UIManager:setDirty("all") end end)
             end
             if reading then M.ready(reading) end
         end
