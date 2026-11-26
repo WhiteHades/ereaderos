@@ -57,6 +57,14 @@
 #define AGENT "ereaderos-discover (+https://ereaderos.org)"
 enum { COVER_W = 240, COVER_H = 320, RESULTS = 24 };
 
+/* What Home reads, put down whole: written aside, then renamed over the old, so a read is one or the other. */
+static void put(const char *path, const char *text)
+{
+    char fresh[96];
+    snprintf(fresh, sizeof fresh, "%s.new", path);
+    if (!ereaderos_write_file(fresh, text) && rename(fresh, path)) (void)unlink(fresh);
+}
+
 static void state(const char *format, ...)
 {
     char text[600];
@@ -64,7 +72,7 @@ static void state(const char *format, ...)
     va_start(args, format);
     vsnprintf(text, sizeof text, format, args);
     va_end(args);
-    (void)ereaderos_write_file(HERE "state", text);
+    put(HERE "state", text);
 }
 
 /* The whole answer, at most `max` bytes, or nullptr. */
@@ -77,8 +85,9 @@ static char *fetch(const char *url, size_t max, size_t *size)
         return server_failed = h.status >= 500 || (h.error && !strcmp(h.error, "answer")), nullptr;
     char *text = malloc(max + 1);
     ssize_t n = text ? ereaderos_http_read(&h, text, max) : -1;
+    bool cut = h.broken || (h.length >= 0 && n != h.length) || (size_t)n == max; /* short of its length, or past what is kept: not the answer */
     ereaderos_http_close(&h);
-    if (n <= 0) { free(text); server_failed = true; return nullptr; } /* it answered, then stopped */
+    if (n <= 0 || cut) { free(text); server_failed = true; return nullptr; } /* it answered, then stopped */
     text[n] = '\0', *size = (size_t)n;
     return text;
 }
@@ -111,10 +120,11 @@ static char *kept(const char *key, size_t *size, long long *age, char version[12
     if (n <= 0) { free(all); return nullptr; }
     all[n] = '\0';
     /* "kept 1", when, length, version (maybe empty), key: one tab between each, one line */
-    char *head_end = memchr(all, '\n', (size_t)n), *p = all + 7, *v, *key_at = nullptr;
-    long long stored = head_end && !strncmp(all, "kept 1\t", 7) ? strtoll(p, &p, 10) : 0, length = -1;
-    if (stored && *p == '\t') length = strtoll(p + 1, &p, 10);
-    if (length >= 0 && *p == '\t') v = p + 1, key_at = memchr(v, '\t', (size_t)(head_end - v));
+    /* Each number is digits only and the line's own: strtoll would skip a newline as space. */
+    char *head_end = memchr(all, '\n', (size_t)n), *p = all + 7, *v = nullptr, *key_at = nullptr;
+    long long stored = head_end && head_end > p && !strncmp(all, "kept 1\t", 7) && *p >= '0' && *p <= '9' ? strtoll(p, &p, 10) : 0, length = -1;
+    if (stored && p < head_end && *p == '\t' && p[1] >= '0' && p[1] <= '9') length = strtoll(p + 1, &p, 10);
+    if (length >= 0 && p < head_end && *p == '\t') v = p + 1, key_at = memchr(v, '\t', (size_t)(head_end - v));
     if (!key_at || (size_t)(head_end - key_at - 1) != strlen(key) || memcmp(key_at + 1, key, strlen(key)) || length != n - (head_end + 1 - all)) { free(all); return nullptr; }
     snprintf(version, 128, "%.*s", (int)(key_at - v), v);
     *size = (size_t)length;
@@ -311,15 +321,15 @@ static struct { char list[SHOWN * 700], jpgs[SHOWN][400], keys[SHOWN][260]; size
 /* One book, a line of the list: its id, title, author, and the formats it comes in. */
 static void add(const char *id, const char *title, const char *author, const char *jpg, unsigned formats)
 {
-    char t[256], a[256], key[260], path[64];
+    char t[256], a[256], key[260];
     if (shelf.n >= SHOWN || !*title) return;
     ereaderos_book_key(title, true, t), ereaderos_book_key(author, false, a);
     snprintf(key, sizeof key, "%.128s|%.128s", t, a);
     for (size_t i = 0; i < shelf.n; ++i) if (!strcmp(shelf.keys[i], key)) return;
-    snprintf(path, sizeof path, HERE "%zu.gray", shelf.n);
-    (void)unlink(path); /* no cover is better than the last search's */
+    int n = snprintf(shelf.list + shelf.used, sizeof shelf.list - shelf.used, "%.200s\t%.200s\t%.200s\t%u\n", id, title, author, formats);
+    if (n < 0 || (size_t)n >= sizeof shelf.list - shelf.used) { shelf.list[shelf.used] = '\0'; return; } /* a row whole, or none */
     memcpy(shelf.keys[shelf.n], key, sizeof key), snprintf(shelf.jpgs[shelf.n], sizeof shelf.jpgs[0], "%s", jpg);
-    shelf.used += (size_t)snprintf(shelf.list + shelf.used, sizeof shelf.list - shelf.used, "%s\t%s\t%s\t%u\n", id, title, author, formats);
+    shelf.used += (size_t)n;
     ++shelf.n;
 }
 
@@ -360,16 +370,32 @@ static void standard(char *page, int number, char *out, size_t size)
     out[0] = strstr(page, next) ? '+' : '-', out[1] = '\n';
 }
 
+/* Four hex digits, read one by one so a text that ends sooner is never read past: how many there were. */
+static int hex4(const char *p, unsigned *out)
+{
+    *out = 0;
+    for (int i = 0; i < 4; ++i) {
+        int d = p[i] >= '0' && p[i] <= '9' ? p[i] - '0' : (p[i] | 32) >= 'a' && (p[i] | 32) <= 'f' ? (p[i] | 32) - 'a' + 10 : -1;
+        if (d < 0) return i;
+        *out = *out << 4 | (unsigned)d;
+    }
+    return 4;
+}
+
 /* The JSON string after its opening quote, as UTF-8 on one line; past its closing quote, or nullptr. */
 static const char *json_text(const char *p, char *out, size_t size)
 {
     size_t n = 0;
     for (; *p && *p != '"'; ++p) {
         unsigned c = (unsigned char)*p;
+        if (c == '\\' && !p[1]) break; /* cut off after its backslash: never past the text's end */
         if (c == '\\' && p[1] == 'u') {
-            c = (unsigned)strtoul((char[5]){ p[2], p[3], p[4], p[5], 0 }, nullptr, 16), p += 5;
-            if (c >= 0xd800 && c < 0xdc00 && p[1] == '\\' && p[2] == 'u') /* a pair, for a character past the first plane */
-                c = 0x10000 + ((c - 0xd800) << 10) + ((unsigned)strtoul((char[5]){ p[3], p[4], p[5], p[6], 0 }, nullptr, 16) - 0xdc00), p += 6;
+            int got = hex4(p + 2, &c);
+            if (got < 4) break; /* a cut escape ends the text where it stands */
+            p += 5;
+            unsigned low;
+            if (c >= 0xd800 && c < 0xdc00 && p[1] == '\\' && p[2] == 'u' && hex4(p + 3, &low) == 4 && low >= 0xdc00 && low < 0xe000) /* a pair, for a character past the first plane */
+                c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00), p += 6;
         } else if (c == '\\') c = *++p == 'n' || *p == 't' || *p == 'r' ? ' ' : (unsigned char)*p;
         if (n + 5 >= size) continue;
         if (c < 0x80 || (unsigned char)*p == c) out[n++] = (char)c; /* raw UTF-8 bytes stay as they are */
@@ -420,6 +446,7 @@ static void gutenberg(char *page, int, char *out, size_t size)
  * shelf seen before shows at once; the second takes it while fresh and asks the source only when it is
  * old, keeping the kept copy when the source fails. */
 static bool missing, old, news;
+static char unreached[64]; /* the source that did not answer, said under the books the others gave */
 static bool take(const char *url, int number, void (*read)(char *, int, char *, size_t), int pass)
 {
     char version[128];
@@ -434,7 +461,8 @@ static bool take(const char *url, int number, void (*read)(char *, int, char *, 
         char down[600], dv[128];
         long long since = 0;
         size_t dn;
-        snprintf(down, sizeof down, "down %.*s%s", (int)strcspn(url, "?"), url, strstr(url, "search=") || strstr(url, "query=") ? " search" : ""); /* a slow search, not every list */
+        const char *host = strncmp(url, "https://", 8) ? url : url + 8;
+        snprintf(down, sizeof down, "down %.*s%s", (int)strcspn(host, "/"), host, strstr(url, "search=") || strstr(url, "query=") ? " search" : ""); /* the host, and its searches apart from its lists */
         char *mark = kept(down, &dn, &since, dv);
         free(mark);
         size_t size;
@@ -449,7 +477,7 @@ static bool take(const char *url, int number, void (*read)(char *, int, char *, 
             news |= !copy || strcmp(copy, fresh);
             use = fresh;
         }
-        if (!use) return false;
+        if (!use) { snprintf(unreached, sizeof unreached, "%s", strstr(url, "gutendex") ? "Project Gutenberg" : "Standard Ebooks"); return false; }
     }
     shelf.more |= *use == '+';
     for (char *l = strchr(use, '\n'), *next; l && *++l; l = next) {
@@ -467,11 +495,11 @@ static bool take(const char *url, int number, void (*read)(char *, int, char *, 
 static int publish(void);
 /* A shelf from one or two source pages: what is kept shows at once; the sources are asked only for what
  * is old, and the shelf shows again only if they said something new. */
-static int run(size_t count, const char *const urls[], void (*const readers[])(char *, int, char *, size_t), int number, const char *unreached)
+static int run(size_t count, const char *const urls[], void (*const readers[])(char *, int, char *, size_t), int number, const char *failure)
 {
     bool shown = false;
     for (int pass = 0; pass < 2; ++pass) {
-        memset(&shelf, 0, sizeof shelf), missing = old = news = false;
+        memset(&shelf, 0, sizeof shelf), missing = old = news = false, *unreached = '\0';
         bool reached = false;
         for (size_t k = 0; k < count; ++k) {
             reached |= take(urls[k], number, readers[k], pass);
@@ -482,7 +510,7 @@ static int run(size_t count, const char *const urls[], void (*const readers[])(c
             if (reached && !missing) { (void)publish(); shown = true; if (!old) return 0; }
             continue;
         }
-        if (!reached) { if (shown) return 0; state("failed %s", unreached); return 1; }
+        if (!reached) { if (shown) return 0; state("failed %s", failure); return 1; }
         if (shown && !news) return 0;
     }
     return publish();
@@ -491,14 +519,21 @@ static int run(size_t count, const char *const urls[], void (*const readers[])(c
 /* The page for Home: the list, then the covers. The state says how many, and "more" when a source has more. */
 static int publish(void)
 {
-    (void)ereaderos_write_file(HERE "list", shelf.list);
-    state("%zu found%s", shelf.n, shelf.more ? " more" : ""); /* the books show at once; their covers follow */
+    for (size_t i = 0; i < SHOWN; ++i) { /* a new shelf's covers only: none of the last one's stands in */
+        char path[64];
+        snprintf(path, sizeof path, HERE "%zu.gray", i);
+        (void)unlink(path);
+    }
+    put(HERE "list", shelf.list);
+    state("%zu found%s%s%s", shelf.n, shelf.more ? " more" : "", *unreached ? " - " : "", unreached); /* the books show at once; their covers follow */
     /* The covers over six connections at once, as a browser opens them: each waits on the server far
      * longer than on the wire, so six together take a sixth of the time. Home redraws when this ends. */
     enum { LANES = 6 };
+    pid_t worker = getpid();
     for (int lane = 0; lane < LANES; ++lane)
         if (!fork()) {
             (void)prctl(PR_SET_PDEATHSIG, SIGTERM); /* a lane ends with its search */
+            if (getppid() != worker) _exit(0); /* its search had already ended before the lane could ask */
             for (size_t i = (size_t)lane; i < shelf.n; i += LANES) {
                 char path[64];
                 snprintf(path, sizeof path, HERE "%zu.gray", i);
@@ -645,6 +680,8 @@ static void name_it(const char *path, const char *title, const char *author)
  * 12.4 s). False leaves no part behind; the one-connection way then begins from nothing. */
 static bool split(const char *url, const char *part)
 {
+    char aside[700]; /* built here and joined to the part only whole: a stopped split leaves nothing that could pass for a book */
+    snprintf(aside, sizeof aside, "%s.split", part);
     enum { PARTS = 4 };
     struct ereaderos_http h;
     /* From its second byte: a part's answer names the size and the version (nginx's "past the end" names no
@@ -654,15 +691,16 @@ static bool split(const char *url, const char *part)
     char tag[128];
     snprintf(tag, sizeof tag, "%s", h.tag);
     if (total < 256 << 10 || *tag != '"') return false;
-    int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int fd = open(aside, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     long long *done = fd >= 0 ? mmap(nullptr, sizeof *done * PARTS, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
     bool ok = done != MAP_FAILED && !ftruncate(fd, (off_t)total);
-    pid_t kids[PARTS] = { 0 };
+    pid_t kids[PARTS] = { 0 }, worker = getpid();
     for (int k = 0; ok && k < PARTS; ++k) {
         long long from = total * k / PARTS, end = total * (k + 1) / PARTS;
         if ((kids[k] = fork()) < 0) { ok = false; break; }
         if (kids[k]) continue;
         (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != worker) _exit(1); /* the worker had already ended */
         struct ereaderos_http c;
         if (ereaderos_https_get(&c, url, from, from ? tag : nullptr, AGENT) || (from && c.status != 206) || strcmp(c.tag, tag)) _exit(1);
         char buffer[32768];
@@ -688,7 +726,8 @@ static bool split(const char *url, const char *part)
     ok = ok && !fsync(fd);
     if (fd >= 0) close(fd);
     if (done != MAP_FAILED) munmap(done, sizeof *done * PARTS);
-    if (!ok) (void)unlink(part);
+    ok = ok && !rename(aside, part);
+    if (!ok) (void)unlink(aside);
     return ok;
 }
 
@@ -733,8 +772,12 @@ static int get(const char *id, const char *title, const char *author, int format
     (void)mkdir(BOOKS, 0755);
     snprintf(part, sizeof part, BOOKS "/%s.%s.part", name, ext);
     snprintf(tag_file, sizeof tag_file, "%s.tag", part); /* the version the kept bytes belong to */
-    (void)ereaderos_read_file(tag_file, tag, sizeof tag);
-    tag[strcspn(tag, "\r\n")] = '\0'; /* one line, never a header of its own */
+    char kept_line[800] = "";
+    (void)ereaderos_read_file(tag_file, kept_line, sizeof kept_line);
+    /* "ETAG\nADDRESS": the version holds only for the address that gave it. */
+    char *from = strchr(kept_line, '\n');
+    if (!from || strcmp(from + 1, url)) *kept_line = '\0';
+    snprintf(tag, sizeof tag, "%.*s", (int)strcspn(kept_line, "\r\n"), kept_line); /* one line, never a header of its own */
     for (size_t n = strlen(tag); n && (tag[n - 1] == ' ' || tag[n - 1] == '\t'); --n) tag[n - 1] = '\0'; /* as answers are read */
     if (*tag != '"') *tag = '\0'; /* a strong ETag or none: a weak one or a date from before this version is no version */
     long long best = 0; /* the most bytes held this run: a turn without a retry only for real progress, 512 at most */
@@ -743,25 +786,31 @@ static int get(const char *id, const char *title, const char *author, int format
     bool rest = false; /* a pause only after a try that failed, never before a part that follows a good one */
     /* Gutenberg's mirror, for a book not begun: four parts at once. */
     struct stat begun;
-    bool parts = gutenberg_id && !strncmp(url, GUTENBERG, strlen(GUTENBERG)) && stat(part, &begun) && split(url, part);
+    bool parts = gutenberg_id && !strncmp(url, GUTENBERG, strlen(GUTENBERG)) && stat(part, &begun) && ((void)unlink(tag_file), split(url, part));
+    const char *why = "it did not come";
+    bool move = false; /* on to the next place: only after a sure miss or a try that brought nothing */
     for (int attempt = 0, turns = 0, at = 0; attempt < 5; ++attempt) {
         if (parts) goto arrived;
         if (rest) sleep(1u << attempt);
-        if (count > 1 && attempt && at + 1 < count) snprintf(url, sizeof url, "%s", urls[++at]); /* the next place; a new version to resume */
-        rest = true;
+        if (count > 1 && move) { /* a new place is a new version: what was kept from the last is no part of it */
+            at = (at + 1) % count, snprintf(url, sizeof url, "%s", urls[at]);
+            (void)unlink(part), (void)unlink(tag_file), *tag = '\0';
+        }
+        move = false, rest = true;
         struct stat st;
         /* Kept bytes resume only under a strong validator; without one they are no book of a known version. */
         long long have = *tag && !stat(part, &st) ? (long long)st.st_size : 0;
         struct ereaderos_http h;
         if (have > best) best = have; /* progress counts from what was already held */
         if (ereaderos_https_get(&h, url, have, have ? tag : nullptr, AGENT)) { /* a version only for bytes held */
-            if (h.status == 416 && !whole(part, format)) (void)unlink(part), (void)unlink(tag_file), *tag = '\0'; /* asked past its end */
-            else if (h.status != 416) { /* a part that cannot resume starts over next time, so the server may send it whole */
-                if (have) (void)unlink(part), (void)unlink(tag_file), *tag = '\0';
-                if (h.status == 404 && at + 1 < count) rest = false; /* not kept there: the next place at once */
-                state("failed %s", h.error);
-                continue;
-            }
+            /* Past its end (416) proves neither that the bytes are whole nor which version: start over. A part that
+             * cannot resume starts over too, so the server may send it whole. */
+            if (have || h.status == 416) (void)unlink(part), (void)unlink(tag_file), *tag = '\0';
+            move = h.status != 416; /* nothing came from this place */
+            if (h.status == 404 || h.status == 410) rest = false; /* not kept there: the next place at once */
+            why = h.error;
+            /* the page keeps saying Downloading until the last try: failed is said once, at the end */
+            continue;
         } else {
             if (h.status == 206 && strcmp(h.tag, tag)) { /* a resumed answer carries the very ETag kept, or it is not ours */
                 ereaderos_http_close(&h), (void)unlink(part), (void)unlink(tag_file), *tag = '\0';
@@ -774,7 +823,9 @@ static int get(const char *id, const char *title, const char *author, int format
             if (h.status == 200) {
                 bool gone = fd >= 0 && !fsync(fd);
                 snprintf(tag, sizeof tag, "%s", gone && *h.tag == '"' ? h.tag : "");
-                if (*tag) (void)ereaderos_write_file(tag_file, tag); else (void)unlink(tag_file);
+                char line[800];
+                snprintf(line, sizeof line, "%s\n%s", tag, url); /* the version, and the address it belongs to */
+                if (*tag) (void)ereaderos_write_file(tag_file, line); else (void)unlink(tag_file);
             }
             long long total = h.total, got = have, expected = h.length;
             bool broken = fd < 0;
@@ -791,7 +842,7 @@ static int get(const char *id, const char *title, const char *author, int format
             if (fd >= 0) close(fd);
             if (!broken && h.status == 206 && total > got && got > best && ++turns < 512) { best = got, --attempt, rest = false; continue; } /* parts that grow: free */
             if (got > best) best = got;
-            if (broken || (total >= 0 && got != total)) continue;
+            if (broken || (total >= 0 && got != total)) { why = "the connection was cut"; continue; } /* the next try resumes here */
         }
     arrived:
         parts = false;
@@ -813,6 +864,7 @@ static int get(const char *id, const char *title, const char *author, int format
         state("done %s", path);
         return 0;
     }
+    state("failed %s", why); /* every try used: Home says so and offers another */
     return 1;
 }
 
@@ -867,7 +919,7 @@ static int write_about(const char *id, const char *abstract, const char *words, 
 {
     static char text[1 << 14];
     snprintf(text, sizeof text, "%s\t%s\t%s\t%s\t%s\t%s\t%lld\t%s\n%s\n", id, abstract, words, ease, lang, released, reads, subjects, description);
-    (void)ereaderos_write_file(HERE "about", text);
+    put(HERE "about", text);
     state("about %s", id);
     return 0;
 }
@@ -1013,7 +1065,7 @@ static int about(const char *id)
     snprintf(key, sizeof key, "about %s", id);
     char *copy = kept(key, &n, &age, version);
     int r = copy && age < FRESH_PAGE ? 0 : !strncmp(id, "pg:", 3) ? gutenberg_about(id) : standard_about(id);
-    if (copy && (age < FRESH_PAGE || r)) (void)ereaderos_write_file(HERE "about", copy), state("about %s", id), r = 0;
+    if (copy && (age < FRESH_PAGE || r)) put(HERE "about", copy), state("about %s", id), r = 0;
     else if (!r) {
         static char text[1 << 14];
         ssize_t got = ereaderos_read_file(HERE "about", text, sizeof text);

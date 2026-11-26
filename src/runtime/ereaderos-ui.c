@@ -261,7 +261,7 @@ int ui_text_lines(const char *text, int width, int size, enum ui_font font)
 struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font font,
                      enum ui_align align, uint8_t gray, int lines)
 {
-    char s[512];
+    char s[2048]; /* a whole paragraph: a description's longest runs past 600 bytes */
     size_t n = strnlen(text, sizeof s - 4);
     const struct ui_box none = { b.x + b.w, b.y, 0, 0 };
     if (!n) return none;
