@@ -203,11 +203,11 @@ static bool from_books(const char *s)
 static const char *label(int x, int y, struct ui_box b);
 static void check_text(const struct shown *s)
 {
-    const int words[] = { sz.caption, sz.body, sz.title, sz.headline, sz.display }, marks[] = { sz.small, sz.small + 6, sz.icon, sz.large };
+    const int words[] = { sz.caption, sz.body, sz.title, sz.headline, sz.display }, marks[] = { sz.small, sz.icon, sz.large };
     bool right = false;
     struct ui_box a = s->at;
     if (icon(s)) {
-        for (size_t i = 0; i < 4; ++i) right |= s->px == marks[i];
+        for (size_t i = 0; i < 3; ++i) right |= s->px == marks[i];
         if (!right && s->px < 160 && !ui_inside((struct ui_box){ 0, BAR, UI_W, NAV - BAR }, a.x, a.y)) fail("icon size", "U+%s at %d", s->text, s->px);
     } else {
         for (size_t i = 0; i < 5; ++i) right |= s->px == words[i];
