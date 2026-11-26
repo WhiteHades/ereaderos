@@ -1277,10 +1277,11 @@ static void draw_status(void)
     ui_fill(STATUS, 255);
     struct ui_box c = ui_text((struct ui_box){ M, 0, 200, BAR }, clock, sz.caption, UI_BOLD, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ c.x + c.w + 20, 0, 260, BAR }, day, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
-    /* Every mark is centred on the digits' middle, as the words are, each two thirds of the text size tall: a step
-     * taller than the digits, so the battery reads at a glance. Their ink in the icon font's units: ereaderos-icons.ttf. */
-    const int middle = ui_baseline((struct ui_box){ 0, 0, UI_W, BAR }, sz.caption) - (int)lroundf(357.0f * (float)sz.caption / 1362.0f); /* half a digit, 714 */
-    const int tall = sz.caption * 2 / 3, lows[] = { 3, -87, -100 }, highs[] = { 642, 734, 750 };
+    /* Every mark is as tall as a digit (714 units) and centred on the digits' middle, so the row sits between one top
+     * line and one bottom line; the battery is long enough to read at that height. Their ink in the icon font's units:
+     * ereaderos-icons.ttf. */
+    const int tall = (int)lroundf(714.0f * (float)sz.caption / 1362.0f), lows[] = { 3, -87, -100 }, highs[] = { 642, 734, 750 };
+    const int middle = ui_baseline((struct ui_box){ 0, 0, UI_W, BAR }, sz.caption) - tall / 2;
     if (!sheet) ui_mark((struct ui_box){ UI_W / 2 - 40, 0, 80, 0 }, middle, UI_DOWN, 108, 493, 385 * sz.small / 1362, UI_CENTER, 0x88);
     int x = ui_mark((struct ui_box){ UI_W - M - 160, 0, 160, 0 }, middle, cell, 73, 587, tall, UI_RIGHT, 0).x;
     x = ui_text((struct ui_box){ x - 150, 0, 140, BAR }, battery, sz.caption, UI_REGULAR, UI_RIGHT, 0, 1).x;
