@@ -3085,11 +3085,18 @@ static void draw_tell(void)
     }
     if (pages > 1) draw_pages(discover.told, pages);
 }
-/* The book page's description, and the way on to all of it. */
-static struct ui_box discover_blurb(void)
+/* The book page's description, and the way on to all of it; under it, the way to the author's other books. */
+static struct ui_box discover_by(void) { return (struct ui_box){ M, discover_formats().y - 24 - 64, UI_W - 2 * M, 64 }; } /* a failure's note takes it */
+static struct ui_box discover_more(void) { return (struct ui_box){ M, discover_by().y - 56, UI_W - 2 * M, 56 }; }
+static struct ui_box discover_blurb(void) /* the text and its way on, one press */
 {
     int y = BAR + HEAD + 16 + 320 + 32 + 120 + 32;
-    return (struct ui_box){ M, y, UI_W - 2 * M, discover_formats().y - 72 - y };
+    return (struct ui_box){ M, y, UI_W - 2 * M, discover_by().y - y };
+}
+static void draw_way(struct ui_box row, const char *words) /* a line that leads on: bold words, then its chevron */
+{
+    struct ui_box b = ui_text(row, words, sz.caption, UI_BOLD, UI_LEFT, 0, 1);
+    ui_text((struct ui_box){ b.x + b.w + 12, row.y, 48, row.h }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0, 1);
 }
 
 static void draw_discover(void)
@@ -3151,7 +3158,7 @@ static void draw_discover(void)
         }
         struct ui_box blurb = discover_blurb();
         const char *text = !strcmp(discover.state, "reading") ? "Reading about it…" : *discover.description ? discover.description : discover.abstract;
-        int lh = pitch(sz.body), lines = (blurb.h - sz.caption * 2) / lh; /* and a line for the way on */
+        int lh = pitch(sz.body), lines = (discover_more().y - 8 - blurb.y) / lh;
         if (*text) {
             /* The first paragraph's whole sentences, as many as the page holds; the rest is a tap on. */
             char one[1200];
@@ -3164,9 +3171,14 @@ static void draw_discover(void)
                 fit = next, end = next + 1;
             }
             snprintf(one, sizeof one, "%.*s", fit ? fit : cut, text); /* one sentence too long for the page is cut */
-            struct ui_box b = ui_text((struct ui_box){ blurb.x, blurb.y, blurb.w, lines * lh + sz.body / 2 }, one, sz.body, UI_REGULAR, UI_LEFT, 0x22, lines > 0 ? lines : 1);
-            if (strcmp(discover.state, "reading"))
-                ui_text((struct ui_box){ blurb.x, b.y + b.h + 20, blurb.w, sz.caption * 3 / 2 }, "More about this book", sz.caption, UI_BOLD, UI_LEFT, 0, 1);
+            ui_text((struct ui_box){ blurb.x, blurb.y, blurb.w, lines * lh + sz.body / 2 }, one, sz.body, UI_REGULAR, UI_LEFT, 0x22, lines > 0 ? lines : 1);
+            if (strcmp(discover.state, "reading")) draw_way(discover_more(), "More about this book");
+        }
+        bool failed = discover.getting == a && !strncmp(discover.state, "failed", 6);
+        if (*discover.found[a].author && !failed) { /* the author's other books, from every source that is on */
+            char by[240];
+            snprintf(by, sizeof by, "More by %s", discover.found[a].author);
+            draw_way(discover_by(), by);
         }
         long long got = 0, total = 0;
         if (discover_have(a, path, sizeof path)) snprintf(action, sizeof action, "Read");
@@ -3189,7 +3201,7 @@ static void draw_discover(void)
             }
         }
         if (discover.getting == a && !strncmp(discover.state, "failed", 6))
-            ui_text((struct ui_box){ M, row.y - 64, UI_W - 2 * M, 56 }, !wifi_on() || !*wifi_ssid ? "Connect to Wi-Fi in Settings to get it." : discover.state + 7,
+            ui_text(discover_by(), !wifi_on() || !*wifi_ssid ? "Connect to Wi-Fi in Settings to get it." : discover.state + 7,
                     sz.caption, UI_REGULAR, UI_CENTER, 0x33, 1);
         return;
     }
@@ -3291,6 +3303,14 @@ static void on_discover(struct ui_touch t)
             return;
         }
         if (press_back(t)) { discover.about = SIZE_MAX; draw(BELOW); return; }
+        if (*discover.found[a].author && !(discover.getting == a && !strncmp(discover.state, "failed", 6)) && press(t, discover_by())) {
+            if (discover_busy()) return; /* the book on its way comes first */
+            snprintf(discover.query, sizeof discover.query, "%.*s", (int)sizeof discover.query - 1, discover.found[a].author);
+            *discover.shelf = '\0';
+            discover_fetch(1);
+            draw(BELOW);
+            return;
+        }
         if (strcmp(discover.state, "reading") && (*discover.description || *discover.abstract || discover.words) && press(t, discover_blurb())) {
             discover.telling = true, discover.told = 0;
             draw(BELOW);
