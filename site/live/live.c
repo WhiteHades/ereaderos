@@ -226,10 +226,11 @@ void EXPORT(live_start)(int width, int height, int zone)
 #embed "../../src/runtime/discover.desktop" suffix(, 0)
         } },
         /* Discover's last search, as the worker leaves it: the demo cannot reach the network. */
-        { EREADEROS_RUN "/discover/state", "3 found" },
+        { EREADEROS_RUN "/discover/state", "4 found" },
         { EREADEROS_RUN "/discover/list", "/ebooks/herman-melville/moby-dick\tMoby Dick\tHerman Melville\n"
                                           "/ebooks/bram-stoker/dracula\tDracula\tBram Stoker\n"
-                                          "/ebooks/jane-austen/pride-and-prejudice\tPride and Prejudice\tJane Austen\n" },
+                                          "/ebooks/jane-austen/pride-and-prejudice\tPride and Prejudice\tJane Austen\n"
+                                          "/ebooks/mary-shelley/frankenstein\tFrankenstein\tMary Shelley\n" }, /* one not in the library */
     };
     for (size_t i = 0; i < sizeof seed / sizeof *seed; ++i) disk_put(seed[i].path, seed[i].text, strlen(seed[i].text), 0);
     /* KOReader's own logo, made gray on the device by ereaderos-gray, which the page cannot run: older than its gray copy. */

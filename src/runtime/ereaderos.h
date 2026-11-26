@@ -6,6 +6,16 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
+#include <stdio.h>
+#include <string.h>
+
+/* A book Discover gets, named "Title - Author" with the marks a FAT card refuses made plain: the worker
+ * writes it by this name and Home finds it by the same. */
+static inline void ereaderos_book_name(char *out, size_t size, const char *title, const char *author)
+{
+    snprintf(out, size, "%s - %s", title, author);
+    for (char *c = out; *c; ++c) if (strchr(":/\\?*\"<>|", *c)) *c = c[1] == ' ' || !c[1] ? ' ' : '-';
+}
 
 #define EREADEROS_RUN "/run/ereaderos"
 #define EREADEROS_CONTROL EREADEROS_RUN "/control"
