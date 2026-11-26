@@ -3356,7 +3356,11 @@ static void on_sheet(struct ui_touch t)
     else if (press_control(t, 0)) { wifi_toggle(); draw(OPEN_SHEET); return; }
     else if (press_control(t, 1)) { toggle_night(); apply_settings(); draw(SCREEN); return; }
     else if (press_control(t, 2)) { next_sleep(); draw(SHEET); return; }
-    else if (press_control(t, 3)) { sheet = false; draw(BELOW); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
+    else if (press_control(t, 3)) { /* the page under the sheet is drawn, not shown: the sleep screen keeps it for the wake, in one flash */
+        sheet = false, hushed = true, draw(SCREEN), hushed = false;
+        if (ereaderos_request("sleep", reply, sizeof reply) < 0) draw(SCREEN), busy("Could not sleep"); /* the panel still shows the sheet */
+        return;
+    }
     else if (press_control(t, 4)) { sheet = false; details = -1; panel = NO_PANEL; stats_open = false; tab = SETTINGS; settings_page = TOP; load(); draw(BELOW); return; }
     else return;
     (void)ereaderos_light_set(level < 0 ? 0 : level > EREADEROS_LIGHT_MAX ? EREADEROS_LIGHT_MAX : level);
