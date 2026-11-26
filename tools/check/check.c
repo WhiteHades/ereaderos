@@ -499,7 +499,7 @@ static void shots(void)
         go(SETTINGS), shot("book-home-settings");
         start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
         start_over(), go(APPS), tap("Discover"), shot("discover-shelf"), tap("Search"), key("moby"), shot("discover-search");
-        key_enter(), shot("discover-results"), tap("Moby Dick"), shot("discover-book"), tap("Discover"), tap("Frankenstein"), shot("discover-formats"), tap("More about this book"), shot("discover-about"), swipe(900, 700, 150, 700), shot("discover-about2"), tap("Book"), tap("AZW3"), shot("discover-azw3"), tap("Discover"), tap("Alice's Adventures in Wonderland"), tap("MOBI"), shot("discover-gutenberg"),
+        key_enter(), shot("discover-results"), tap("In library"), shot("discover-book"), tap("Discover"), tap("Frankenstein"), shot("discover-formats"), tap("More about this book"), shot("discover-about"), swipe(900, 700, 150, 700), shot("discover-about2"), tap("Book"), tap("AZW3"), shot("discover-azw3"), tap("Discover"), tap("Alice's Adventures in Wonderland"), tap("MOBI"), shot("discover-gutenberg"),
             tap("Discover"), tap_at(M + 80, FILTER.y + FILTER.h / 2), shot("discover-shelves");
         start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection"), tap("123"), tap("#+="), shot("symbols");
     }
