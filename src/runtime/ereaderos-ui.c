@@ -267,11 +267,11 @@ int ui_baseline(struct ui_box b, int size)
     return b.y + (b.h - line) / 2 + ascent_px(size);
 }
 
-struct ui_box ui_mark(int right, int baseline, const char *mark, int low, int high, int height, uint8_t gray)
+struct ui_box ui_mark(struct ui_box b, int middle, const char *mark, int low, int high, int height, enum ui_align align, uint8_t gray)
 {
-    int size = height * 1362 / (high - low), foot = (int)ceilf((float)-low * (float)size / 1362.0f); /* the ink's foot, below the baseline */
+    int size = height * 1362 / (high - low), above = (int)lroundf((float)(low + high) * (float)size / 2724.0f); /* the ink's middle, over the baseline */
     /* Two lines allowed, so the line starts at the box's top instead of centring: its baseline is then exact. */
-    return ui_text((struct ui_box){ right - 4 * size, baseline - foot - ascent_px(size), 4 * size, 2 * size }, mark, size, UI_ICON, UI_RIGHT, gray, 2);
+    return ui_text((struct ui_box){ b.x, middle + above - ascent_px(size), b.w, 2 * size }, mark, size, UI_ICON, align, gray, 2);
 }
 
 struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font font,
