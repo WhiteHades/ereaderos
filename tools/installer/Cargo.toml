@@ -7,7 +7,7 @@ description = "Puts ereaderOS on a Kindle Paperwhite 4"
 publish = false
 
 # Rune draws the window, as in the rest of the suite: the checkout beside this
-# project in ~/Codes/reference/rune, at revision ac452a9c2b75 (the CI workflow
+# project in ~/Codes/reference/rune, at revision 66006728af7c (the CI workflow
 # checks out the same one). Its media, SVG and bundled fonts stay out; the
 # installer brings its own two fonts. Cargo.lock starts from Rune's own, so its
 # patches apply to the versions it was tested with.

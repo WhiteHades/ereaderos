@@ -16,7 +16,7 @@ jobs:
       - name: Rune at the pinned revision, where the path dependency expects it
         run: |
           git clone --filter=blob:none https://github.com/anomalyco/rune "$GITHUB_WORKSPACE/../../reference/rune"
-          git -C "$GITHUB_WORKSPACE/../../reference/rune" checkout ac452a9c2b75c462c5eb1659024178f1fbbd416a
+          git -C "$GITHUB_WORKSPACE/../../reference/rune" checkout 66006728af7cd3dc54a6bb31ca7690242fb8d6aa
       - name: Build for Apple silicon and Intel
         working-directory: tools/installer
         run: |
