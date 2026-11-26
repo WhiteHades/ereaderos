@@ -129,6 +129,7 @@ static bool stats_open;
 static char folder[4096], status_text[64], query[48]; /* folder starts as zeros, so its 4 KB takes no file space: load sets it */
 static bool launching;
 static size_t coverless;
+static bool quick_covers = true, covers_after; /* the quick pass runs first after a start and after books arrive */
 static int cover_job = -1, library_watch = -1, picture_watch = -1, run_watch = -1;
 static int current_watches[8], current_watched; /* the current book's folder and each one above it, up to the library */
 static bool pictures_came; /* while the job ran */
@@ -4700,7 +4701,23 @@ static void start_covers(void)
         tab = now, refine_for_tab();
         if (*book && cover_ready(book)) *book = '\0';
     }
-    if (cover_job >= 0 || (!coverless && !*book && !(own && pictures_wait(nullptr)))) return;
+    if (cover_job >= 0) return;
+    if (quick_covers) { /* EPUBs first, their covers read straight from the book in C, in a fraction of a second;
+                         * the reader's pass follows for every other book, the sleep cover and the pictures */
+        quick_covers = false;
+        pid_t quick = fork();
+        if (quick == 0) {
+            sigset_t none;
+            sigemptyset(&none);
+            sigprocmask(SIG_SETMASK, &none, nullptr);
+            (void)nice(10);
+            execl("/usr/bin/ereaderos-gray", "ereaderos-gray", "covers", LIBRARY, (char *)nullptr);
+            _exit(127);
+        }
+        if (quick > 0 && (cover_job = (int)syscall(434 /* pidfd_open */, quick, 0)) < 0) (void)waitpid(quick, nullptr, 0);
+        if (cover_job >= 0) { covers_after = true; return; }
+    }
+    if (!coverless && !*book && !(own && pictures_wait(nullptr))) return;
     snprintf(style, sizeof style, "%d", cover_style());
     pid_t pid = fork();
     if (pid == 0) {
@@ -4955,6 +4972,7 @@ int ereaderos_home_main(int, char **)
                 if (pictures_came) pictures_came = false, start_covers();
                 if (lists_books()) { load(); update_quietly(); }
                 else if (picture_page()) update_quietly();
+                if (covers_after) covers_after = false, start_covers(); /* the quick pass shown: the reader's for the rest */
                 continue;
             }
             if (discover.job >= 0 && p[7].revents) { discover_ended(); continue; }
@@ -5061,7 +5079,9 @@ int ereaderos_home_main(int, char **)
                 if (gone && !lists_books() && !*recovered && !sheet && !dialog) update_quietly(); /* the bar's cover goes on any page */
                 if (pictures_came && cover_job < 0) { pictures_came = false, start_covers(); if (picture_page()) update_quietly(); }
                 books_stale |= books;
-                if (books && lists_books()) { load(); update_quietly(); start_covers(); }
+                if (books) quick_covers = true; /* on any page: a new book has its cover when the reader comes to it */
+                if (books && lists_books()) { load(); update_quietly(); }
+                if (books) start_covers();
                 continue;
             }
             if (!ready && keep) { keep = false, page_keep(left, inverted); continue; }
