@@ -51,6 +51,11 @@ static size_t stories(void)
         disk_put(DOCS "Dracula - Bram Stoker.sdr/custom_metadata.lua", custom, sizeof custom - 1, 0); books_stale = true;
         go(LIBRARY_TAB); press_icon_at(VIEW); see("Dracula, as edited"); see("Abraham Stoker");
         disk_put(DOCS "Dracula - Bram Stoker.sdr/custom_metadata.lua", "return {}\n", 10, 0); books_stale = true; }
+    STORY("a new kindle starts with its clock, wi-fi and how books come in, once") { ++n;
+        static const char fresh[] = "line=0\n"; disk_put(EREADEROS_CONFIG, fresh, sizeof fresh - 1, 0); setup_check(); apply_settings(); draw(SCREEN);
+        see("Welcome to ereaderOS"); tap("Time zone"); see("Europe"); tap("Europe"); see("Amsterdam"); see("UTC+1"); tap("Amsterdam"); see("Welcome to ereaderOS"); see("Amsterdam");
+        tap("Next"); see("Connect to Wi-Fi"); tap("Next"); see("Add your books"); see("LocalSend"); tap("Start"); see("Continue reading");
+        setup_check(); see("Continue reading"); go(SETTINGS); tap("Date and time"); see("Amsterdam"); }
     STORY("a book's page offers the formats its source has, the first picked") { ++n; go(APPS); tap("Discover"); tap("Search"); key("alice"); key_enter();
         tap("Alice's Adventures in Wonderland"); see("EPUB"); see("AZW3"); see("MOBI"); see("Text"); gone("PDF"); tap("MOBI"); see("Add to library"); }
     STORY("a book is on this kindle by its title and author, whoever offers it and however they are written") { ++n;

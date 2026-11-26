@@ -152,7 +152,7 @@ static void start_over(void)
     static const char opened_books[] = "return {\n    [1] = {\n        [\"file\"] = \"" DOCS "The Count of Monte Cristo - Alexandre Dumas.epub\",\n    },\n    [2] = {\n        [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n    },\n}\n";
     disk_put(KO_HOME "/history.lua", opened_books, sizeof opened_books - 1, 0);
     *shelf_name = '\0';
-    launching = asleep = stats_open = searching = dock = sheet = false;
+    launching = asleep = stats_open = searching = dock = sheet = setup_on = false;
     details = -1, panel = NO_PANEL, panel_page = 0, dialog = NO_DIALOG, key_layer = 0; /* nothing of the last page carries over */
     discover.n = 0, discover.page = 0, discover.typing = discover.picking = discover.telling = false, discover.getting = discover.about = SIZE_MAX, *discover.query = '\0';
     snprintf(discover.shelf, sizeof discover.shelf, "popular"), discover.number = 1;
@@ -188,6 +188,7 @@ static bool from_books(const char *s)
     for (size_t i = 0; i < discover.n; ++i) /* what a source sends is its books' own words, as the library's are */
         if (!strcmp(s, discover.found[i].title) || (*discover.found[i].author && strstr(s, discover.found[i].author))) return true;
     if (*s && (strstr(discover.description, s) || strstr(discover.abstract, s))) return true; /* and what it says of them */
+    for (int i = 0; i < CITIES; ++i) if (!strcmp(s, cities[i].name)) return true; /* a place is named as it is */
     /* A highlight's place: its chapter, from the book, then ", Page N". */
     const char *page = strstr(s, ", Page ");
     char chapter[200];
