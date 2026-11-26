@@ -12,6 +12,7 @@ static size_t stories(void)
     STORY("with the book at the end, Home is a tap away again") { ++n; go(SETTINGS); tap("Personalize"); tap("Book"); tap("At the end"); tap("Personalize"); see("At the end"); tap("Settings"); tap_at(536, 1400); see("Continue reading"); }
     STORY("a page inside Settings has no book at the end of the line") { ++n; go(SETTINGS); tap("Display"); tap_at(UI_W - 50, 1400); see("Front light"); }
     STORY("search from any place") { ++n; go(APPS); tap_at(60, 1400); key("moby"); see("Moby Dick"); }
+    STORY("a book page opened from search takes its own taps, not the keyboard's") { ++n; go(APPS); tap_at(60, 1400); key("moby"); hold_on("Moby Dick"); tap("Delete book"); see("Delete this book?"); tap("Cancel"); }
     STORY("all recent books") { ++n; tap("Recent books"); see("All books"); see("By recent"); see("The Count of Monte Cristo"); }
     STORY("scroll Home and come back") { ++n; swipe(500, 1100, 500, 500); gone("Continue reading"); see("This week"); swipe(500, 500, 500, 1100); see("Continue reading"); }
     STORY("a tap on what is cut off turns to it") { ++n; tap("This week"); gone("Continue reading"); see("This week"); }

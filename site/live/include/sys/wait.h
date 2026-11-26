@@ -4,7 +4,8 @@
 #include <stdint.h>
 #include <sys/types.h>
 typedef int idtype_t;
-typedef int siginfo_t;
+typedef struct { int si_code; } siginfo_t;
+#define CLD_EXITED 1
 #define SIG_BLOCK 0
 #define SIG_SETMASK 2
 #define SFD_CLOEXEC 1
