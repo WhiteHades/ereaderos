@@ -601,7 +601,11 @@ static bool take(const char *url, int number, void (*read)(char *, int, char *, 
     char version[128];
     long long age = 0;
     size_t n = 0;
-    char *copy = kept(url, &n, &age, version), *use = copy;
+    /* A list is kept under its formats' numbering: one kept before EPUB, MOBI and PDF were numbered so is
+     * never read as if it were (its AZW3 would read as MOBI, its text as nothing). */
+    char key[640];
+    snprintf(key, sizeof key, "formats 3 %s", url);
+    char *copy = kept(key, &n, &age, version), *use = copy;
     if (pass == 0) {
         if (!copy) { missing = true; return false; }
         old |= age >= FRESH_LIST;
@@ -622,7 +626,7 @@ static bool take(const char *url, int number, void (*read)(char *, int, char *, 
             fresh[0] = '-', fresh[1] = '\n', fresh[2] = '\0';
             read(page, number, fresh, sizeof fresh);
             free(page);
-            keep(url, "", fresh, strlen(fresh));
+            keep(key, "", fresh, strlen(fresh));
             news |= !copy || strcmp(copy, fresh);
             use = fresh;
         }
@@ -634,7 +638,8 @@ static bool take(const char *url, int number, void (*read)(char *, int, char *, 
         if (*next) *next = '\0'; else next = nullptr;
         char *f[5] = { l };
         for (int k = 1; k < 5 && f[k - 1]; ++k) if ((f[k] = strchr(f[k - 1], '\t'))) *f[k]++ = '\0';
-        if (f[4]) add(f[0], f[1], f[2], f[4], (unsigned)atoi(f[3]));
+        unsigned formats = f[4] ? (unsigned)atoi(f[3]) & ((1u << EREADEROS_FORMATS) - 1) : 0;
+        if (formats) add(f[0], f[1], f[2], f[4], formats); /* a book in no format offered here is not offered */
         if (!next) break;
     }
     free(copy);
