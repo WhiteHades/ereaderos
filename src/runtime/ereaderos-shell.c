@@ -3361,7 +3361,6 @@ static bool press_control(struct ui_touch t, int c) { int i = control_place(c); 
 
 static void on_sheet(struct ui_touch t)
 {
-    char reply[64];
     int level = ereaderos_light_get();
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
     if (t.gesture == UI_UP_SWIPE || (touch && ui_inside(HANDLE, t.x, t.y)) || (touch && !ui_inside(SHEET, t.x, t.y))) {
