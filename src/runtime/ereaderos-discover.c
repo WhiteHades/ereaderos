@@ -591,6 +591,176 @@ static void gutenberg(char *page, int, char *out, size_t size)
     out[0] = strstr(page, "\"next\":\"http") ? '+' : '-', out[1] = '\n';
 }
 
+/* Gutenberg's whole catalogue, kept on the card as one line a book, "NUMBER\tTITLE\tAUTHOR", so a search of it
+ * is local and takes milliseconds: Gutendex's own search can go a minute without answering. Made from the
+ * catalogue the mirror publishes each week (pg_catalog.csv.gz, 5.6 MB), again when it is a month old. */
+#ifndef CATALOG
+#define CATALOG "/mnt/us/ereaderos/cache/gutenberg-catalog"
+#endif
+enum { CATALOG_AGE = 30 * 86400 };
+
+/* One field of a CSV row, unquoted into out; returns where the next field starts, or nullptr at the row's end. */
+static const char *csv_field(const char *p, const char *end, char *out, size_t size)
+{
+    size_t n = 0;
+    bool quoted = p < end && *p == '"';
+    for (p += quoted; p < end; ++p) {
+        if (quoted && *p == '"') { if (p + 1 < end && p[1] == '"') ++p; else { quoted = false; continue; } }
+        else if (!quoted && (*p == ',' || *p == '\n' || *p == '\r')) break;
+        if (n + 1 < size) out[n++] = *p;
+    }
+    out[n] = '\0';
+    if (p < end && *p == '\r') ++p;
+    return p < end && *p == ',' ? p + 1 : nullptr;
+}
+
+/* The catalogue's author as the other sources name one: the first, its dates and role dropped, given name first
+ * ("Shelley, Mary Wollstonecraft, 1797-1851 [Editor]; ..." reads Mary Wollstonecraft Shelley). */
+static void catalog_author(char *a)
+{
+    a[strcspn(a, ";")] = '\0';
+    char *role = strstr(a, " [");
+    if (role) *role = '\0';
+    for (char *c = a + strlen(a); c > a && (isdigit((unsigned char)c[-1]) || c[-1] == '-' || c[-1] == '?' || c[-1] == ' ' || c[-1] == ','
+                                            || !strncmp(c - 2 > a ? c - 2 : a, "BC", 2) || (c - 3 > a && !strncmp(c - 3, "cen", 3)));) *--c = '\0';
+    char *comma = strstr(a, ", ");
+    if (comma && !strchr(comma + 2, ',')) {
+        char given[200];
+        snprintf(given, sizeof given, "%s %.*s", comma + 2, (int)(comma - a), a);
+        snprintf(a, 200, "%s", given);
+    }
+}
+
+static bool split(const char *url, const char *part, int parts, bool say);
+/* The catalogue on the card, fresh enough: made from the mirror's when it is missing or a month old, and only
+ * when asked to (the first pass of a search shows what is kept and asks nothing). */
+static bool catalog_ready(bool may_fetch)
+{
+    struct stat st;
+    bool have = !stat(CATALOG, &st) && st.st_size > 0;
+    if (have && time(nullptr) - st.st_mtime < CATALOG_AGE) return true;
+    if (!may_fetch) return have;
+    /* The mirror sends each connection some 18 KB/s: eight at once, quietly, as a search waits on it once. */
+    const char *url = "https://gutenberg.pglaf.org/cache/epub/feeds/pg_catalog.csv.gz";
+    size_t got = 0;
+    uint8_t *gz = nullptr;
+    if (split(url, CATALOG ".gz", 8, false)) {
+        int fd = open(CATALOG ".gz", O_RDONLY | O_CLOEXEC);
+        struct stat z;
+        if (fd >= 0 && !fstat(fd, &z) && z.st_size > 0 && (gz = malloc((size_t)z.st_size)) && read(fd, gz, (size_t)z.st_size) == z.st_size) got = (size_t)z.st_size;
+        else free(gz), gz = nullptr;
+        if (fd >= 0) close(fd);
+        (void)unlink(CATALOG ".gz");
+    }
+    if (!gz) gz = (uint8_t *)fetch(url, 16 << 20, &got);
+    size_t at = 10; /* the gzip wrapper: its header, then the deflated catalogue */
+    if (gz && got > 18 && gz[0] == 0x1f && gz[1] == 0x8b) {
+        if (gz[3] & 4) at += 2 + (size_t)(gz[10] | gz[11] << 8);
+        for (int flag = 8; flag <= 16; flag <<= 1) if (gz[3] & flag) while (at < got && gz[at++]) {}
+        if (gz[3] & 2) at += 2;
+    }
+    int length = 0;
+    char *csv = gz && at < got && got - at < INT_MAX ? stbi_zlib_decode_noheader_malloc((const char *)gz + at, (int)(got - at), &length) : nullptr;
+    free(gz);
+    if (!csv) return have;
+    size_t cap = (size_t)length / 2 + 64, used = 0;
+    char *out = malloc(cap);
+    const char *p = csv, *end = csv + length;
+    for (p = memchr(p, '\n', (size_t)(end - p)); out && p && ++p < end;) { /* the header row first */
+        char number[16], type[16], issued[16], title[400], language[64], author[200];
+        const char *f = csv_field(p, end, number, sizeof number);
+        f = f ? csv_field(f, end, type, sizeof type) : nullptr;
+        f = f ? csv_field(f, end, issued, sizeof issued) : nullptr;
+        f = f ? csv_field(f, end, title, sizeof title) : nullptr;
+        f = f ? csv_field(f, end, language, sizeof language) : nullptr;
+        if (f) (void)csv_field(f, end, author, sizeof author);
+        else *author = '\0';
+        if (f && !strcmp(type, "Text") && atoi(number) > 0) {
+            title[strcspn(title, ";\r\n")] = '\0'; /* "Moby Dick; Or, The Whale" is Moby Dick */
+            for (char *c = title; *c; ++c) if (*c == '\t') *c = ' ';
+            catalog_author(author);
+            int n = snprintf(out + used, cap - used, "%s\t%s\t%s\n", number, title, author);
+            if (n > 0 && (size_t)n < cap - used) used += (size_t)n;
+        }
+        /* the next row: past this one's last field, quotes and all */
+        bool quoted = false;
+        while (p < end && (quoted || *p != '\n')) { if (*p == '"') quoted = !quoted; ++p; }
+    }
+    free(csv);
+    if (out && used > 1000) out[used] = '\0', (void)mkdir("/mnt/us/ereaderos/cache", 0755), put(CATALOG, out);
+    free(out);
+    return used > 1000 || have;
+}
+
+/* Whether every word of the query begins a word of the text, letters in either case ("emma" is not in
+ * "Dilemma"). */
+static bool has_words(const char *text, size_t length, char words[][48], int count)
+{
+    for (int w = 0; w < count; ++w) {
+        size_t n = strlen(words[w]);
+        bool found = false;
+        for (size_t i = 0; !found && i + n <= length; ++i) found = (!i || !isalnum((unsigned char)text[i - 1])) && !strncasecmp(text + i, words[w], n);
+        if (!found) return false;
+    }
+    return true;
+}
+
+/* A page of Gutenberg's books for a query, from the catalogue on the card: a title that is the query first,
+ * then every book with each word in its title or author, the oldest number first, which is the classic's
+ * (Dickens: A Christmas Carol, 46; A Tale of Two Cities, 98). */
+struct match { int rank, number; const char *line; };
+static int by_rank(const void *a, const void *b)
+{
+    const struct match *x = a, *y = b;
+    return x->rank != y->rank ? x->rank - y->rank : x->number - y->number;
+}
+static bool catalog_search(const char *query, int number, char *out, size_t size, bool may_fetch)
+{
+    if (!catalog_ready(may_fetch)) return false;
+    int fd = open(CATALOG, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    char *all = fd >= 0 && !fstat(fd, &st) && st.st_size > 0 ? mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+    if (fd >= 0) close(fd);
+    if (all == MAP_FAILED) return false;
+    char words[8][48];
+    int count = 0;
+    for (const char *q = query; *q && count < 8;) {
+        q += strspn(q, " ");
+        size_t n = strcspn(q, " ");
+        if (n) snprintf(words[count++], 48, "%.*s", (int)(n < 47 ? n : 47), q);
+        q += n;
+    }
+    size_t kept_n = 0, cap = 256;
+    struct match *found = malloc(cap * sizeof *found);
+    for (const char *l = all, *end = all + st.st_size; found && count && l < end;) {
+        const char *nl = memchr(l, '\n', (size_t)(end - l)), *stop = nl ? nl : end;
+        const char *t = memchr(l, '\t', (size_t)(stop - l)), *a = t ? memchr(t + 1, '\t', (size_t)(stop - t - 1)) : nullptr;
+        if (a && has_words(t + 1, (size_t)(stop - t - 1), words, count)) {
+            int rank = (size_t)(a - t - 1) == strlen(query) && !strncasecmp(t + 1, query, strlen(query)) ? 0 : 1;
+            if (kept_n == cap) { struct match *more = realloc(found, (cap *= 2) * sizeof *found); if (!more) break; found = more; }
+            found[kept_n++] = (struct match){ rank, atoi(l), l };
+        }
+        l = stop + 1;
+    }
+    if (found) qsort(found, kept_n, sizeof *found, by_rank);
+    size_t used = 2, first = (size_t)(number - 1) * 32;
+    for (size_t i = first; found && i < kept_n && i < first + 32; ++i) {
+        const char *l = found[i].line, *stop = strchr(l, '\n');
+        char row[700], id[24], jpg[160];
+        snprintf(row, sizeof row, "%.*s", (int)((stop ? stop : l + strlen(l)) - l), l);
+        char *title = strchr(row, '\t'), *author = title ? strchr(title + 1, '\t') : nullptr;
+        if (!author) continue;
+        *title++ = '\0', *author++ = '\0';
+        snprintf(id, sizeof id, "pg:%d", found[i].number);
+        snprintf(jpg, sizeof jpg, GUTENBERG "%d/pg%d.cover.medium.jpg", found[i].number, found[i].number);
+        line(out, size, &used, id, title, author, 1u << EREADEROS_EPUB | 1u << EREADEROS_MOBI, jpg);
+    }
+    out[0] = found && kept_n > first + 32 ? '+' : '-', out[1] = '\n';
+    free(found);
+    munmap(all, (size_t)st.st_size);
+    return true;
+}
+
 /* A source's page of books through the record. The first pass takes only what is kept, however old, so a
  * shelf seen before shows at once; the second takes it while fresh and asks the source only when it is
  * old, keeping the kept copy when the source fails. */
@@ -605,8 +775,18 @@ static bool take(const char *url, int number, void (*read)(char *, int, char *, 
      * never read as if it were (its AZW3 would read as MOBI, its text as nothing). */
     char key[640];
     snprintf(key, sizeof key, "formats 3 %s", url);
-    char *copy = kept(key, &n, &age, version), *use = copy;
-    if (pass == 0) {
+    static char local[SHOWN * 700];
+    bool catalog = !strncmp(url, "catalog ", 8); /* Gutenberg's search, on the card: the first pass only if it is kept */
+    char *copy = catalog ? nullptr : kept(key, &n, &age, version), *use = copy;
+    static bool came_late; /* not on the card for the first pass: what the second finds is new */
+    if (catalog) {
+        if (!catalog_search(url + 8, number, local, sizeof local, pass == 1)) {
+            if (pass == 0) { missing = came_late = true; return false; }
+            snprintf(unreached, sizeof unreached, "Project Gutenberg");
+            return false;
+        }
+        use = local, news |= pass == 1 && came_late;
+    } else if (pass == 0) {
         if (!copy) { missing = true; return false; }
         old |= age >= FRESH_LIST;
     } else if (!copy || age >= FRESH_LIST) {
@@ -726,7 +906,7 @@ static int search(const char *words, int number)
     state("searching");
     char se[512], pg[512];
     snprintf(se, sizeof se, SITE "/ebooks?query=%s&per-page=%d&page=%d", query, RESULTS, number);
-    snprintf(pg, sizeof pg, GUTENDEX "?search=%s&page=%d", query, number);
+    snprintf(pg, sizeof pg, "catalog %s", words); /* searched on the card, its catalogue */
     const char *urls[2];
     void (*readers[2])(char *, int, char *, size_t);
     size_t n = 0;
@@ -826,15 +1006,17 @@ static void name_it(const char *path, const char *title, const char *author)
     if (!mkdir(dir, 0755) || errno == EEXIST) (void)ereaderos_write_file(file, text);
 }
 
-/* A book in four parts at once, each on its own connection and all of one version (its strong ETag: the
- * first part must carry it, the rest ask for it by If-Range and must come as parts). Gutenberg's mirror
+/* A file in parts at once (a book in four, up to eight), each on its own connection and all of one version
+ * (its strong ETag: the first part must carry it, the rest ask for it by If-Range and must come as parts);
+ * say: its progress is the state Home shows. Gutenberg's mirror
  * sends each connection about 35 KB/s, so four take well under half the time (Moby Dick, 700 KB: 30.2 s to
  * 12.4 s). False leaves no part behind; the one-connection way then begins from nothing. */
-static bool split(const char *url, const char *part)
+static bool split(const char *url, const char *part, int parts, bool say)
 {
     char aside[700]; /* built here and joined to the part only whole: a stopped split leaves nothing that could pass for a book */
     snprintf(aside, sizeof aside, "%s.split", part);
-    enum { PARTS = 4 };
+    enum { PARTS = 8 }; /* at most */
+    parts = parts < 1 ? 1 : parts > PARTS ? PARTS : parts;
     struct ereaderos_http h;
     /* From its second byte: a part's answer names the size and the version (nginx's "past the end" names no
      * version); the connection closes before more than a buffer comes. */
@@ -847,8 +1029,8 @@ static bool split(const char *url, const char *part)
     long long *done = fd >= 0 ? mmap(nullptr, sizeof *done * PARTS, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
     bool ok = done != MAP_FAILED && !ftruncate(fd, (off_t)total);
     pid_t kids[PARTS] = { 0 }, worker = getpid();
-    for (int k = 0; ok && k < PARTS; ++k) {
-        long long from = total * k / PARTS, end = total * (k + 1) / PARTS;
+    for (int k = 0; ok && k < parts; ++k) {
+        long long from = total * k / parts, end = total * (k + 1) / parts;
         if ((kids[k] = fork()) < 0) { ok = false; break; }
         if (kids[k]) continue;
         (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
@@ -864,17 +1046,17 @@ static bool split(const char *url, const char *part)
         ereaderos_http_close(&c);
         _exit(0);
     }
-    for (int left = ok ? PARTS : 0; left;) { /* the parts as they come, as one count */
+    for (int left = ok ? parts : 0; left;) { /* the parts as they come, as one count */
         int how;
         pid_t kid = waitpid(-1, &how, WNOHANG);
         if (kid > 0) { --left, ok &= WIFEXITED(how) && !WEXITSTATUS(how); continue; }
         if (kid < 0) { ok = false; break; }
         long long got = 0;
-        for (int k = 0; k < PARTS; ++k) got += done[k];
-        state("%lld %lld", got, total);
+        for (int k = 0; k < parts; ++k) got += done[k];
+        if (say) state("%lld %lld", got, total);
         (void)usleep(250000);
     }
-    for (int k = 0; !ok && k < PARTS; ++k) if (kids[k] > 0) (void)kill(kids[k], SIGTERM), (void)waitpid(kids[k], nullptr, 0);
+    for (int k = 0; !ok && k < parts; ++k) if (kids[k] > 0) (void)kill(kids[k], SIGTERM), (void)waitpid(kids[k], nullptr, 0);
     ok = ok && !fsync(fd);
     if (fd >= 0) close(fd);
     if (done != MAP_FAILED) munmap(done, sizeof *done * PARTS);
@@ -937,7 +1119,7 @@ static int get(const char *id, const char *title, const char *author, int format
     bool rest = false; /* a pause only after a try that failed, never before a part that follows a good one */
     /* Gutenberg's mirror, for a book not begun: four parts at once. */
     struct stat begun;
-    bool parts = gutenberg_id && !strncmp(url, GUTENBERG, strlen(GUTENBERG)) && stat(part, &begun) && ((void)unlink(tag_file), split(url, part));
+    bool parts = gutenberg_id && !strncmp(url, GUTENBERG, strlen(GUTENBERG)) && stat(part, &begun) && ((void)unlink(tag_file), split(url, part, 4, true));
     const char *why = "it did not come";
     bool move = false; /* on to the next place: only after a sure miss or a try that brought nothing */
     for (int attempt = 0, turns = 0, at = 0; attempt < 5; ++attempt) {
@@ -1166,7 +1348,7 @@ static int dictionary(const char *id)
     (void)mkdir("/mnt/us/koreader/data", 0755), (void)mkdir(EREADEROS_DICTS, 0755);
     state("0 0");
     const char *url = ereaderos_dictionaries[i].url;
-    bool ok = split(url, part);
+    bool ok = split(url, part, 4, true);
     for (int attempt = 0; !ok && attempt < 3; ++attempt) { /* one connection, from the start each time */
         if (attempt) sleep(2u << attempt);
         struct ereaderos_http h;
