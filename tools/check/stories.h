@@ -51,6 +51,14 @@ static size_t stories(void)
         see("Standard Ebooks"); see("Reading time"); see("5 h 12 min"); see("77,898"); see("English"); see("More about this book");
         tap("More about this book"); see("About this book"); swipe(900, 700, 150, 700); see("Details"); see("Fairly difficult"); see("12 May 2015"); see("Horror, Science fiction");
         tap("Book"); see("Add to library"); tap("More by Mary Shelley"); see("“Mary Shelley”"); }
+    STORY("a new kindle finds books on standard ebooks, and gutenberg waits to be turned on") { ++n; /* the config without either switch */
+        char was[2048] = "", kept_lines[2048];
+        size_t k = 0;
+        (void)ereaderos_read_file(EREADEROS_CONFIG, was, sizeof was);
+        for (const char *l = was; *l; l += strcspn(l, "\n") + (l[strcspn(l, "\n")] != 0))
+            if (strncmp(l, "discover_", 9)) k += (size_t)snprintf(kept_lines + k, sizeof kept_lines - k, "%.*s\n", (int)strcspn(l, "\n"), l);
+        disk_put(EREADEROS_CONFIG, kept_lines, k, 0), load();
+        go(APPS); tap("Discover"); tap("Popular"); gone("Most read"); see("Adventure"); }
     STORY("each source can be turned off, and discover shows only what is on") { ++n; go(SETTINGS); tap("Discover"); see("Standard Ebooks"); see("Project Gutenberg");
         tap("Project Gutenberg"); tap("Settings"); go(APPS); tap("Discover"); tap("Popular"); gone("Most read"); see("Adventure"); tap("Discover"); tap("Apps");
         go(SETTINGS); tap("Discover"); tap("Standard Ebooks"); tap("Settings"); go(APPS); tap("Discover"); see("Every source is off. Turn one on in Settings, under Discover."); }

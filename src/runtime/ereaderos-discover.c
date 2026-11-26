@@ -919,11 +919,12 @@ static void escaped(const char *words, char *out, size_t size)
             ? snprintf(out + n, 4, "%c", *w) : snprintf(out + n, 4, "%%%02X", *w));
 }
 
-/* Whether the owner keeps a source on, in Settings: on until turned off. */
+/* Whether the owner keeps a source on, in Settings: Standard Ebooks on until turned off, Gutenberg off until
+ * turned on. */
 static bool on(const char *key)
 {
     char value[8];
-    return ereaderos_config_get(key, value, sizeof value) || atoi(value);
+    return ereaderos_config_get(key, value, sizeof value) ? !strcmp(key, "discover_standard") : atoi(value);
 }
 
 /* A search asks the sources that are on, Standard Ebooks first: its editions lead, a book both have shows once. */
