@@ -239,8 +239,8 @@ fn step(k: &Kit, n: &str, title: &str, note: &str, done: bool, busy: Option<f32>
     let dot = el().size(14.0, 14.0).radius(7.0).border(2.0, ink).fill(if done { ink } else { k.c.bg_base });
     let mut words = col().grow(1.0).shrink().gap(6.0)
         .child(text(format!("{n}  {title}")).font(STRONG).color(ink))
-        .child(text(note.to_owned()).font(BODY).color(soft).w_full());
-    if let Some(v) = busy { words = words.child(Progress::new(Some(v)).show_value().build(k)); }
+        .child(text(note.to_owned()).font(BODY).color(soft).w_full().wrap());
+    if let Some(v) = busy { words = words.child(Progress::new(Some(v)).build(k)); }
     row().w_full().gap(16.0).py(14.0).border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
         .child(col().pt(5.0).child(dot))
         .child(words)
@@ -265,12 +265,15 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let copied = matches!(s.work, Work::Copied | Work::Ejected) || running;
     let (copy_note, busy) = match &s.work {
         Work::Idle if running => ("Nothing to copy.".to_owned(), None),
+        Work::Idle if described.is_some() => ("Nothing to copy until ereaderOS runs on this Kindle.".to_owned(), None),
         Work::Idle => ("The installer copies one folder to the Kindle and checks every file.".to_owned(), None),
-        Work::Busy(what, v) => (format!("{what}…"), *v),
+        Work::Busy(what, Some(v)) => (format!("{what}… {:.0}%", v * 100.0), Some(*v)),
+        Work::Busy(what, None) => (format!("{what}…"), None),
         Work::Copied | Work::Ejected => ("Copied and checked.".to_owned(), None),
         Work::Failed(why) => (why.clone(), None),
     };
     let finish = if running { "Done. Send books with LocalSend.".to_owned() }
+        else if described.is_some() { "Copy the description, then share it as the guide to adding a Kindle says.".to_owned() }
         else if s.work == Work::Ejected { "Unplug the Kindle. Open KUAL, choose ereaderOS, then Install ereaderOS. This window says when it runs.".to_owned() }
         else { "On the Kindle: KUAL, then ereaderOS, then Install ereaderOS.".to_owned() };
 
