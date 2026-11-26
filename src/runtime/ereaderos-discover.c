@@ -415,12 +415,14 @@ static bool epub_cover(const char *opf, const char *dir, char *out, size_t size)
         const char *end = strchr(m, '>');
         if (end && attribute(m + 1, end, "name", value, sizeof value) && !strcmp(value, "cover") && attribute(m + 1, end, "content", id, sizeof id)) break;
     }
-    for (const char *t = opf; !*href && (t = tag_named(t, "<item")); ++t) {
-        const char *end = strchr(t, '>');
-        if (!end) break;
-        bool marked = attribute(t + 1, end, "properties", value, sizeof value) && strstr(value, "cover-image");
-        if ((marked || (*id && attribute(t + 1, end, "id", value, sizeof value) && !strcmp(value, id))) && !attribute(t + 1, end, "href", href, sizeof href)) *href = '\0';
-    }
+    for (int pass = 0; pass < 2 && !*href; ++pass) /* the item marked cover-image first, wherever it is; then the meta's */
+        for (const char *t = opf; !*href && (t = tag_named(t, "<item")); ++t) {
+            const char *end = strchr(t, '>');
+            if (!end) break;
+            bool wanted = pass == 0 ? attribute(t + 1, end, "properties", value, sizeof value) && strstr(value, "cover-image")
+                                    : *id && attribute(t + 1, end, "id", value, sizeof value) && !strcmp(value, id);
+            if (wanted && !attribute(t + 1, end, "href", href, sizeof href)) *href = '\0';
+        }
     if (!*href) return false;
     size_t n = (size_t)snprintf(out, size, "%s%s", dir, href);
     char *w = out;
