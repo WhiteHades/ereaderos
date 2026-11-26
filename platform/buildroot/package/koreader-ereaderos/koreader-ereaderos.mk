@@ -32,7 +32,8 @@ endef
 # package's, so it builds again only when crengine/ changes.
 define KOREADER_EREADEROS_BUILD_CMDS
 	$(MAKE) -f $(KOREADER_EREADEROS_PKGDIR)/crengine/Makefile DL=$(KOREADER_EREADEROS_DL_DIR) \
-		W=$(BASE_DIR)/koreader-cre CROSS=$(TARGET_CROSS) HOSTCC="$(HOSTCC)" LIBS=$(@D)/koreader/libs
+		W=$(BASE_DIR)/koreader-cre CROSS=$(TARGET_CROSS) HOSTCC="$(HOSTCC)" LIBS=$(@D)/koreader/libs \
+		MEMO=$(BR2_EXTERNAL_EREADEROS_PATH)/../../src/runtime/ereaderos-crcmemo.h
 	install -m 0755 $(BASE_DIR)/koreader-cre/libkoreader-cre.so $(@D)/koreader/libs/libkoreader-cre.so
 endef
 

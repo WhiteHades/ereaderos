@@ -3,7 +3,7 @@
 # antiword, chmlib and md4c inside, linked to the libraries KOReader ships beside it,
 # with the compiler flags of koreader-base's Makefile.defs for kindlehf. The patches
 # in this directory apply on top, in order.
-#   make -f Makefile DL=downloads W=work CROSS=arm-kindlehf-linux-gnueabihf- LIBS=koreader/libs
+#   make -f Makefile DL=downloads W=work CROSS=arm-kindlehf-linux-gnueabihf- LIBS=koreader/libs MEMO=ereaderos-crcmemo.h
 HERE := $(dir $(lastword $(MAKEFILE_LIST)))
 include $(HERE)sources.mk
 B := $(W)/base
@@ -74,7 +74,7 @@ $(B)/cre.cpp: $(W)/.ready ;
 # The sources, unpacked from the pinned downloads; KOReader's lunasvg patches (its
 # extended API is in the header crengine uses), the configured headers as koreader-base's
 # CMake writes them for kindlehf, and then the ereaderOS patches.
-$(W)/.ready: $(HERE)sources.mk $(HERE)Makefile $(wildcard $(HERE)*.patch)
+$(W)/.ready: $(HERE)sources.mk $(HERE)Makefile $(wildcard $(HERE)*.patch) $(MEMO)
 	rm -rf $(W) && mkdir -p $(W)/gen
 	$(foreach s,$(CRE_SOURCES),mkdir -p $(W)/$(firstword $(subst =, ,$(s))) && \
 		tar -xf $(DL)/$(notdir $(lastword $(subst =, ,$(s)))) --strip-components=1 -C $(W)/$(firstword $(subst =, ,$(s))) &&) true
@@ -87,5 +87,6 @@ $(W)/.ready: $(HERE)sources.mk $(HERE)Makefile $(wildcard $(HERE)*.patch)
 		-e 's/@FRIBIDI_INTERFACE_VERSION@/4/g; /@FRIBIDI_MSVC_BUILD_PLACEHOLDER@/d' $(W)/fribidi/lib/fribidi-config.h.in > $(W)/gen/fribidi-config.h
 	sed -e 's/#cmakedefine \(DISABLE_CLOEXEC\|_DEBUG\) *1//; s/#cmakedefine HAVE_OFF64_T *1/#define HAVE_OFF64_T 1/' \
 		$(B)/thirdparty/kpvcrlib/crsetup.h.cmake > $(W)/crsetup.h
+	cp $(MEMO) $(E)/crengine/include/crcmemo.h # the memo is ereaderOS's own, shared with Home's verification
 	$(foreach p,$(sort $(wildcard $(HERE)*.patch)),patch -s -p1 -d $(B) < $(p) &&) true
 	touch $@

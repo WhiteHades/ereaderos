@@ -65,6 +65,7 @@ rebuild=() changed=
 for pkg in brcmfmac-firmware-ereaderos fbink koreader-ereaderos jetbrains-mono-ereaderos ereaderos-runtime; do
     sources=$root/platform/buildroot/package/$pkg
     [ "$pkg" = ereaderos-runtime ] && sources="$sources $root/src/runtime"
+    [ "$pkg" = koreader-ereaderos ] && sources="$sources $root/src/runtime/ereaderos-crcmemo.h" # crengine's memo is the runtime's
     key=$(find $sources -type f ! -name ereaderos ! -name '*.so' ! -name '*.o' | sort | xargs sha256sum | sha256sum | cut -c1-16)
     # Each package builds on the ones before it: the runtime links FBInk, and
     # the fonts install into KOReader, which replaces its whole tree.

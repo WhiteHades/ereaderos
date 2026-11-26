@@ -96,6 +96,7 @@ static void collections_write(const char *verb, const char *key, const char *fil
 
 /* No app stays warm on the page. */
 void ereaderos_warm_end(void) {}
+void ereaderos_memo_verify(const char *dir) { (void)dir; }
 int ereaderos_touch_open(int flags) { (void)flags; return -1; }
 int ereaderos_app_open(char *const argv[], const char *file) { (void)file; return ereaderos_app_run(argv); }
 
