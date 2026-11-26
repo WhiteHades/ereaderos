@@ -6,7 +6,8 @@
       "items": [
         { "name": "Install ereaderOS", "priority": 1, "action": "bin/install.sh", "exitmenu": true },
         { "name": "Start ereaderOS", "priority": 2, "action": "bin/start.sh", "exitmenu": true },
-        { "name": "Remove ereaderOS", "priority": 3, "action": "bin/remove.sh", "exitmenu": true }
+        { "name": "Remove ereaderOS", "priority": 3, "action": "bin/remove.sh", "exitmenu": true },
+        { "name": "Describe this Kindle", "priority": 4, "action": "bin/describe.sh", "exitmenu": true }
       ]
     }
   ]

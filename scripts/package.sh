@@ -10,6 +10,7 @@ work=$root/.tmp/package-$slot
 out=$root/build/kindle-paperwhite-4/package
 rm -rf "$work" && mkdir -p "$work" "$out"
 cp -r "$root/src/install/extensions" "$work/"
+cp "$root/src/runtime/ereaderos-probe" "$work/extensions/ereaderos/bin/probe.sh" # one probe, for KUAL and ereaderosctl
 p=$work/extensions/ereaderos/payload
 mkdir -p "$p/boot"
 cp "$rel"/system-* "$rel/uboot.env" "$rel/ereaderosctl" "$root/src/install/defaults.env" "$p/"

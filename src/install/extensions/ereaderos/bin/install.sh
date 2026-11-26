@@ -10,7 +10,8 @@ say "1 of 6  Checking this Kindle"
 code=$(cut -c4-6 /proc/usid 2>/dev/null)
 case "$code" in
     0PP|0T1|0T2|0T3|0T4|0T5|0T6|0T7|0TJ|0TK|0TL|0TM|0TN|102|103|16Q|16R|16S|16T|16U|16V) ;;
-    *) stop "this is not a Kindle Paperwhite 4 (10th generation)." ;;
+    *) sh "$ext/bin/probe.sh" > /mnt/us/ereaderos-this-kindle.txt 2>/dev/null
+       stop "this Kindle is not supported yet. Its description is in ereaderos-this-kindle.txt: the installer on a computer can share it." ;;
 esac
 [ -e /proc/device-tree/wifi_brcm/wan_module ] && stop "the 4G model is not supported yet."
 command -v idme >/dev/null || stop "this Kindle software has no idme tool."

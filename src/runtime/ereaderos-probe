@@ -1,0 +1,66 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Describes the e-reader it runs on as an ereaderOS device entry, from what its kernel
+# exposes: hardware names only, never a serial number, an address or a key. Runs on the
+# Kindle software (KUAL: ereaderOS, Describe this Kindle) and on ereaderOS
+# (ereaderosctl probe); one script for both. The entry is a draft that a maintainer
+# checks on the device; docs: site/src/content/docs/contribute/add-a-device.md
+dt=/proc/device-tree
+[ -d "$dt" ] || dt=/sys/firmware/devicetree/base
+
+# The first line of a file, printable characters only.
+first() { [ -r "$1" ] && tr '\000\r\t' '\n\n ' < "$1" | sed -n 's/[^ -~]//g; /./{p;q;}'; }
+# Every input device's name, one per line.
+inputs() { for f in /sys/class/input/event*/device/name; do first "$f"; done; }
+# The first input device whose name matches, case-blind.
+input() { inputs | grep -i -m 1 -E "$1"; }
+
+compatible=$(first "$dt/compatible")
+model=$(first "$dt/model")
+panel=$(first /sys/class/graphics/fb0/name)
+size=$(first /sys/class/graphics/fb0/virtual_size)
+touch=$(input 'touch|goodix|cyttsp|zforce|elan|wacom|ft5|gt9')
+power=$(input 'power|onkey|pwrkey|key')
+cover=$(input 'hall|cover|lid')
+light=$(ls -d /sys/class/backlight/*/brightness 2>/dev/null | head -n 1)
+max=$( [ -n "$light" ] && first "$(dirname "$light")/max_brightness")
+battery=
+for s in /sys/class/power_supply/*; do [ "$(first "$s/type")" = Battery ] && battery=$s/ && break; done
+# The clock that keeps time while the device is off: a PMIC's, not the SoC's own (snvs).
+rtcs=$(for f in /sys/class/rtc/rtc*/name; do first "$f"; done)
+rtc=$(echo "$rtcs" | grep -v -m 1 snvs || echo "$rtcs" | head -n 1)
+udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+# Wi-Fi: the module that drives the radio, and the host controller it sits on, by
+# following the network device down the bus to the first platform device.
+module=$(basename "$(readlink -f /sys/class/net/wlan0/device/driver/module 2>/dev/null)" 2>/dev/null)
+host= driver=
+path=$(readlink -f /sys/class/net/wlan0/device 2>/dev/null)
+while [ -n "$path" ] && [ "$path" != / ]; do
+    case $(readlink -f "$path/subsystem" 2>/dev/null) in */platform)
+        host=$(basename "$path") driver=$(readlink -f "$path/driver" 2>/dev/null); break ;;
+    esac
+    path=$(dirname "$path")
+done
+[ -n "$driver" ] && driver=/sys/bus/platform/drivers/$(basename "$driver")/
+# Without the vendor's day levels, 25 even steps of the light's own range.
+levels=$(awk -v m="${max:-0}" 'BEGIN { for (i = 0; i <= 24; ++i) printf "%s%d", i ? ", " : "", m * i / 24 }')
+
+echo "ereaderOS device description: hardware names only, no serial numbers or addresses."
+echo "Share it to add this e-reader: ereaderos.org/contribute/add-a-device/"
+echo
+code=$(cut -c4-6 /proc/usid 2>/dev/null) # the model's code, not the serial number around it
+[ -n "$code" ] && echo "model code: $code"
+echo "kernel: $(uname -r)"
+echo "screen: $panel, framebuffer $size"
+echo "clocks: $(echo "$rtcs" | paste -s -d ',' - | sed 's/,/, /g')"
+echo "input devices: $(inputs | paste -s -d ',' - | sed 's/,/, /g')"
+echo "i2c devices: $(for f in /sys/bus/i2c/devices/*/name; do first "$f"; done | sort -u | paste -s -d ',' - | sed 's/,/, /g')"
+echo
+echo "/* Draft for devices[] in src/runtime/ereaderos-device.c; checked on the device before it ships. */"
+echo "{"
+echo "    .compatible = \"$compatible\", .name = \"$model\","
+echo "    .panel = \"$panel\", .touch = \"$touch\", .touch_irq = \"\", .power_key = \"$power\", .cover = \"$cover\","
+echo "    .light = \"$light\", .battery = \"$battery\","
+echo "    .rtc = \"$rtc\", .udc = \"$udc\", .wifi_driver = \"$driver\", .wifi_host = \"$host\", .wifi_module = \"$module\","
+echo "    .levels = { $levels },"
+echo "},"
