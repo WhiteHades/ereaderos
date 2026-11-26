@@ -117,5 +117,10 @@ int main(int argc, char ** argv)
     m.crc = 0;
     assert(crc_memo_find(dir, &m) && m.crc == 0x1234 && crc_memo_find(dir, &last));
 
+    // A file written in this boot is forgotten by name, and only it.
+    crc_memo_forget(dir, book);
+    m = identity(book);
+    assert(!crc_memo_find(dir, &m) && crc_memo_find(dir, &last));
+
     return 0;
 }
