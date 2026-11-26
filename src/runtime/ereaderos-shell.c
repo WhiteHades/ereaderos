@@ -96,7 +96,7 @@ enum kind : uint8_t { FOLDER, BOOK, OTHER };
 enum shelf : uint8_t { ALL, READING, NEW, FINISHED, NOTED, COLLECTION };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
 enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE, SOURCES_PAGE, CHOICE_PAGE };
-enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
+enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION, ASK_RESTORE, ASK_RESET, ASK_ERASE };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER, PICK_ORDER, PICK_ZONE, SETUP };
 struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
@@ -1953,7 +1953,8 @@ enum act : uint8_t {
     WIFI_OPEN, LOCALSEND_OPEN, SOURCES_OPEN, UPDATE_OPEN, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN, ZONE,
     TEXT_SIZE, NIGHT_MODE, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, BOOK_SPOT, LIBRARY_VIEW, /* choices among names */
     PICK, NIGHT_FROM, NIGHT_TO, /* a name picked; then steps, one back or on */
-    NETWORK, WIFI_SCAN, SLEEP_NOW_ACT, TERMINAL, REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, RESET_ORDER, /* commands */
+    NETWORK, WIFI_SCAN, SLEEP_NOW_ACT, TERMINAL, REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, RESET_ORDER,
+    BACKUP, RESTORE, RESET_SETTINGS, ERASE_ALL, /* commands */
     WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, SOURCE_STANDARD, SOURCE_GUTENBERG, /* switches, from Wi-Fi's on */
 };
 struct entry { const char *name, *icon; enum act act; uint8_t arg; char value[48]; };
@@ -2063,6 +2064,39 @@ static bool update_file(void)
         if (d) closedir(d);
     }
     return *update.file;
+}
+
+/* ---- The owner's own: settings kept aside here, and put back, made new or everything erased by the daemon,
+ * which stops every app first (an open reader would write its settings back) and restarts after. ---- */
+static bool copy_whole(const char *from, const char *to) /* a missing file is nothing to copy; a copy is whole or not there */
+{
+    int in = open(from, O_RDONLY | O_CLOEXEC);
+    if (in < 0) return errno == ENOENT;
+    char fresh[512], buffer[65536];
+    snprintf(fresh, sizeof fresh, "%s.new", to);
+    int out = open(fresh, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    bool ok = out >= 0;
+    for (ssize_t n; ok && (n = read(in, buffer, sizeof buffer)) != 0;) ok = n > 0 && write(out, buffer, (size_t)n) == n;
+    ok = ok && !fsync(out);
+    close(in);
+    if (out >= 0) close(out);
+    if (!ok || rename(fresh, to)) { (void)unlink(fresh); return false; }
+    return true;
+}
+static bool settings_backup(void)
+{
+    char to[128];
+    bool ok = !mkdir(EREADEROS_KEPT_SETTINGS, 0755) || errno == EEXIST;
+    for (size_t i = 0; ok && i < EREADEROS_SETTINGS_FILES; ++i) ereaderos_kept_setting(i, to), ok = copy_whole(ereaderos_settings_files[i], to);
+    return ok;
+}
+static bool settings_kept(char when[24]) /* the day the settings were kept aside, or false */
+{
+    struct stat st;
+    if (stat(EREADEROS_KEPT_SETTINGS "/config", &st)) return false;
+    struct tm tm;
+    if (when) localtime_r(&st.st_mtime, &tm), strftime(when, 24, "Saved %d %b", &tm);
+    return true;
 }
 
 static size_t settings_entries(struct entry e[18])
@@ -2212,6 +2246,12 @@ static size_t settings_entries(struct entry e[18])
         ROW_OF("Restart", RESTART);
         ROW_OF("Power off", POWER_OFF);
         ROW_OF("Return to Kindle software", KINDLE_SOFTWARE);
+        ROW_OF("Your data", SECTION);
+        ROW_OF("Back up settings", BACKUP);
+        if (!settings_kept(e[n - 1].value)) *e[n - 1].value = '\0';
+        if (settings_kept(nullptr)) ROW_OF("Restore settings", RESTORE);
+        ROW_OF("Reset settings", RESET_SETTINGS);
+        ROW_OF("Erase everything", ERASE_ALL);
         break;
     case STATUS_PAGE: {
         struct sysinfo si;
@@ -2596,11 +2636,15 @@ static void draw_panel(void)
 static void draw_dialog(void)
 {
     static const char *const titles[] = { "", "Restart ereaderOS?", "Power off?", "Delete this book?", "Forget this network?",
-                                          "Receive books?", "Return to Kindle software?", "Delete this collection?" },
+                                          "Receive books?", "Return to Kindle software?", "Delete this collection?",
+                                          "Restore settings?", "Reset settings?", "Erase everything?" },
         *const notes[] = { "", "Your reading position is saved.", "Press the power button to turn it on again.",
                            "Its notes, highlights and reading position go with it.", "You will need its password to join it again.",
-                           receive_note, "ereaderOS stays installed. Open KUAL to come back.", "Its books stay in the library." },
-        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept", "Return", "Delete" };
+                           receive_note, "ereaderOS stays installed. Open KUAL to come back.", "Its books stay in the library.",
+                           "The saved settings replace the ones in use, then ereaderOS restarts.",
+                           "Books, notes and reading positions stay. Then ereaderOS restarts.",
+                           "Every book, note, setting and app goes. ereaderOS itself stays." },
+        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept", "Return", "Delete", "Restore", "Reset", "Erase" };
     ui_round(DIALOG, CARD_RADIUS, 0x88);
     ui_round((struct ui_box){ DIALOG.x + 2, DIALOG.y + 2, DIALOG.w - 4, DIALOG.h - 4 }, CARD_RADIUS - 2, 255);
     ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 40, DIALOG.w - 80, 64 }, titles[dialog], sz.title, UI_BOLD, UI_CENTER, 0, 1);
@@ -2792,6 +2836,7 @@ static void open_book(const struct item *it, const struct app *a) { open_path(at
 
 static int forget(const char *path, const struct stat *, int, struct FTW *) { return remove(path); }
 
+
 /* Deletes the book and what KOReader keeps for it alone. Two books of one name in one
  * folder (Book.epub, Book.pdf) share Book.sdr: the folder, with the cover, goes with the last.
  * The book goes first: if it cannot, its place and notes stay with it, and false says so. */
@@ -2922,8 +2967,9 @@ static void on_dialog(struct ui_touch t)
             wifi_refresh();
         }
         else {
-            static const char *const requests[] = { [ASK_RESTART] = "reboot", [ASK_POWER_OFF] = "poweroff", [ASK_KINDLE] = "kindle-software" };
-            busy(dialog == ASK_POWER_OFF ? "Powering off…" : "Restarting…");
+            static const char *const requests[] = { [ASK_RESTART] = "reboot", [ASK_POWER_OFF] = "poweroff", [ASK_KINDLE] = "kindle-software",
+                                                    [ASK_RESTORE] = "settings restore", [ASK_RESET] = "settings reset", [ASK_ERASE] = "erase everything" };
+            busy(dialog == ASK_POWER_OFF ? "Powering off…" : dialog == ASK_ERASE ? "Erasing…" : "Restarting…");
             if (!ereaderos_request(requests[dialog], reply, sizeof reply) && strcmp(reply, "failed")) return;
         }
     } else if (!press_icon(t, CANCEL) && (t.gesture != UI_TAP || ui_inside(DIALOG, t.x, t.y))) return;
@@ -3962,6 +4008,10 @@ static void on_settings(struct ui_touch t)
             return;
         case REFRESH: draw(SCREEN); return;
         case RESTART: dialog = ASK_RESTART; break;
+        case BACKUP: busy(settings_backup() ? "Settings saved" : "Could not save settings"); draw(BELOW); return;
+        case RESTORE: dialog = ASK_RESTORE; break;
+        case RESET_SETTINGS: dialog = ASK_RESET; break;
+        case ERASE_ALL: dialog = ASK_ERASE; break;
         case POWER_OFF: dialog = ASK_POWER_OFF; break;
         case KINDLE_SOFTWARE: dialog = ASK_KINDLE; break;
         default: break;

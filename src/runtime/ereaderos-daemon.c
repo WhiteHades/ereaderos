@@ -6,6 +6,7 @@
 
 #include <dirent.h>
 #include <errno.h>
+#include <ftw.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <linux/watchdog.h>
@@ -495,12 +496,13 @@ static int battery_left(void)
     return b.percent <= BATTERY_EMPTY && b.millivolts > 3600 ? BATTERY_EMPTY + 1 : b.percent;
 }
 
-static void power_down(bool off);
+enum owner { KEEP_ALL, RESTORE_SETTINGS, RESET_SETTINGS, ERASE_ALL };
+static void power_down(bool off, enum owner how);
 static void battery_empty(void)
 {
     log_line("ereaderosd: battery empty");
     d.empty = true;
-    power_down(true);
+    power_down(true, KEEP_ALL);
 }
 
 /* The kernel reports every percent and every change of the charger. */
@@ -705,9 +707,40 @@ static void stop_ui(void)
     if (d.child[UI].pid) kill(-d.child[UI].pid, SIGTERM);
 }
 
+/* What the owner asked to change with every app stopped: settings put back from those kept aside, settings
+ * made new (books, notes, positions and collections stay), or all the owner put on the Kindle erased.
+ * ereaderOS's system (its slots in /mnt/us/.ereaderos) and KUAL (extensions) are never touched. */
+static int erase(const char *path, const struct stat *, int, struct FTW *walk) { if (walk->level) (void)remove(path); return 0; } /* all inside, on past one that stays */
+static bool copy_whole(const char *from, const char *to)
+{
+    int in = open(from, O_RDONLY | O_CLOEXEC);
+    if (in < 0) return false;
+    char fresh[160], buffer[65536];
+    snprintf(fresh, sizeof fresh, "%s.new", to);
+    int out = open(fresh, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    bool ok = out >= 0;
+    for (ssize_t n; ok && (n = read(in, buffer, sizeof buffer)) != 0;) ok = n > 0 && write(out, buffer, (size_t)n) == n;
+    ok = ok && !fsync(out);
+    close(in);
+    if (out >= 0) close(out);
+    if (!ok || rename(fresh, to)) { (void)unlink(fresh); return false; }
+    return true;
+}
+static void owner_change(enum owner how)
+{
+    char kept[128];
+    for (size_t i = 0; how == RESTORE_SETTINGS && i < EREADEROS_SETTINGS_FILES; ++i)
+        if (ereaderos_kept_setting(i, kept), !copy_whole(kept, ereaderos_settings_files[i])) (void)unlink(ereaderos_settings_files[i]); /* kept as it was: none */
+    for (size_t i = 0; how == RESET_SETTINGS && i + 1 < EREADEROS_SETTINGS_FILES; ++i) (void)unlink(ereaderos_settings_files[i]);
+    static const char *const owners[] = { "/mnt/us/documents", "/mnt/us/koreader", "/mnt/us/ereaderos", "/mnt/us/screensavers", "/mnt/us/apps",
+                                          "/mnt/us/.config", "/mnt/us/.local/share", "/mnt/us/.cache" };
+    for (size_t i = 0; how == ERASE_ALL && i < sizeof owners / sizeof *owners; ++i) (void)nftw(owners[i], erase, 16, FTW_DEPTH | FTW_PHYS);
+    if (how != KEEP_ALL) log_line("ereaderosd: owner's %s done", how == RESTORE_SETTINGS ? "restore" : how == RESET_SETTINGS ? "reset" : "erase");
+}
+
 /* Apps first, so their files are closed; then the user partition goes
  * read-only, which also marks the FAT volume clean for the next mount. */
-static void power_down(bool off)
+static void power_down(bool off, enum owner how)
 {
     d.stopping = true;
     ereaderos_warm_end();
@@ -724,6 +757,7 @@ static void power_down(bool off)
         while ((pid = waitpid(-1, NULL, WNOHANG)) > 0)
             for (int i = 0; i < CHILDREN; ++i) if (d.child[i].pid == pid) d.child[i].pid = 0;
     }
+    owner_change(how); /* every app has ended: none writes its settings back */
     if (off) (void)ereaderos_off_screen(d.empty);
     sync();
     if (mount(NULL, "/mnt/us", NULL, MS_REMOUNT | MS_RDONLY, NULL))
@@ -757,12 +791,18 @@ static void on_control(void)
         else if (!strcmp(request, "kindle-software")) {
             /* The Kindle software starts from now on; KUAL's Start ereaderOS comes back. */
             if (ereaderos_boot_env_update("bootcmd=run loadfailed\n", false)) snprintf(reply, sizeof reply, "failed");
-            else { (void)!write(client, "ok", 2); close(client); power_down(false); return; }
+            else { (void)!write(client, "ok", 2); close(client); power_down(false, KEEP_ALL); return; }
+        }
+        else if (!strcmp(request, "settings restore") || !strcmp(request, "settings reset") || !strcmp(request, "erase everything")) {
+            enum owner how = !strcmp(request, "erase everything") ? ERASE_ALL : !strcmp(request, "settings restore") ? RESTORE_SETTINGS : RESET_SETTINGS;
+            struct stat kept;
+            if (how == RESTORE_SETTINGS && stat(EREADEROS_KEPT_SETTINGS "/config", &kept)) snprintf(reply, sizeof reply, "failed");
+            else { (void)!write(client, "ok", 2); close(client); power_down(false, how); return; }
         }
         else if (!strcmp(request, "reboot") || !strcmp(request, "poweroff")) {
             (void)!write(client, "ok", 2);
             close(client);
-            power_down(request[0] == 'p');
+            power_down(request[0] == 'p', KEEP_ALL);
             return;
         } else snprintf(reply, sizeof reply, "unknown: %.200s", request);
     }
@@ -782,7 +822,7 @@ static void on_confirm(void)
     }
     if (++checks < 6) { arm(d.confirm, 10000, 0); return; }
     log_line("ereaderosd: trial boot unhealthy, returning to the previous system");
-    power_down(false);
+    power_down(false, KEEP_ALL);
 }
 
 int ereaderos_daemon_main(int argc, char **argv)
@@ -833,7 +873,7 @@ int ereaderos_daemon_main(int argc, char **argv)
     if (!ereaderos_boot_is_trial() && ereaderos_read_file(EREADEROS_INCOMPLETE, why, sizeof why) > 0 && strstr(why, "no panel") &&
         !ereaderos_boot_env_update("bootcmd=run loadfailed\n", false)) {
         log_line("ereaderosd: no panel; starting the Kindle software");
-        power_down(false);
+        power_down(false, KEEP_ALL);
     }
     char value[16];
     if (ereaderos_config_get("idle_minutes", value, sizeof value) == 0)

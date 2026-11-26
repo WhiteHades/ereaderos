@@ -62,6 +62,17 @@ static inline void ereaderos_book_name(char *out, size_t size, const char *title
     for (char *c = out; *c; ++c) if (strchr(":/\\?*\"<>|", *c)) *c = c[1] == ' ' || !c[1] ? ' ' : '-';
 }
 
+/* The owner's settings, as Settings keeps them aside in EREADEROS_KEPT_SETTINGS by their file names; the
+ * last, KOReader's collections, belongs to the library and survives a reset. */
+#define EREADEROS_KEPT_SETTINGS "/mnt/us/ereaderos/backup"
+static const char *const ereaderos_settings_files[] = { "/mnt/us/ereaderos/config", "/mnt/us/ereaderos/wifi.conf",
+    "/mnt/us/koreader/settings.reader.lua", "/mnt/us/koreader/settings/collection.lua" };
+enum { EREADEROS_SETTINGS_FILES = sizeof ereaderos_settings_files / sizeof *ereaderos_settings_files };
+static inline void ereaderos_kept_setting(size_t i, char out[128])
+{
+    snprintf(out, 128, EREADEROS_KEPT_SETTINGS "/%s", strrchr(ereaderos_settings_files[i], '/') + 1);
+}
+
 #define EREADEROS_RUN "/run/ereaderos"
 #define EREADEROS_CONTROL EREADEROS_RUN "/control"
 #define EREADEROS_CONFIG "/mnt/us/ereaderos/config"
