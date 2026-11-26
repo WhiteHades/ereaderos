@@ -938,6 +938,61 @@ static int standard_about(const char *id)
     return write_about(id, abstract, words, ease, lang, released, 0, subjects, description);
 }
 
+/* A dictionary: fetched over HTTPS (in four parts where the server keeps versions), checked as gzip, unpacked
+ * beside nothing else, and only then put where KOReader looks, in place of the one before. */
+static int dictionary(const char *id)
+{
+    size_t i = 0;
+    while (i < EREADEROS_DICTIONARIES && strcmp(ereaderos_dictionaries[i].id, id)) ++i;
+    if (i == EREADEROS_DICTIONARIES) return 2;
+    char part[200], fresh[200], dir[200];
+    snprintf(part, sizeof part, EREADEROS_DICTS ".%s.tar.gz.part", id);
+    snprintf(fresh, sizeof fresh, EREADEROS_DICTS ".%s.new", id);
+    snprintf(dir, sizeof dir, EREADEROS_DICTS "%s", id);
+    (void)mkdir("/mnt/us/koreader/data", 0755), (void)mkdir(EREADEROS_DICTS, 0755);
+    state("0 0");
+    const char *url = ereaderos_dictionaries[i].url;
+    bool ok = split(url, part);
+    for (int attempt = 0; !ok && attempt < 3; ++attempt) { /* one connection, from the start each time */
+        if (attempt) sleep(2u << attempt);
+        struct ereaderos_http h;
+        if (ereaderos_https_get(&h, url, 0, nullptr, AGENT)) { state("failed %s", h.error); continue; }
+        int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+        long long got = 0, total = h.total;
+        char buffer[65536];
+        ssize_t n;
+        bool broken = fd < 0;
+        while (!broken && (n = ereaderos_http_read(&h, buffer, sizeof buffer)) > 0) broken = write(fd, buffer, (size_t)n) != n, got += n, state("%lld %lld", got, total);
+        ereaderos_http_close(&h);
+        ok = !broken && !fsync(fd) && (total < 0 || got == total);
+        if (fd >= 0) close(fd);
+    }
+    unsigned char magic[2] = { 0 };
+    int fd = ok ? open(part, O_RDONLY | O_CLOEXEC) : -1;
+    ok = fd >= 0 && read(fd, magic, 2) == 2 && magic[0] == 0x1f && magic[1] == 0x8b;
+    if (fd >= 0) close(fd);
+    if (ok) { /* every name stays inside: none absolute, none climbing out with .. */
+        char command[600], name[1024];
+        snprintf(command, sizeof command, "set -o pipefail; zcat '%s' | tar -t -f -", part);
+        FILE *names = popen(command, "r");
+        for (ok = names != nullptr; ok && fgets(name, sizeof name, names);)
+            ok = *name != '/' && strncmp(name, "../", 3) && !strstr(name, "/../") && strcmp(name, "..\n");
+        ok = names && pclose(names) == 0 && ok;
+    }
+    if (ok) { /* unpacked aside, so a cut one never stands in for the one there; BusyBox's tar reads no gzip itself */
+        char command[700];
+        snprintf(command, sizeof command, "set -o pipefail; rm -rf '%s' && mkdir '%s' && zcat '%s' | tar -x -f - -C '%s' && rm -rf '%s' && mv '%s' '%s'",
+                 fresh, fresh, part, fresh, dir, fresh, dir);
+        state("unpacking");
+        ok = system(command) == 0;
+    }
+    (void)unlink(part);
+    if (!ok) { snprintf(part, sizeof part, "rm -rf '%s'", fresh), (void)!system(part); state("failed %s", "the dictionary did not come whole"); return 1; }
+    sync();
+    state("dict done %s", id);
+    return 0;
+}
+
 /* A book's page through the record: kept for a week, and kept however old when its source fails. */
 static int about(const char *id)
 {
@@ -968,10 +1023,11 @@ int ereaderos_discover(int argc, char **argv)
     /* A book is Standard Ebooks' /ebooks/... or Gutenberg's pg:NUMBER, nothing else. */
     bool book = argc >= 3 && (!strncmp(argv[2], "/ebooks/", 8) || (!strncmp(argv[2], "pg:", 3) && argv[2][3] && strspn(argv[2] + 3, "0123456789") == strlen(argv[2] + 3)));
     if (argc == 3 && !strcmp(argv[1], "about") && book) r = about(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "dictionary")) return dictionary(argv[2]);
     if (r >= 0) { kept_trim(); return r; }
     int format = EREADEROS_EPUB;
     if (argc == 6) while (format < EREADEROS_FORMATS && strcmp(argv[5], ereaderos_formats[format].code)) ++format;
     if ((argc == 5 || argc == 6) && format < EREADEROS_FORMATS && !strcmp(argv[1], "get") && book) return get(argv[2], argv[3], argv[4], format);
-    fputs("usage: ereaderos-discover search WORDS [PAGE] | browse most-read|popular|newest|SUBJECT [PAGE] | about ID | get ID TITLE AUTHOR [epub|azw3|mobi|pdf|txt]\n", stderr);
+    fputs("usage: ereaderos-discover search WORDS [PAGE] | browse most-read|popular|newest|SUBJECT [PAGE] | about ID | get ID TITLE AUTHOR [epub|azw3|mobi|pdf|txt] | dictionary ID\n", stderr);
     return 2;
 }
