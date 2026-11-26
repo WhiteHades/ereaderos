@@ -1309,7 +1309,7 @@ static void draw_crumb(void)
     int px = line < STRIP && sz.body < 40 ? sz.body : sz.caption;
     ui_fill(in, 255);
     if (*page_back) ui_text((struct ui_box){ M, in.y, 56, in.h }, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
-    ui_text((struct ui_box){ M + 36, in.y, 300, in.h }, page_back, px, UI_REGULAR, UI_LEFT, 0x33, 1);
+    ui_text((struct ui_box){ M + 30, in.y, 300, in.h }, page_back, px, UI_REGULAR, UI_LEFT, 0x33, 1); /* the chevron's ink starts at the margin */
     ui_text((struct ui_box){ 320, in.y, UI_W - 640, in.h }, page_title, px, UI_BOLD, UI_CENTER, 0, 1);
     if (page_action) ui_text((struct ui_box){ UI_W - SIDE - 200, in.y, 200, in.h }, page_action, px, UI_REGULAR, UI_RIGHT, 0, 1);
 }
@@ -1513,7 +1513,7 @@ static void draw_library(void)
         draw_title("Library", nullptr, nullptr);
         ui_text(VIEW, grid ? UI_LIST : UI_APPS, sz.icon, UI_ICON, UI_CENTER, 0, 1);
         int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M - 56, FILTER.h }, shelf_label(), sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
-        ui_text((struct ui_box){ M + w + 12, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
+        ui_text((struct ui_box){ M + w + 12 + sz.small * 15 / 100, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
         ui_text(SORT, order_names[order], sz.body, UI_REGULAR, UI_RIGHT, 0, 1);
     }
     size_t first = page * per_page(), rows = searching ? search_rows() : per_page();
@@ -1687,7 +1687,7 @@ static struct ui_box shelf_box(int y, size_t i) { return (struct ui_box){ M + (i
 static void draw_heading(int y, const char *title, bool opens)
 {
     int w = ui_text((struct ui_box){ M, y, UI_W - 2 * M - 220, LABEL_H }, title, sz.title, UI_REGULAR, UI_LEFT, 0, 1).w;
-    if (opens) ui_text((struct ui_box){ M + w + 12, y, 56, LABEL_H }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0x22, 1);
+    if (opens) ui_text((struct ui_box){ M + w + 12 + sz.small * 34 / 100, y, 56, LABEL_H }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0x22, 1);
 }
 
 static void draw_reading(struct ui_box r)
@@ -1703,7 +1703,7 @@ static void draw_reading(struct ui_box r)
     ui_text((struct ui_box){ x, title.y + title.h + 12, w, sz.body * 3 / 2 }, at(b->detail), sz.body, UI_REGULAR, UI_LEFT, 0x55, 1);
     int cx = ui_text((struct ui_box){ x, bottom - 72, w - 48, 72 }, opened(b) && !b->finished ? "Continue reading" : "Open book",
                      sz.body, UI_REGULAR, UI_LEFT, 0x22, 1).w;
-    ui_text((struct ui_box){ x + cx + 12, bottom - 72, 56, 72 }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0x22, 1);
+    ui_text((struct ui_box){ x + cx + 12 + sz.small * 34 / 100, bottom - 72, 56, 72 }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0x22, 1);
     draw_progress((struct ui_box){ x, bottom - 112, w * 3 / 4, 8 }, b);
     ui_text((struct ui_box){ x, bottom - 124 - sz.caption * 3 / 2, w, sz.caption * 3 / 2 }, done, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1);
 }
@@ -2609,6 +2609,7 @@ static void draw_setup(void)
  * Wrong five times, it waits, longer each time. One pad for all of it. ---- */
 enum pin_ask : uint8_t { PIN_UNLOCK, PIN_NEW, PIN_AGAIN, PIN_OFF, PIN_OLD };
 static struct { enum pin_ask ask; char typed[9], first[9], note[64]; int wrong; time_t wait_until; char resume[4096]; } pin;
+static bool page_unseen; /* the book that comes back after the PIN draws its own page */
 static void pin_open(enum pin_ask ask) { panel = PIN_PAD, pin.ask = ask, *pin.typed = *pin.note = '\0'; }
 static void lock_now(const char *resume) /* the PIN first; a book being read comes back after it */
 {
@@ -3382,7 +3383,7 @@ static struct ui_box discover_blurb(void) /* the text and its way on, one press 
 static void draw_way(struct ui_box row, const char *words) /* a line that leads on: bold words, then its chevron */
 {
     struct ui_box b = ui_text(row, words, sz.caption, UI_BOLD, UI_LEFT, 0, 1);
-    ui_text((struct ui_box){ b.x + b.w + 12, row.y, 48, row.h }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0, 1);
+    ui_text((struct ui_box){ b.x + b.w + 12 + sz.small * 34 / 100, row.y, 48, row.h }, UI_NEXT, sz.small, UI_ICON, UI_LEFT, 0, 1);
 }
 
 static void draw_discover(void)
@@ -3495,7 +3496,7 @@ static void draw_discover(void)
     if (*discover.shelf) shelf_title(discover.shelf, name, sizeof name);
     else snprintf(name, sizeof name, "“%.48s”", discover.query);
     int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M - 56, FILTER.h }, name, sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
-    ui_text((struct ui_box){ M + w + 12, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
+    ui_text((struct ui_box){ M + w + 12 + sz.small * 15 / 100, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
     int top = BAR + HEAD + CHIPS;
     bool offline = !wifi_on() || !*wifi_ssid; /* the fix, not only the fault: no network says where to get one */
     const char *note = !shelves_on() ? "Every source is off. Turn one on in Settings, under Discover." : !strcmp(discover.state, "searching") ? "Looking…" : !strncmp(discover.state, "failed", 6) && discover.getting == SIZE_MAX
@@ -3758,7 +3759,7 @@ static void pin_done(void) /* right: the page it was asked for */
     if (pin.ask == PIN_UNLOCK) {
         (void)unlink(EREADEROS_LOCKED);
         panel = setup_on ? SETUP : NO_PANEL, pin.wrong = 0;
-        if (*pin.resume) { char path[4096]; snprintf(path, sizeof path, "%s", pin.resume); *pin.resume = '\0'; load(); open_path(path, format_of(path), nullptr); return; }
+        if (*pin.resume) { page_unseen = true; char path[4096]; snprintf(path, sizeof path, "%s", pin.resume); *pin.resume = '\0'; load(); open_path(path, format_of(path), nullptr); return; }
         draw(SCREEN);
         return;
     }
@@ -4832,7 +4833,8 @@ int ereaderos_home_main(int, char **)
         uint8_t *px = ui_pixels(&bytes);
         if (home_shown && shown_tab != tab) free(home_shown), home_shown = nullptr; /* it returns to another place */
         bool aside = home_shown && *left && ui_show_aside(home_shown, UI_SETTLE); /* Home at once, over the page to keep */
-        if (*left) page_take();
+        bool locked = !access(EREADEROS_LOCKED, F_OK); /* left for the PIN: what is on screen is the lock, not the book's page */
+        if (*left && !locked) page_take();
         if (home_shown) memcpy(px, home_shown, bytes), aside ? ui_show_back() : (void)ui_show(SCREEN, UI_SETTLE);
         record_session(); /* the app's time, once Home is in sight */
         launching = sheet = searching = false;
@@ -4844,7 +4846,7 @@ int ereaderos_home_main(int, char **)
         load();
         if (home_shown) redraw_quietly(home_shown, aside), free(home_shown), home_shown = nullptr; /* only what changed while the app was open */
         else draw(SCREEN);
-        bool keep = *left; /* the page the app left, stored once Home is idle: touch comes first */
+        bool keep = *left && !locked; /* the page the app left, stored once Home is idle: touch comes first */
         start_covers();
         prewarm();
         ereaderos_memo_verify(KO_HOME "/cache/cr3cache");
@@ -5018,8 +5020,9 @@ int ereaderos_home_main(int, char **)
         uint8_t *shown = ui_pixels(&shown_bytes);
         if ((home_shown = malloc(shown_bytes))) memcpy(home_shown, shown, shown_bytes), shown_tab = tab;
         /* Without a kept page the app draws its own first; with one, a warm app need not draw it again. */
-        if (*launch_file && page_show(launch_file)) (void)ereaderos_write_file(EREADEROS_SHOWN, launch_file);
-        else (void)unlink(EREADEROS_SHOWN);
+        if (*launch_file && !page_unseen && page_show(launch_file)) (void)ereaderos_write_file(EREADEROS_SHOWN, launch_file);
+        else (void)unlink(EREADEROS_SHOWN); /* after the PIN the kept page may be older than the book's: it draws its own */
+        page_unseen = false;
         ui_close();
         /* KOReader's own "ereaderOS Home" in its menus ends with 88: Home, not the page left. */
         if (ereaderos_app_open(launch_argv, launch_file) == 88) tab = HOME, page = home_top = home_depth = 0, settings_page = TOP, stats_open = false;

@@ -142,6 +142,14 @@ def main():
     font.setGlyphOrder(order)
     glyf.glyphs, glyf.glyphOrder = glyphs, order
     for g in order: glyphs[g].recalcBounds(glyf) if hasattr(glyphs[g], 'numberOfContours') and glyphs[g].numberOfContours else None
+    # Each drawn icon starts at its ink and is as wide as it: FBInk centres a line on its pen width up to the
+    # ink's right edge, so a left margin with no right one to match pushed every centred icon off its axis.
+    for g in order:
+        gl = glyphs[g]
+        if g.startswith('i') and getattr(gl, 'numberOfContours', 0):
+            gl.coordinates.translate((-gl.xMin, 0))
+            gl.recalcBounds(glyf)
+            widths[g] = (gl.xMax - gl.xMin, 0)
     hmtx.metrics = {g: (widths[g][0], getattr(glyphs[g], 'xMin', 0) or 0) for g in order}
     for table in font['cmap'].tables: table.cmap = dict(cmap)
     for t in ('GSUB', 'GPOS', 'GDEF', 'post'): 
