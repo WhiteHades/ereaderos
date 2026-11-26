@@ -208,6 +208,7 @@ static void home(void)
 
 void EXPORT(live_start)(int width, int height, int zone)
 {
+    discover_init();
     char config[96];
     snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=20\nutc_minutes=%d\n", zone);
     struct { const char *path, *text; } seed[] = {
@@ -226,11 +227,23 @@ void EXPORT(live_start)(int width, int height, int zone)
 #embed "../../src/runtime/discover.desktop" suffix(, 0)
         } },
         /* Discover's last search, as the worker leaves it: the demo cannot reach the network. */
-        { EREADEROS_RUN "/discover/state", "4 found" },
+        { EREADEROS_RUN "/discover/state", "5 found" },
+        /* What Standard Ebooks says of Frankenstein (its words are CC0), as the worker keeps it. */
+        { EREADEROS_RUN "/discover/about", "/ebooks/mary-shelley/frankenstein\tA tragic scientist creates a monster in his laboratory.\t77898\t"
+            "Fairly difficult\tEnglish\t12 May 2015\t0\thorror,science-fiction\n"
+            "Mary Shelley (then Godwin) and Percy Bysshe Shelley were visiting their friend Lord Byron in Geneva one rainy summer. With the "
+            "weather against them, they decided to spend their time writing ghost stories for each other. Frankenstein is Mary Shelley\u2019s "
+            "submission to their contest, later published anonymously in 1818.\n"
+            "Victor Frankenstein, a strange but brilliant scientist, discovers a method of imparting life to inanimate matter. The Monster is "
+            "thus born: a hideous, 8-foot-tall creature of muscle, speed, and intellect. Frankenstein\u2019s rejection of his appalling creation "
+            "sends it into a spiral of despair, and Frankenstein\u2019s life is never the same.\n"
+            "Considered by many to be the first science fiction novel, Frankenstein is a powerful narrative that explores complex themes of "
+            "belonging, morality, and the consequences of the power over life and death. This edition is based on Shelley\u2019s revised 1831 edition.\n" },
         { EREADEROS_RUN "/discover/list", "/ebooks/herman-melville/moby-dick\tMoby Dick\tHerman Melville\n"
                                           "/ebooks/bram-stoker/dracula\tDracula\tBram Stoker\n"
                                           "/ebooks/jane-austen/pride-and-prejudice\tPride and Prejudice\tJane Austen\n"
-                                          "/ebooks/mary-shelley/frankenstein\tFrankenstein\tMary Shelley\n" }, /* one not in the library */
+                                          "/ebooks/mary-shelley/frankenstein\tFrankenstein\tMary Shelley\n" /* one not in the library */
+                                          "pg:11\tAlice's Adventures in Wonderland\tLewis Carroll\t23\n" }, /* and one of Gutenberg's */
     };
     for (size_t i = 0; i < sizeof seed / sizeof *seed; ++i) disk_put(seed[i].path, seed[i].text, strlen(seed[i].text), 0);
     /* KOReader's own logo, made gray on the device by ereaderos-gray, which the page cannot run: older than its gray copy. */

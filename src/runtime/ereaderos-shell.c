@@ -95,7 +95,7 @@ enum tab : uint8_t { HOME, LIBRARY_TAB, FILES, APPS, SETTINGS };
 enum kind : uint8_t { FOLDER, BOOK, OTHER };
 enum shelf : uint8_t { ALL, READING, NEW, FINISHED, NOTED, COLLECTION };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
-enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE, CHOICE_PAGE };
+enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE, SOURCES_PAGE, CHOICE_PAGE };
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER, PICK_ORDER };
@@ -272,6 +272,22 @@ static void facts(size_t index, const char *path, const char *name)
         }
     }
     if (fd >= 0) close(fd);
+    /* KOReader's edit of a book's details stands over what the book says of itself, as in KOReader; it lives
+     * beside the sidecar, so a book never opened (named by its file) costs no look. */
+    char *slash = fd >= 0 ? strrchr(sidecar, '/') : nullptr;
+    if (slash && (size_t)(slash - sidecar) + 21 < sizeof sidecar) {
+        snprintf(slash + 1, sizeof sidecar - (size_t)(slash + 1 - sidecar), "custom_metadata.lua");
+        char custom[2048];
+        ssize_t got = ereaderos_read_file(sidecar, custom, sizeof custom);
+        const char *props = got > 0 ? strstr(custom, "[\"custom_props\"] = {") : nullptr, *close = props ? strstr(props, "\n    }") : nullptr;
+        if (props) {
+            char t[256] = "", a[256] = "";
+            books_lua_string(props, close ? close : custom + got, "[\"title\"] = \"", t, sizeof t);
+            books_lua_string(props, close ? close : custom + got, "[\"authors\"] = \"", a, sizeof a);
+            if (*t) snprintf(title, sizeof title, "%s", t);
+            if (*a) snprintf(author, sizeof author, "%s", a);
+        }
+    }
     if (!*title) from_name(name, title, author[0] ? (char[256]){} : author);
     else strip_tags(title);
     /* Converters fill the author field when they know none. */
@@ -328,21 +344,6 @@ static int compare(const void *a, const void *b)
  * forgiven in four letters; a letter that starts a word or follows the last
  * one found counts more, and a gap between them costs. */
 enum { HIT = 16, START = 8, RUN = 4, GAP = 1, TYPO = 12, NONE = -30000 };
-static int fold(unsigned char c) { return (unsigned)(c - 'A') < 26 ? c + 32 : c; }
-/* Text as search reads it: lower case, and a Latin letter without its accent, so Été reads ete. */
-static int fold_into(const char *t, char out[256])
-{
-    static const char upper[] = "aaaaaaaceeeeiiiidnooooo*ouuuuyts", lower[] = "aaaaaaaceeeeiiiidnooooo/ouuuuyty",
-        extended[] = "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
-    int n = 0;
-    for (const unsigned char *p = (const unsigned char *)t; *p && n < 255; ++p)
-        if (*p == 0xc3 && p[1] >= 0x80 && p[1] <= 0xbf) out[n++] = (p[1] < 0xa0 ? upper : lower)[p[1] & 31], ++p;
-        else if ((*p == 0xc4 || *p == 0xc5) && p[1] >= 0x80 && p[1] <= 0xbf) out[n++] = extended[(*p - 0xc4) << 6 | (p[1] & 63)], ++p; /* ř reads r */
-        else if ((*p == 0xcc || (*p == 0xcd && p[1] <= 0xaf)) && p[1] >= 0x80) ++p; /* an accent written apart from its letter */
-        else out[n++] = (char)fold(*p);
-    out[n] = '\0';
-    return n;
-}
 /* Which letters and digits a folded text holds, one bit each, digits sharing the last six. */
 static uint32_t letters_of(const char *s)
 {
@@ -363,7 +364,7 @@ static void read_query(void)
         if (!m) break;
         char one[48], folded[256];
         snprintf(one, sizeof one, "%.*s", m, w);
-        int n = fold_into(one, folded);
+        int n = ereaderos_fold_into(one, folded);
         typeof(*words) *k = &words[word_count];
         memcpy(k->at, folded, (size_t)n + 1), k->m = n, k->typos = n < 4 ? 0 : n / 4, k->letters = letters_of(folded);
         memset(k->where, 0, sizeof k->where);
@@ -382,11 +383,11 @@ static int word_score(int k, const char *title, bool plain)
 {
     const char *w = words[k].at, *t = title;
     char copy[256];
-    int m = words[k].m, typos = words[k].typos, n = plain ? (int)strnlen(title, 255) : fold_into(title, copy), missed = 0, first = n, best = NONE;
+    int m = words[k].m, typos = words[k].typos, n = plain ? (int)strnlen(title, 255) : ereaderos_fold_into(title, copy), missed = 0, first = n, best = NONE;
     if (!plain) t = copy;
     for (int i = 0, j = 0; i < m && missed <= typos; ++i) { /* letters in order, first come first taken: fast, and never too many */
         int at = j;
-        while (at < n && fold((unsigned char)t[at]) != w[i]) ++at;
+        while (at < n && ereaderos_fold((unsigned char)t[at]) != w[i]) ++at;
         if (at < n) j = at + 1; else ++missed;
     }
     if (missed > typos && !typos) return NONE; /* with no typo allowed, letters in order is the exact test */
@@ -410,9 +411,9 @@ static int word_score(int k, const char *title, bool plain)
         if (m - held > typos) return NONE;
     }
     for (int i = 0; i <= typos && i < m; ++i) /* the alignment starts with one of the first typos + 1 letters */
-        for (int at = 0; at < first; ++at) if (fold((unsigned char)t[at]) == w[i]) { first = at; break; }
+        for (int at = 0; at < first; ++at) if (ereaderos_fold((unsigned char)t[at]) == w[i]) { first = at; break; }
     if (m == 1) { /* one letter: its best place is where a word starts */
-        for (int j = first; j < n; ++j) if (fold((unsigned char)t[j]) == *w && (best = !j || word_gap(t[j - 1]) ? HIT + START : HIT) == HIT + START) break;
+        for (int j = first; j < n; ++j) if (ereaderos_fold((unsigned char)t[j]) == *w && (best = !j || word_gap(t[j - 1]) ? HIT + START : HIT) == HIT + START) break;
         return best;
     }
     /* Rows run from just before the first place: every cell before it holds what column 0 holds. */
@@ -424,7 +425,7 @@ static int word_score(int k, const char *title, bool plain)
         now[0][0] = NONE, now[1][0] = (int16_t)(was[1][0] - TYPO);
         for (int j = 1; j <= span; ++j) {
             int found = NONE, at = first + j - 1;
-            if (fold((unsigned char)t[at]) == w[i - 1]) {
+            if (ereaderos_fold((unsigned char)t[at]) == w[i - 1]) {
                 int from = was[0][j - 1] + RUN > was[1][j - 1] ? was[0][j - 1] + RUN : was[1][j - 1];
                 found = from + HIT + (!at || word_gap(t[at - 1]) ? START : 0);
             }
@@ -446,7 +447,7 @@ static bool matches(struct item *it)
         it->searched = 1;
         for (int field = 0; field < 3; ++field) {
             const char *text = field == 0 ? at(it->title) : field == 1 ? at(it->detail) : it->series ? at(it->series) : "";
-            fold_into(text, f), it->marks[field] = letters_of(f);
+            ereaderos_fold_into(text, f), it->marks[field] = letters_of(f);
             for (const unsigned char *c = (const unsigned char *)text; *c; ++c) if (*c >= 0x80) { it->searched |= 2; break; }
         }
     }
@@ -1153,9 +1154,12 @@ static void draw_gray(struct ui_box b, const char *file, const char *title)
     ui_corners(b, round, 255);
     if (cover != MAP_FAILED) return;
     if (b.w < 160) ui_text(b, UI_BOOK, b.w / 3, UI_ICON, UI_CENTER, 0x99, 1);
-    else
-        ui_text((struct ui_box){ b.x + b.w / 10, b.y + b.h / 8, b.w * 8 / 10, b.h * 3 / 4 }, title, b.w >= 300 ? sz.title : sz.body,
-                UI_BOLD, UI_CENTER, 0x33, 5); /* one of the five sizes, as all text is */
+    else { /* one of the five sizes, as all text is: the largest at which no word breaks */
+        int size = b.w >= 300 ? sz.title : sz.body;
+        if (!ui_words_fit(title, b.w * 8 / 10, size, UI_BOLD)) size = size == sz.title ? sz.body : sz.caption;
+        if (size == sz.body && !ui_words_fit(title, b.w * 8 / 10, size, UI_BOLD)) size = sz.caption;
+        ui_text((struct ui_box){ b.x + b.w / 10, b.y + b.h / 8, b.w * 8 / 10, b.h * 3 / 4 }, title, size, UI_BOLD, UI_CENTER, 0x33, 5);
+    }
 }
 static void draw_cover(struct ui_box b, const char *path, const char *title)
 {
@@ -1214,10 +1218,16 @@ static void draw_status(void)
 /* Discover: a shelf of the site's (popular, newest, a subject) or a search, a page of it at a time
  * (number), and one book's page (about) with what the site says of it. */
 static struct {
-    char query[48], state[700], shelf[24], abstract[400], ease[40], subjects[200];
-    struct { char id[200], title[200], author[200]; } found[24];
-    size_t n, page, getting, about; int job, shown, pid, number; long long words; bool typing, more, picking, land_last;
-} discover = { .job = -1, .getting = SIZE_MAX, .about = SIZE_MAX, .shown = -1, .shelf = "popular", .number = 1 };
+    char query[48], state[700], shelf[24], abstract[400], ease[40], subjects[300], language[24], released[24], description[6000];
+    struct { char id[200], title[200], author[200]; unsigned formats; } found[EREADEROS_FOUND];
+    size_t n, page, getting, about, told; int job, shown, pid, number, format; long long words, readers; bool typing, more, picking, land_last, telling, guessed;
+    uint8_t screens[1000]; /* how many screens each page of the site's filled, for "Page 7" across them */
+} discover; /* zeroed, so its 40 KB cost the program file nothing; discover_init gives the rest */
+static void discover_init(void)
+{
+    discover.job = discover.shown = -1, discover.getting = discover.about = SIZE_MAX, discover.number = 1;
+    snprintf(discover.shelf, sizeof discover.shelf, "popular");
+}
 static bool typing(void) { return (searching && details < 0 && !panel) /* a book page over the results has no keyboard */ || panel == NAME_COLLECTION || (panel == DISCOVER && discover.typing) || (tab == SETTINGS && settings_page == JOIN_PAGE && details < 0); }
 
 /* The bottom bar, under the thumb, is the page's title and the way on:
@@ -1881,11 +1891,11 @@ static bool cover_ready(const char *book)
 /* Settings pages are data: sections and rows, each row with what it does. */
 enum act : uint8_t {
     SECTION, INFO, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN, /* pages, from the light's sheet */
-    WIFI_OPEN, LOCALSEND_OPEN, UPDATE_OPEN, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN,
+    WIFI_OPEN, LOCALSEND_OPEN, SOURCES_OPEN, UPDATE_OPEN, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN,
     TEXT_SIZE, NIGHT_MODE, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, BOOK_SPOT, LIBRARY_VIEW, /* choices among names */
     PICK, NIGHT_FROM, NIGHT_TO, ZONE, /* a name picked; then steps, one back or on */
     NETWORK, WIFI_SCAN, SLEEP_NOW_ACT, TERMINAL, REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, RESET_ORDER, /* commands */
-    WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, /* switches, from Wi-Fi's on */
+    WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, SOURCE_STANDARD, SOURCE_GUTENBERG, /* switches, from Wi-Fi's on */
 };
 struct entry { const char *name, *icon; enum act act; uint8_t arg; char value[48]; };
 /* Each row has one role, seen at a glance: a page or a choice ends in a chevron, a step has its arrows,
@@ -2006,6 +2016,8 @@ static size_t settings_entries(struct entry e[18])
         ROW_OF("Connections", SECTION);
         ROW_OF("Wi-Fi", WIFI_OPEN, "%s", !wifi_on() ? "Off" : *wifi_ssid ? wifi_ssid : "Not connected");
         ROW_OF("LocalSend", LOCALSEND_OPEN, "%s", setting("localsend", 1) ? "On" : "Off");
+        int sources = setting("discover_standard", 1) + setting("discover_gutenberg", 1);
+        ROW_OF("Discover", SOURCES_OPEN, "%s", sources == 2 ? "2 sources" : sources ? "1 source" : "Off");
         ROW_OF("Device", SECTION);
         light_text(ereaderos_light_get(), text);
         ROW_OF("Display", DISPLAY_OPEN, "%s", text);
@@ -2018,7 +2030,7 @@ static size_t settings_entries(struct entry e[18])
         ROW_OF("Software update", UPDATE_OPEN, "%s", update.ready ? "Restart to finish" : *update.found ? "Available" : "");
         ROW_OF("About ereaderOS", ABOUT_PAGE, "0.0.1");
         ROW_OF("Advanced", ADVANCED_PAGE);
-        static const char *const icons[] = { nullptr, UI_WIFI, UI_RECEIVE, nullptr, UI_SUN, UI_INK, UI_ASLEEP, UI_CLOCK, nullptr, UI_UPDATE, UI_LOGO, UI_TERMINAL };
+        static const char *const icons[] = { nullptr, UI_WIFI, UI_RECEIVE, UI_DISCOVER, nullptr, UI_SUN, UI_INK, UI_ASLEEP, UI_CLOCK, nullptr, UI_UPDATE, UI_LOGO, UI_TERMINAL };
         for (size_t i = 0; i < n; ++i) e[i].icon = icons[i];
         break;
     case DISPLAY_PAGE:
@@ -2076,6 +2088,11 @@ static size_t settings_entries(struct entry e[18])
         break;
     }
     case JOIN_PAGE:
+        break;
+    case SOURCES_PAGE: /* where Discover finds books, each its own choice */
+        ROW_OF("Sources", SECTION);
+        ROW_OF("Standard Ebooks", SOURCE_STANDARD, "%s", setting("discover_standard", 1) ? "On" : "Off");
+        ROW_OF("Project Gutenberg", SOURCE_GUTENBERG, "%s", setting("discover_gutenberg", 1) ? "On" : "Off");
         break;
     case UPDATE_PAGE: {
         char release[512];
@@ -2177,7 +2194,7 @@ static enum page_id page_up(void)
         : settings_page == CHOICE_PAGE ? choice_parent : TOP;
 }
 static const char *const page_titles[] = { "Settings", "Sleep", "Date and time", "About ereaderOS", "Advanced", "Device status",
-                                           "Display", "Wi-Fi", "LocalSend", "Join network", "Software update", "Personalize", "" };
+                                           "Display", "Wi-Fi", "LocalSend", "Join network", "Software update", "Personalize", "Discover", "" };
 static const char *page_parent(void)
 {
     return settings_page == TOP ? nullptr : settings_page == STATUS_PAGE ? "Advanced" : settings_page == JOIN_PAGE ? "Wi-Fi"
@@ -2808,38 +2825,40 @@ static bool turn(struct ui_touch t, size_t *now, size_t all);
 #define FOUND EREADEROS_RUN "/discover/"
 enum { FOUND_ROW = 200 };
 static struct ui_box discover_action(void) { return (struct ui_box){ M, NAV - FOOT - 120, UI_W - 2 * M, 104 }; } /* a book page's one action */
+/* Above it, the formats the book's source has, one segment each, the one it comes in filled. */
+static struct ui_box discover_formats(void) { return (struct ui_box){ M, NAV - FOOT - 120 - 32 - CHIPS, UI_W - 2 * M, CHIPS }; }
+static struct ui_box discover_format(unsigned have, int f)
+{
+    struct ui_box row = discover_formats();
+    int count = __builtin_popcount(have), k = __builtin_popcount(have & ((1u << f) - 1));
+    return (struct ui_box){ row.x + row.w * k / count, row.y, row.w * (k + 1) / count - row.w * k / count, row.h };
+}
 static bool discover_busy(void);
 static size_t found_rows(void) { int n = (NAV - FOOT - BAR - HEAD - CHIPS) / FOUND_ROW; return n > 0 ? (size_t)n : 1; }
 /* The site's shelves: its own two orders, then its subjects, as it names them in its addresses. */
-static const char *const discover_shelves[] = { "popular", "newest", "adventure", "autobiography", "biography", "childrens", "comedy",
+static const char *const discover_shelves[] = { "popular", "newest", "most-read", "adventure", "autobiography", "biography", "childrens", "comedy",
     "drama", "fantasy", "fiction", "horror", "memoir", "mystery", "nonfiction", "philosophy", "poetry", "satire", "science-fiction",
     "shorts", "spirituality", "travel" };
 enum { DISCOVER_SHELVES = sizeof discover_shelves / sizeof *discover_shelves };
+/* The shelves of the sources that are on: Gutenberg's most read, Standard Ebooks' the rest. */
+static const char *on_shelves[DISCOVER_SHELVES];
+static size_t shelves_on(void)
+{
+    size_t n = 0;
+    bool standard = setting("discover_standard", 1), gutenberg = setting("discover_gutenberg", 1);
+    for (size_t i = 0; i < DISCOVER_SHELVES; ++i)
+        if (!strcmp(discover_shelves[i], "most-read") ? gutenberg : standard) on_shelves[n++] = discover_shelves[i];
+    return n;
+}
 static void shelf_title(const char *id, char *out, size_t size)
 {
     if (!strcmp(id, "popular")) { snprintf(out, size, "Popular"); return; }
     if (!strcmp(id, "newest")) { snprintf(out, size, "New"); return; }
+    if (!strcmp(id, "most-read")) { snprintf(out, size, "Most read"); return; } /* Project Gutenberg's */
     if (!strcmp(id, "childrens")) { snprintf(out, size, "Children’s"); return; }
     snprintf(out, size, "%s", id);
     *out = (char)toupper((unsigned char)*out);
     for (char *c = out; *c; ++c) if (*c == '-') *c = ' ';
-}
-/* A title or an author as two books are compared, whoever offers them: search's folding, then letters
- * and digits only; a title loses a leading article and its subtitle, an author is kept to the family
- * name ("Dumas, Alexandre" and "Alexandre Dumas" both read dumas). */
-static void book_key(const char *text, bool title, char out[256])
-{
-    char f[256];
-    fold_into(text, f);
-    if (title) f[strcspn(f, ":(")] = '\0';
-    else if (strchr(f, ',')) *strchr(f, ',') = '\0'; /* "Family, Given" */
-    else { char *last = strrchr(f, ' '); if (last && last[1]) memmove(f, last + 1, strlen(last)); } /* "Given Family" */
-    const char *from = f;
-    static const char *const articles[] = { "the ", "a ", "an " };
-    for (size_t k = 0; title && k < 3; ++k) if (!strncmp(from, articles[k], strlen(articles[k]))) { from += strlen(articles[k]); break; }
-    int n = 0;
-    for (const char *c = from; *c && n < 255; ++c) if ((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9')) out[n++] = *c;
-    out[n] = '\0';
 }
 
 /* Whether a book Discover shows is on this Kindle, by two checks that do not lean on its file name:
@@ -2858,14 +2877,14 @@ static bool discover_have(size_t i, char *path, size_t size)
             if (tab && (size_t)(tab - line) == strlen(id) && !strncmp(line, id, strlen(id)) && !access(tab + 1, F_OK)) { snprintf(path, size, "%s", tab + 1); return true; }
         }
     char title[256], author[256], t[256], a[256];
-    book_key(discover.found[i].title, true, title), book_key(discover.found[i].author, false, author);
+    ereaderos_book_key(discover.found[i].title, true, title), ereaderos_book_key(discover.found[i].author, false, author);
     if (!*title) return false;
     for (size_t k = 0; k < list.count; ++k) {
         const struct item *it = &list.items[k];
         if (it->kind != BOOK) continue;
-        book_key(at(it->title), true, t);
+        ereaderos_book_key(at(it->title), true, t);
         if (strcmp(t, title)) continue;
-        book_key(at(it->detail), false, a);
+        ereaderos_book_key(at(it->detail), false, a);
         if (*a && *author && strcmp(a, author)) continue; /* the same title by someone else */
         snprintf(path, size, "%s", at(it->path));
         return true;
@@ -2873,8 +2892,13 @@ static bool discover_have(size_t i, char *path, size_t size)
     return false;
 }
 /* Site pages of 24 books, shown a screen at a time: a screen's place among all of them. */
-static size_t discover_screens(void) { return (24 + found_rows() - 1) / found_rows(); }
 static size_t found_pages(void) { return discover.n ? (discover.n + found_rows() - 1) / found_rows() : 1; }
+static size_t discover_before(void) /* the screens of the site's pages before this one */
+{
+    size_t n = 0;
+    for (int k = 1; k < discover.number && k < 1000; ++k) n += discover.screens[k] ? discover.screens[k] : found_pages();
+    return n;
+}
 
 static bool discover_run(char *const argv[])
 {
@@ -2905,42 +2929,172 @@ static void discover_stop(void)
     close(discover.job), discover.job = -1;
 }
 
+/* The book page's facts and description, from the worker's record when it is the open book's: a line of
+ * facts (id, abstract, words, ease, language, release, readers, subjects), then a paragraph a line. */
+static void discover_about(void)
+{
+    static char text[1 << 14];
+    if (discover.about == SIZE_MAX || ereaderos_read_file(FOUND "about", text, sizeof text) <= 0) return;
+    char *f[8] = { text }, *rest = text + strcspn(text, "\n");
+    if (*rest) *rest++ = '\0';
+    for (int i = 1; i < 8 && f[i - 1]; ++i) if ((f[i] = strchr(f[i - 1], '\t'))) *f[i]++ = '\0';
+    if (!f[7] || strcmp(f[0], discover.found[discover.about].id)) return; /* another book's */
+    snprintf(discover.abstract, sizeof discover.abstract, "%s", f[1]);
+    discover.guessed = *f[2] == '~', discover.words = atoll(f[2] + discover.guessed);
+    snprintf(discover.ease, sizeof discover.ease, "%s", f[3]), snprintf(discover.language, sizeof discover.language, "%s", f[4]);
+    snprintf(discover.released, sizeof discover.released, "%s", f[5]), discover.readers = atoll(f[6]);
+    snprintf(discover.subjects, sizeof discover.subjects, "%s", f[7]);
+    snprintf(discover.description, sizeof discover.description, "%s", rest);
+    for (size_t n = strlen(discover.description); n && discover.description[n - 1] == '\n';) discover.description[--n] = '\0';
+}
+
 /* The worker's state line, and its results once a search has found them. */
 static void discover_read(void)
 {
     if (ereaderos_read_file(FOUND "state", discover.state, sizeof discover.state) < 0) *discover.state = '\0';
     discover.state[strcspn(discover.state, "\n")] = '\0';
-    if (!strncmp(discover.state, "about ", 6) && discover.about != SIZE_MAX && !strcmp(discover.state + 6, discover.found[discover.about].id)) {
-        char line[1200];
-        if (ereaderos_read_file(FOUND "about", line, sizeof line) <= 0) return;
-        char *f[4] = { line };
-        for (int i = 1; i < 4 && f[i - 1]; ++i) if ((f[i] = strchr(f[i - 1], '\t'))) *f[i]++ = '\0';
-        if (!f[3]) return;
-        f[3][strcspn(f[3], "\n")] = '\0';
-        snprintf(discover.abstract, sizeof discover.abstract, "%s", f[0]), discover.words = atoll(f[1]);
-        snprintf(discover.ease, sizeof discover.ease, "%s", f[2]), snprintf(discover.subjects, sizeof discover.subjects, "%s", f[3]);
-        return;
-    }
+    if (!strncmp(discover.state, "about ", 6)) { discover_about(); return; }
     if (!strstr(discover.state, " found")) return;
     discover.more = strstr(discover.state, " more") != nullptr;
-    static char list[24 * 620];
+    static char list[EREADEROS_FOUND * 620];
     discover.n = 0;
     if (ereaderos_read_file(FOUND "list", list, sizeof list) < 0) return;
-    for (char *line = list, *next; *line && discover.n < 24; line = next) {
+    for (char *line = list, *next; *line && discover.n < EREADEROS_FOUND; line = next) {
         next = line + strcspn(line, "\n");
         if (*next) *next++ = '\0';
         char *title = strchr(line, '\t'), *author = title ? strchr(title + 1, '\t') : nullptr;
         if (!author) continue;
         *title++ = '\0', *author++ = '\0';
+        char *formats = strchr(author, '\t');
+        if (formats) *formats++ = '\0';
         typeof(discover.found[0]) *f = &discover.found[discover.n++];
         snprintf(f->id, sizeof f->id, "%s", line), snprintf(f->title, sizeof f->title, "%s", title), snprintf(f->author, sizeof f->author, "%s", author);
+        f->formats = formats ? (unsigned)atoi(formats) & ((1u << EREADEROS_FORMATS) - 1) : 0;
+        if (!f->formats) f->formats = ereaderos_formats_of(f->id); /* a list from before formats were named */
     }
+    if (discover.number > 0 && discover.number < 1000) discover.screens[discover.number] = (uint8_t)found_pages();
     if (discover.land_last) discover.land_last = false, discover.page = found_pages() - 1; /* paged back: its last screen */
+}
+
+static const char *discover_source(const char *id) { return !strncmp(id, "pg:", 3) ? "Project Gutenberg" : "Standard Ebooks"; }
+/* 77,898; a guess to two figures and a "About". */
+static void digits_grouped(long long n, char *out, size_t size)
+{
+    char d[24];
+    int l = snprintf(d, sizeof d, "%lld", n), o = 0;
+    for (int k = 0; k < l && (size_t)o + 2 < size; ++k) o += snprintf(out + o, size - (size_t)o, "%s%c", k && (l - k) % 3 == 0 ? "," : "", d[k]);
+}
+static void length_text(char *out, size_t size)
+{
+    char n[24];
+    digits_grouped(discover.guessed ? (discover.words + 500) / 1000 * 1000 : discover.words, n, sizeof n);
+    snprintf(out, size, "%s%s words", discover.guessed ? "About " : "", n);
+}
+static void time_text(char *out, size_t size) /* at 250 words a minute, as most adults read */
+{
+    long long minutes = (discover.words + 125) / 250;
+    if (minutes >= 60) snprintf(out, size, "%s%lld h %lld min", discover.guessed ? "About " : "", minutes / 60, minutes % 60);
+    else snprintf(out, size, "%s%lld min", discover.guessed ? "About " : "", minutes);
+}
+
+/* About this book: the whole description, a paragraph a part, then the details, a fact a part; the parts
+ * fill pages as they come, none cut. */
+enum { TELL_PARTS = 48 };
+static struct { const char *label, *text; } tell[TELL_PARTS];
+static size_t tell_parts(void)
+{
+    static char copy[sizeof discover.description], facts[10][300];
+    size_t n = 0, v = 0;
+    memcpy(copy, discover.description, sizeof copy);
+    for (char *p = copy, *next; *p && n < TELL_PARTS - 10; p = next) {
+        next = p + strcspn(p, "\n");
+        if (*next) *next++ = '\0';
+        if (*p) tell[n++] = (typeof(*tell)){ nullptr, p };
+    }
+    if (!n && *discover.abstract) tell[n++] = (typeof(*tell)){ nullptr, discover.abstract };
+#define FACT(name, ...) (snprintf(facts[v], sizeof *facts, __VA_ARGS__), tell[n++] = (typeof(*tell)){ name, facts[v++] })
+    FACT("Source", "%s", discover_source(discover.found[discover.about].id));
+    if (discover.words > 0) length_text(facts[v], sizeof *facts), tell[n++] = (typeof(*tell)){ "Length", facts[v++] };
+    if (discover.words > 0) time_text(facts[v], sizeof *facts), tell[n++] = (typeof(*tell)){ "Reading time", facts[v++] };
+    if (*discover.language) FACT("Language", "%s", discover.language);
+    if (*discover.ease) FACT("Reading ease", "%s", discover.ease);
+    if (*discover.released) FACT("Released", "%s", discover.released);
+    if (discover.readers > 0) { char r[24]; digits_grouped(discover.readers, r, sizeof r); FACT("Readers", "%s last month", r); }
+    if (*discover.subjects) {
+        size_t used = 0;
+        char name[64];
+        for (char *c = discover.subjects; *c && used + 40 < sizeof *facts; c += strcspn(c, ",") + (c[strcspn(c, ",")] == ',')) {
+            char one[64];
+            snprintf(one, sizeof one, "%.*s", (int)strcspn(c, ","), c);
+            shelf_title(one, name, sizeof name);
+            used += (size_t)snprintf(facts[v] + used, sizeof *facts - used, "%s%s", used ? ", " : "", name);
+        }
+        tell[n++] = (typeof(*tell)){ "Subjects", facts[v++] };
+    }
+#undef FACT
+    return n;
+}
+constexpr int TELL_LABEL = 300;
+static int pitch(int px) { return px + 1; } /* a wrapped line's step, as the font sets its lines */
+static int tell_height(size_t i, bool first)
+{
+    int lh = pitch(sz.body);
+    if (!tell[i].label) return ui_text_lines(tell[i].text, UI_W - 2 * M, sz.body, UI_REGULAR) * lh + 32;
+    int lines = ui_text_lines(tell[i].text, UI_W - 2 * M - TELL_LABEL, sz.body, UI_REGULAR);
+    return (lines > 0 ? lines : 1) * lh + 24 + (i && !tell[i - 1].label ? (first ? LABEL_H : LABEL_H + 24) : 0); /* the details' heading */
+}
+/* Where each page starts, and how many pages there are. */
+static size_t tell_pages(size_t n, size_t starts[TELL_PARTS])
+{
+    int room = NAV - FOOT - 16 - (BAR + HEAD + 16);
+    size_t pages = 0;
+    for (size_t i = 0, used = (size_t)room + 1; i < n; ++i) {
+        int h = tell_height(i, used > (size_t)room), need = h;
+        if (tell[i].label && i && tell[i - 1].label) { used += (size_t)h; continue; } /* the details stay together */
+        if (tell[i].label) for (size_t k = i + 1; k < n; ++k) need += tell_height(k, false);
+        if ((int)used + need > room) starts[pages++] = i, used = 0, h = tell_height(i, true);
+        used += (size_t)h;
+    }
+    return pages ? pages : 1;
+}
+static void draw_tell(void)
+{
+    size_t n = tell_parts(), starts[TELL_PARTS] = { 0 }, pages = tell_pages(n, starts);
+    if (discover.told >= pages) discover.told = pages - 1;
+    draw_title("About this book", "Book", nullptr);
+    int y = BAR + HEAD + 16, lh = pitch(sz.body), room_end = NAV - FOOT - 16;
+    size_t end = discover.told + 1 < pages ? starts[discover.told + 1] : n;
+    for (size_t i = starts[discover.told]; i < end; ++i) {
+        bool first = i == starts[discover.told];
+        int h = tell_height(i, first), lines = (h - 24) / lh;
+        if (!tell[i].label) {
+            lines = (h - 32) / lh;
+            ui_text((struct ui_box){ M, y, UI_W - 2 * M, room_end - y }, tell[i].text, sz.body, UI_REGULAR, UI_LEFT, 0, lines > 0 ? lines : 1);
+        } else {
+            if (i && !tell[i - 1].label) { /* the details' heading, apart from a paragraph above it */
+                int gap = first ? 0 : 24;
+                ui_text((struct ui_box){ M, y + gap, UI_W - 2 * M, LABEL_H }, "Details", sz.caption, UI_BOLD, UI_LEFT, 0x55, 1);
+                y += LABEL_H + gap, h -= LABEL_H + gap, lines = (h - 24) / lh;
+            }
+            int one = sz.body * 7 / 5 + 2; /* a line's own height: the name stands level with the value's first line */
+            ui_text((struct ui_box){ M, y, TELL_LABEL - 24, one }, tell[i].label, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+            ui_text((struct ui_box){ M + TELL_LABEL, y, UI_W - 2 * M - TELL_LABEL, lines > 1 ? lines * lh + sz.body / 2 : one }, tell[i].text, sz.body,
+                    UI_REGULAR, UI_LEFT, 0, lines > 0 ? lines : 1);
+        }
+        y += h;
+    }
+    if (pages > 1) draw_pages(discover.told, pages);
+}
+/* The book page's description, and the way on to all of it. */
+static struct ui_box discover_blurb(void)
+{
+    int y = BAR + HEAD + 16 + 320 + 32 + 120 + 32;
+    return (struct ui_box){ M, y, UI_W - 2 * M, discover_formats().y - 72 - y };
 }
 
 static void draw_discover(void)
 {
-    char words[80], name[64];
+    char name[64];
     if (discover.typing) {
         draw_title(discover.n ? "Search" : "Discover", "Discover", nullptr);
         struct ui_box field = FIELD;
@@ -2948,53 +3102,71 @@ static void draw_discover(void)
         ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *discover.query ? discover.query : "Title or author",
                 sz.body, UI_REGULAR, UI_LEFT, *discover.query ? 0 : 0x77, 1);
         ui_text((struct ui_box){ M, field.y + field.h + 24, UI_W - 2 * M, 56 }, discover_busy() ? "A book is on its way. Search once it arrives."
-                : "Free books from Standard Ebooks", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+                : "Free books from Standard Ebooks and Project Gutenberg", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
         draw_keys("Search");
         return;
     }
     if (discover.picking) { /* the shelves, the one in view checked, as Library's Show */
         draw_title("Show", "Discover", nullptr);
-        size_t shown = panel_rows(DISCOVER_SHELVES);
-        for (size_t k = 0; k < shown && panel_page * shown + k < DISCOVER_SHELVES; ++k) {
+        size_t shown = panel_rows(shelves_on());
+        for (size_t k = 0; k < shown && panel_page * shown + k < shelves_on(); ++k) {
             size_t i = panel_page * shown + k;
             struct ui_box b = panel_row(k);
-            bool on = !strcmp(discover.shelf, discover_shelves[i]);
-            shelf_title(discover_shelves[i], name, sizeof name);
+            bool on = !strcmp(discover.shelf, on_shelves[i]);
+            shelf_title(on_shelves[i], name, sizeof name);
             draw_row((struct ui_box){ b.x, b.y, b.w - 72, b.h }, nullptr, nullptr, name, nullptr, nullptr, false);
             if (on) ui_text((struct ui_box){ UI_W - M - 72, b.y, 72, b.h }, UI_CHECK, sz.icon, UI_ICON, UI_RIGHT, 0, 1);
         }
-        draw_pages(panel_page, panel_pages(DISCOVER_SHELVES));
+        draw_pages(panel_page, panel_pages(shelves_on()));
         return;
     }
-    if (discover.about != SIZE_MAX) { /* one book: its cover, what the site says of it, and one action */
+    if (discover.about != SIZE_MAX && discover.telling) { draw_tell(); return; }
+    if (discover.about != SIZE_MAX) { /* one book, as a store shows it: who and where from, its facts, what it is, then the action */
         size_t a = discover.about;
-        char cover[64], path[640], action[48];
+        char cover[64], path[640], action[48], fact[3][40];
+        const char *label[3];
         draw_title("Book", "Discover", nullptr);
         snprintf(cover, sizeof cover, FOUND "%zu.gray", a);
         int top = BAR + HEAD + 16, x = M + 240 + 40, w = UI_W - x - M;
         draw_gray((struct ui_box){ M, top, 240, 320 }, cover, discover.found[a].title);
         struct ui_box t = ui_text((struct ui_box){ x, top, w, sz.title * 4 }, discover.found[a].title, sz.title, UI_BOLD, UI_LEFT, 0, 3);
         t = ui_text((struct ui_box){ x, t.y + t.h + 16, w, sz.body * 3 / 2 }, discover.found[a].author, sz.body, UI_REGULAR, UI_LEFT, 0x33, 1);
-        if (discover.words > 0) { /* 461,521 words, and how easy they read */
+        ui_text((struct ui_box){ x, t.y + t.h + 16, w, sz.caption * 3 / 2 }, discover_source(discover.found[a].id), sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+        /* Three facts side by side: how long it takes, how long it is, its language. */
+        size_t facts = 0;
+        if (discover.words > 0) {
+            time_text(fact[facts], sizeof *fact), label[facts++] = "Reading time";
             char n[24];
-            int l = snprintf(n, sizeof n, "%lld", discover.words), o = 0;
-            for (int d = 0; d < l; ++d) o += snprintf(words + o, sizeof words - (size_t)o, "%s%c", d && (l - d) % 3 == 0 ? "," : "", n[d]);
-            snprintf(words + o, sizeof words - (size_t)o, " words%s%s", *discover.ease ? ", " : "", discover.ease);
-            ui_text((struct ui_box){ x, t.y + t.h + 16, w, sz.caption * 3 }, words, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 2);
+            digits_grouped(discover.guessed ? (discover.words + 500) / 1000 * 1000 : discover.words, n, sizeof n);
+            snprintf(fact[facts], sizeof *fact, "%s%s", discover.guessed ? "~" : "", n), label[facts++] = "Words";
         }
-        int y = top + 320 + 40;
-        const char *note = !strcmp(discover.state, "reading") ? "Reading what Standard Ebooks says of it…" : discover.abstract;
-        struct ui_box ab = ui_text((struct ui_box){ M, y, UI_W - 2 * M, sz.body * 7 }, note, sz.body, UI_REGULAR, UI_LEFT, 0, 4);
-        if (*discover.subjects) {
-            char list[240] = "";
-            size_t used = 0;
-            for (char *c = discover.subjects; *c && used + 40 < sizeof list; c += strcspn(c, ",") + (c[strcspn(c, ",")] == ',')) {
-                char one[40];
-                snprintf(one, sizeof one, "%.*s", (int)strcspn(c, ","), c);
-                shelf_title(one, name, sizeof name);
-                used += (size_t)snprintf(list + used, sizeof list - used, "%s%s", used ? ", " : "", name);
+        if (*discover.language) snprintf(fact[facts], sizeof *fact, "%s", discover.language), label[facts++] = "Language";
+        int fy = top + 320 + 32, fw = (UI_W - 2 * M) / 3;
+        for (size_t k = 0; k < facts; ++k) {
+            struct ui_box b = { M + (int)k * fw, fy, fw, 120 };
+            if (k) ui_fill((struct ui_box){ b.x, fy + 20, 2, 80 }, 0xcc);
+            int in = k ? 32 : 0;
+            ui_text((struct ui_box){ b.x + in, fy + 8, b.w - in - 8, sz.caption * 3 / 2 }, label[k], sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+            ui_text((struct ui_box){ b.x + in, fy + 8 + sz.caption * 3 / 2 + 8, b.w - in - 8, sz.body * 3 / 2 }, fact[k], sz.body, UI_BOLD, UI_LEFT, 0, 1);
+        }
+        struct ui_box blurb = discover_blurb();
+        const char *text = !strcmp(discover.state, "reading") ? "Reading about it…" : *discover.description ? discover.description : discover.abstract;
+        int lh = pitch(sz.body), lines = (blurb.h - sz.caption * 2) / lh; /* and a line for the way on */
+        if (*text) {
+            /* The first paragraph's whole sentences, as many as the page holds; the rest is a tap on. */
+            char one[1200];
+            int cut = (int)strcspn(text, "\n"), fit = 0;
+            for (int end = 0; end < cut;) {
+                const char *stop = strstr(text + end, ". ");
+                int next = stop && stop - text < cut ? (int)(stop - text) + 1 : cut;
+                snprintf(one, sizeof one, "%.*s", next, text);
+                if (ui_text_lines(one, blurb.w, sz.body, UI_REGULAR) > lines) break;
+                fit = next, end = next + 1;
             }
-            ui_text((struct ui_box){ M, ab.y + ab.h + 24, UI_W - 2 * M, sz.caption * 3 / 2 }, list, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+            snprintf(one, sizeof one, "%.*s", fit ? fit : cut, text); /* one sentence too long for the page is cut */
+            struct ui_box b = ui_text((struct ui_box){ blurb.x, blurb.y, blurb.w, lines * lh + sz.body / 2 }, one, sz.body, UI_REGULAR, UI_LEFT, 0x22, lines > 0 ? lines : 1);
+            if (strcmp(discover.state, "reading"))
+                ui_text((struct ui_box){ blurb.x, b.y + b.h + 20, blurb.w, sz.caption * 3 / 2 }, "More about this book", sz.caption, UI_BOLD, UI_LEFT, 0, 1);
         }
         long long got = 0, total = 0;
         if (discover_have(a, path, sizeof path)) snprintf(action, sizeof action, "Read");
@@ -3002,11 +3174,22 @@ static void draw_discover(void)
         else if (discover.getting == a && !strncmp(discover.state, "failed", 6)) snprintf(action, sizeof action, "Try again");
         else if (discover.getting == a) snprintf(action, sizeof action, "Downloading\u2026");
         else snprintf(action, sizeof action, "Add to library");
-        struct ui_box button = discover_action();
+        struct ui_box button = discover_action(), row = discover_formats();
         ui_round(button, RADIUS, discover.getting == a && discover.job >= 0 ? 0x88 : 0); /* pale while it comes */
         ui_text(button, action, sz.body, UI_BOLD, UI_CENTER, 255, 1);
+        unsigned have = discover.found[a].formats;
+        if (strcmp(action, "Read")) { /* once it is here, what it came as no longer matters */
+            ui_frame(row, 2, RADIUS, 0xaa);
+            for (int f = 0; f < EREADEROS_FORMATS; ++f) {
+                if (!(have >> f & 1)) continue;
+                struct ui_box b = discover_format(have, f);
+                bool on = f == discover.format;
+                if (on) ui_round((struct ui_box){ b.x + 6, b.y + 6, b.w - 12, b.h - 12 }, RADIUS - 6, 0); /* concentric with the frame */
+                ui_text(b, ereaderos_formats[f].label, sz.caption, on ? UI_BOLD : UI_REGULAR, UI_CENTER, on ? 255 : 0x33, 1);
+            }
+        }
         if (discover.getting == a && !strncmp(discover.state, "failed", 6))
-            ui_text((struct ui_box){ M, button.y - 64, UI_W - 2 * M, 56 }, !wifi_on() || !*wifi_ssid ? "Connect to Wi-Fi in Settings to get it." : discover.state + 7,
+            ui_text((struct ui_box){ M, row.y - 64, UI_W - 2 * M, 56 }, !wifi_on() || !*wifi_ssid ? "Connect to Wi-Fi in Settings to get it." : discover.state + 7,
                     sz.caption, UI_REGULAR, UI_CENTER, 0x33, 1);
         return;
     }
@@ -3017,7 +3200,7 @@ static void draw_discover(void)
     ui_text((struct ui_box){ M + w + 12, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
     int top = BAR + HEAD + CHIPS;
     bool offline = !wifi_on() || !*wifi_ssid; /* the fix, not only the fault: no network says where to get one */
-    const char *note = !strcmp(discover.state, "searching") ? "Looking…" : !strncmp(discover.state, "failed", 6) && discover.getting == SIZE_MAX
+    const char *note = !shelves_on() ? "Every source is off. Turn one on in Settings, under Discover." : !strcmp(discover.state, "searching") ? "Looking…" : !strncmp(discover.state, "failed", 6) && discover.getting == SIZE_MAX
         ? (offline ? "Connect to Wi-Fi in Settings to find free books." : discover.state + 7) : !strncmp(discover.state, "0 found", 7) ? "No books found. Try other words." : nullptr;
     if (note) { ui_text((struct ui_box){ M, top + 80, UI_W - 2 * M, 160 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 3); return; }
     size_t first = discover.page * found_rows();
@@ -3028,11 +3211,16 @@ static void draw_discover(void)
         draw_gray((struct ui_box){ M, y + 20, 120, 160 }, cover, discover.found[i].title);
         struct ui_box title = ui_text((struct ui_box){ M + 152, y + 36, UI_W - 2 * M - 152 - 56, sz.body * 3 }, discover.found[i].title, sz.body, UI_BOLD, UI_LEFT, 0, 2);
         struct ui_box by = ui_text((struct ui_box){ M + 152, title.y + title.h + 12, UI_W - 2 * M - 152 - 56, sz.caption * 3 / 2 }, discover.found[i].author, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
-        if (discover_have(i, path, sizeof path)) ui_text((struct ui_box){ M + 152, by.y + by.h + 8, 400, sz.caption * 3 / 2 }, "On this Kindle", sz.caption, UI_BOLD, UI_LEFT, 0x33, 1);
+        struct ui_box mark = { M + 152, by.y + by.h + 8, 0, sz.caption * 3 / 2 }; /* on this Kindle, and where it is from */
+        bool here = discover_have(i, path, sizeof path);
+        if (here) mark = ui_text((struct ui_box){ mark.x, mark.y, 400, mark.h }, "On this Kindle", sz.caption, UI_BOLD, UI_LEFT, 0x33, 1);
+        char from[48];
+        snprintf(from, sizeof from, "%s%s", here ? " \u00b7 " : "", discover_source(discover.found[i].id));
+        ui_text((struct ui_box){ mark.x + mark.w, mark.y, UI_W - M - 56 - mark.x - mark.w, mark.h }, from, sz.caption, UI_REGULAR, UI_LEFT, 0x77, 1);
         ui_text((struct ui_box){ UI_W - M - 56, y, 56, FOUND_ROW }, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0x77, 1); /* it opens its page */
     }
     /* Pages across the site's pages: "Page 3" while it has more, "Page 3 of 4" once the last is here. */
-    size_t at = (size_t)(discover.number - 1) * discover_screens() + discover.page + 1, all = (size_t)(discover.number - 1) * discover_screens() + found_pages();
+    size_t at = discover_before() + discover.page + 1, all = discover_before() + found_pages();
     bool back = discover.page || discover.number > 1, on = discover.page + 1 < found_pages() || discover.more;
     if (back || on) {
         char where[32];
@@ -3040,7 +3228,7 @@ static void draw_discover(void)
         ui_text(PREVIOUS, UI_BACK, sz.small, UI_ICON, UI_CENTER, back ? 0 : 0xcc, 1);
         ui_text((struct ui_box){ PREVIOUS.x + PREVIOUS.w, NAV - FOOT, NEXT.x - PREVIOUS.x - PREVIOUS.w, FOOT }, where, sz.caption, UI_REGULAR, UI_CENTER, 0x33, 1);
         ui_text(NEXT, UI_NEXT, sz.small, UI_ICON, UI_CENTER, on ? 0 : 0xcc, 1);
-    } else ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, "Free books from Standard Ebooks", sz.caption, UI_REGULAR, UI_CENTER, 0x77, 1);
+    } else ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, "Free books from Standard Ebooks and Project Gutenberg", sz.caption, UI_REGULAR, UI_CENTER, 0x77, 1);
 }
 
 /* A page of the shelf or search in view, from the site: nothing kept from the last. */
@@ -3059,7 +3247,10 @@ static void discover_fetch(int number)
 static void discover_open(void)
 {
     panel = DISCOVER, discover.typing = discover.picking = false, key_layer = 0;
-    if (!discover.n && discover.job < 0) discover_fetch(1);
+    size_t on = shelves_on(), k = 0;
+    while (*discover.shelf && k < on && strcmp(on_shelves[k], discover.shelf)) ++k;
+    if (*discover.shelf && k == on && on) snprintf(discover.shelf, sizeof discover.shelf, "%s", on_shelves[0]), discover.n = 0; /* its source went off */
+    if (!discover.n && discover.job < 0 && on) discover_fetch(1);
     draw(BELOW);
 }
 
@@ -3077,12 +3268,12 @@ static void on_discover(struct ui_touch t)
     }
     if (discover.picking) {
         if (press_back(t)) { discover.picking = false; draw(BELOW); return; }
-        if (turn(t, &panel_page, panel_pages(DISCOVER_SHELVES))) return;
-        size_t shown = panel_rows(DISCOVER_SHELVES);
-        for (size_t k = 0; k < shown && panel_page * shown + k < DISCOVER_SHELVES; ++k)
+        if (turn(t, &panel_page, panel_pages(shelves_on()))) return;
+        size_t shown = panel_rows(shelves_on());
+        for (size_t k = 0; k < shown && panel_page * shown + k < shelves_on(); ++k)
             if (press(t, panel_row(k))) {
                 if (discover_busy()) return; /* the list stays until the book arrives */
-                snprintf(discover.shelf, sizeof discover.shelf, "%s", discover_shelves[panel_page * shown + k]);
+                snprintf(discover.shelf, sizeof discover.shelf, "%s", on_shelves[panel_page * shown + k]);
                 discover.picking = false;
                 discover_fetch(1);
                 draw(BELOW);
@@ -3093,11 +3284,27 @@ static void on_discover(struct ui_touch t)
     if (discover.about != SIZE_MAX) {
         size_t a = discover.about;
         char path[640];
+        if (discover.telling) {
+            size_t starts[TELL_PARTS];
+            if (press_back(t)) { discover.telling = false; draw(BELOW); return; }
+            (void)turn(t, &discover.told, tell_pages(tell_parts(), starts));
+            return;
+        }
         if (press_back(t)) { discover.about = SIZE_MAX; draw(BELOW); return; }
+        if (strcmp(discover.state, "reading") && (*discover.description || *discover.abstract || discover.words) && press(t, discover_blurb())) {
+            discover.telling = true, discover.told = 0;
+            draw(BELOW);
+            return;
+        }
+        unsigned have = discover.found[a].formats;
+        if (!discover_have(a, path, sizeof path) && !(discover.job >= 0 && discover.getting == a))
+            for (int f = 0; f < EREADEROS_FORMATS; ++f)
+                if (have >> f & 1 && press(t, discover_format(have, f))) { discover.format = f; draw(BELOW); return; }
         if (!press(t, discover_action())) return;
         if (discover_have(a, path, sizeof path)) { panel = NO_PANEL, books_stale = true; load(); open_path(path, format_of(path), nullptr); return; }
         if (discover.job >= 0 && discover.getting == a) return; /* it is on its way */
-        char *argv[] = { "ereaderos-discover", "get", discover.found[a].id, discover.found[a].title, discover.found[a].author, nullptr };
+        char *argv[] = { "ereaderos-discover", "get", discover.found[a].id, discover.found[a].title, discover.found[a].author,
+                         (char *)ereaderos_formats[discover.format].code, nullptr };
         discover_stop(); /* covers still coming for the list wait: the book comes first */
         discover.getting = a, discover.shown = -1;
         snprintf(discover.state, sizeof discover.state, "0 0");
@@ -3108,9 +3315,9 @@ static void on_discover(struct ui_touch t)
     if (press_back(t)) { panel = NO_PANEL; draw(BELOW); return; }
     if (press_icon(t, DONE)) { discover.typing = true, key_layer = 0; draw(BELOW); return; }
     if (press_shape(t, FILTER, (struct ui_box){ M - 16, FILTER.y + 8, 340, FILTER.h - 16 }, RADIUS)) {
-        size_t shown = panel_rows(DISCOVER_SHELVES), at = 0;
-        while (at < DISCOVER_SHELVES && strcmp(discover_shelves[at], discover.shelf)) ++at;
-        discover.picking = true, panel_page = at < DISCOVER_SHELVES ? at / shown : 0; /* opens where the shelf in view is */
+        size_t shown = panel_rows(shelves_on()), at = 0;
+        while (at < shelves_on() && strcmp(on_shelves[at], discover.shelf)) ++at;
+        discover.picking = true, panel_page = at < shelves_on() ? at / shown : 0; /* opens where the shelf in view is */
         draw(BELOW);
         return;
     }
@@ -3124,7 +3331,10 @@ static void on_discover(struct ui_touch t)
     for (size_t i = first; i < discover.n && i < first + found_rows(); ++i)
         if (press(t, (struct ui_box){ 0, BAR + HEAD + CHIPS + (int)(i - first) * FOUND_ROW, UI_W, FOUND_ROW })) {
             char *argv[] = { "ereaderos-discover", "about", discover.found[i].id, nullptr };
-            discover.about = i, *discover.abstract = *discover.ease = *discover.subjects = '\0', discover.words = 0;
+            discover.about = i, discover.telling = false, discover.words = discover.readers = 0;
+            *discover.abstract = *discover.ease = *discover.subjects = *discover.language = *discover.released = *discover.description = '\0';
+            discover_about(); /* what is known of it already: the demo's, or the last time it was open */
+            discover.format = __builtin_ctz(discover.found[i].formats | 1u << EREADEROS_FORMATS); /* the first it has */
             if (!discover_busy()) { /* while a book comes, its page shows without what the site says */
                 discover_stop();
                 snprintf(discover.state, sizeof discover.state, "reading");
@@ -3484,6 +3694,7 @@ static void on_settings(struct ui_touch t)
         case COVER_SWITCH: flip("cover", 1); break;
         case DISPLAY_OPEN: settings_page = DISPLAY_PAGE; break;
         case LOCALSEND_OPEN: settings_page = LOCALSEND_PAGE; break;
+        case SOURCES_OPEN: settings_page = SOURCES_PAGE; break;
         case WIFI_OPEN: settings_page = WIFI_PAGE, wifi_from = TOP; *wifi_note = '\0'; wifi_refresh(); wifi_scan(); break;
         case WIFI_SWITCH: wifi_toggle(); break;
         case WIFI_SCAN: wifi_scan(); break;
@@ -3538,6 +3749,11 @@ static void on_settings(struct ui_touch t)
             break;
         case SHOW_DATE: flip("show_date", 1); draw(SCREEN); return;
         case SHOW_PERCENT: flip("show_percent", 1); draw(SCREEN); return;
+        case SOURCE_STANDARD: case SOURCE_GUTENBERG: /* Discover starts again from what is on */
+            flip(e[i].act == SOURCE_STANDARD ? "discover_standard" : "discover_gutenberg", 1);
+            discover_stop(), discover.n = 0, discover.about = SIZE_MAX, discover.telling = false;
+            draw(SCREEN);
+            return;
         case REFRESH: draw(SCREEN); return;
         case RESTART: dialog = ASK_RESTART; break;
         case POWER_OFF: dialog = ASK_POWER_OFF; break;
@@ -4162,6 +4378,7 @@ int ereaderos_home_main(int, char **)
     sigprocmask(SIG_BLOCK, &stop, nullptr);
     int signals = signalfd(-1, &stop, SFD_CLOEXEC);
     ereaderos_warm_end(); /* one a shell before this one left */
+    discover_init();
     /* Books that arrive (LocalSend, a copy in Terminal) show up at once. */
     library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(library_watch, LIBRARY, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);

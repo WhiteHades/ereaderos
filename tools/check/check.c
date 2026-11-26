@@ -154,7 +154,7 @@ static void start_over(void)
     *shelf_name = '\0';
     launching = asleep = stats_open = searching = dock = sheet = false;
     details = -1, panel = NO_PANEL, panel_page = 0, dialog = NO_DIALOG, key_layer = 0; /* nothing of the last page carries over */
-    discover.n = 0, discover.page = 0, discover.typing = discover.picking = false, discover.getting = discover.about = SIZE_MAX, *discover.query = '\0';
+    discover.n = 0, discover.page = 0, discover.typing = discover.picking = discover.telling = false, discover.getting = discover.about = SIZE_MAX, *discover.query = '\0';
     snprintf(discover.shelf, sizeof discover.shelf, "popular"), discover.number = 1;
     tab = HOME, shelf = ALL, order = BY_RECENT, page = home_top = home_depth = app_page = 0, grid = true, settings_page = TOP;
     memset(shelves.page, 0, sizeof shelves.page);
@@ -187,6 +187,7 @@ static bool from_books(const char *s)
     for (int i = 0; i < BOOKS; ++i) if (strstr(books[i].title, s) || strstr(s, books[i].title) || strstr(s, books[i].name) || strstr(s, books[i].author)) return true;
     for (size_t i = 0; i < discover.n; ++i) /* what a source sends is its books' own words, as the library's are */
         if (!strcmp(s, discover.found[i].title) || !strcmp(s, discover.found[i].author)) return true;
+    if (*s && (strstr(discover.description, s) || strstr(discover.abstract, s))) return true; /* and what it says of them */
     /* A highlight's place: its chapter, from the book, then ", Page N". */
     const char *page = strstr(s, ", Page ");
     char chapter[200];
@@ -224,7 +225,7 @@ static void check_text(const struct shown *s)
     for (size_t i = 0; i < sizeof heavy / sizeof *heavy; ++i) if (strstr(s->text, heavy[i])) fail("wording", "\"%s\" says \"%s\"", s->text, heavy[i]);
     if (from_books(s->text) || strlen(s->text) < 3) return;
     static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Files", "Apps", "Settings", "UTC", "EPUB",
-                                         "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM", "Standard Ebooks", "Ebooks" };
+                                         "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM", "Standard Ebooks", "Ebooks", "Project Gutenberg", "Gutenberg", "EPUB", "AZW3", "MOBI", "PDF" };
     int capitals = 0;
     for (const char *c = strchr(s->text, ' '); c && c[1]; c = strchr(c + 1, ' ')) {
         bool named = c[1] < 'A' || c[1] > 'Z' || (c > s->text && strchr(".:,?", c[-1]));
@@ -496,7 +497,8 @@ static void shots(void)
         go(SETTINGS), shot("book-home-settings");
         start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
         start_over(), go(APPS), tap("Discover"), shot("discover-shelf"), tap("Search"), key("moby"), shot("discover-search");
-        key_enter(), shot("discover-results"), tap("Moby Dick"), shot("discover-book"), tap("Discover"), tap_at(M + 80, FILTER.y + FILTER.h / 2), shot("discover-shelves");
+        key_enter(), shot("discover-results"), tap("Moby Dick"), shot("discover-book"), tap("Discover"), tap("Frankenstein"), shot("discover-formats"), tap("More about this book"), shot("discover-about"), swipe(900, 700, 150, 700), shot("discover-about2"), tap("Book"), tap("AZW3"), shot("discover-azw3"), tap("Discover"), tap("Alice's Adventures in Wonderland"), tap("MOBI"), shot("discover-gutenberg"),
+            tap("Discover"), tap_at(M + 80, FILTER.y + FILTER.h / 2), shot("discover-shelves");
         start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection"), tap("123"), tap("#+="), shot("symbols");
     }
     night = 0; /* the site's pictures */

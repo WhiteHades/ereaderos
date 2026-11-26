@@ -86,6 +86,10 @@ void ui_corners(struct ui_box box, int radius, uint8_t gray);
  * cut; one line is centred vertically. Returns the box the text covers. */
 struct ui_box ui_text(struct ui_box box, const char *text, int px, enum ui_font font,
                       enum ui_align align, uint8_t gray, int lines);
+/* Whether each word of the text fits the width whole at this size: a word too wide is cut letter by letter. */
+bool ui_words_fit(const char *text, int width, int px, enum ui_font font);
+/* How many lines the text takes at this width and size, drawing nothing. */
+int ui_text_lines(const char *text, int width, int px, enum ui_font font);
 /* Bilinear scale of a row-major grayscale image into the box. */
 void ui_image(struct ui_box box, const uint8_t *pixels, int width, int height);
 int ui_show(struct ui_box box, enum ui_wave wave);
