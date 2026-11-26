@@ -6,7 +6,7 @@
  *   ereaderos-discover browse WHAT [PAGE]       the same, for popular, newest or a subject
  *   ereaderos-discover about ID                 a book's abstract, length, ease and subjects
  *   ereaderos-discover get ID TITLE AUTHOR [FORMAT]  the book into /mnt/us/documents/Books, resumed and
- *                                               checked; FORMAT epub (the default), azw3, mobi, pdf or txt
+ *                                               checked; FORMAT epub (the default), mobi or pdf
  * Progress and the end are one line in /run/ereaderos/discover/state: "searching", "N found",
  * "GOT TOTAL", "done PATH" or "failed WHY". */
 #include "ereaderos.h"
@@ -582,7 +582,7 @@ static void gutenberg(char *page, int, char *out, size_t size)
         bool text = !kind || (next && kind > next) || !strncmp(kind + 14, "Text\"", 5); /* never a recording or a picture */
         size_t span = next ? (size_t)(next - p) : strlen(p); /* this book's own entry */
         unsigned formats = (memmem(p, span, "\"application/epub+zip\"", 22) ? 1u << EREADEROS_EPUB : 0)
-            | (memmem(p, span, "\"application/x-mobipocket-ebook\"", 32) ? 1u << EREADEROS_AZW3 | 1u << EREADEROS_MOBI : 0)
+            | (memmem(p, span, "\"application/x-mobipocket-ebook\"", 32) ? 1u << EREADEROS_MOBI : 0)
             | (memmem(p, span, "\"application/pdf\"", 17) ? 1u << EREADEROS_PDF : 0);
         if (number > 0 && text && formats && !(c && (!next || c < next) && !strncmp(c + 12, "true", 4))) line(out, size, &used, id, title, author, formats, jpg);
         p = next ? next : p + 6;
@@ -766,7 +766,7 @@ static bool whole_epub(const char *path)
     return ok;
 }
 
-/* A Kindle book (AZW3, or Gutenberg's KF8) begins as every Mobipocket file does, its name in the first 32
+/* A MOBI book begins as every Mobipocket file does, its name in the first 32
  * bytes and BOOKMOBI at 60; its length is checked by the answer's. */
 static bool whole_mobi(const char *path)
 {
@@ -789,7 +789,7 @@ static bool whole_pdf(const char *path)
 }
 static bool whole(const char *path, int format)
 {
-    return format == EREADEROS_AZW3 || format == EREADEROS_MOBI ? whole_mobi(path) : format == EREADEROS_PDF ? whole_pdf(path) : whole_epub(path);
+    return format == EREADEROS_MOBI ? whole_mobi(path) : format == EREADEROS_PDF ? whole_pdf(path) : whole_epub(path);
 }
 
 /* A Lua string as KOReader reads it. */
@@ -806,7 +806,7 @@ static size_t lua_quoted(char *out, size_t size, const char *text)
     return n;
 }
 
-/* Only an EPUB names itself right in KOReader: an AZW3 can call itself by a page's name ("Uncopyright"), a
+/* Only an EPUB surely names itself right in KOReader: a Kindle file can call itself by a page's name, a
  * PDF by whatever made it, a text file by its file name. KOReader's own edit of a book's details says the source's title and author,
  * where KOReader keeps it beside the book: Library and KOReader both read it, the owner can change it. */
 static void name_it(const char *path, const char *title, const char *author)
@@ -885,11 +885,11 @@ static int get(const char *id, const char *title, const char *author, int format
     int gutenberg_id = !strncmp(id, "pg:", 3) ? atoi(id + 3) : 0;
     /* Gutenberg's mirror keeps what it makes under cache/epub/N/, and a PDF, which a volunteer made, where
      * the book itself lives: a folder for each digit but the last, then N (13309 is 1/3/3/0/13309). */
-    static const char *const mirror[] = { "pg%d-images-3.epub", "pg%d-images-kf8.mobi", "pg%d-images.mobi", "%d-pdf.pdf" },
-        *const own[] = { "ebooks/%d.epub3.images", "ebooks/%d.kf8.images", "ebooks/%d.kindle.images", "files/%d/%d-pdf.pdf" };
+    static const char *const mirror[] = { "pg%d-images-3.epub", "pg%d-images.mobi", "%d-pdf.pdf" },
+        *const own[] = { "ebooks/%d.epub3.images", "ebooks/%d.kindle.images", "files/%d/%d-pdf.pdf" };
     /* Where to ask, in order; each try that fails moves to the next. A PDF lives in the collection itself,
      * which the fast mirrors keep (xmission: a 606 KB PDF in 1.9 s against 28.6 s from pglaf); what
-     * Gutenberg makes (EPUB, AZW3, MOBI) only pglaf keeps. */
+     * Gutenberg makes (EPUB, MOBI) only pglaf keeps. */
     char urls[3][600];
     int count = 1;
     if (gutenberg_id) {
@@ -907,7 +907,7 @@ static int get(const char *id, const char *title, const char *author, int format
         snprintf(urls[count++] + k, 600 - (size_t)k, own[format], gutenberg_id, gutenberg_id);
         snprintf(url, sizeof url, "%s", urls[0]);
     } else {
-        if (format != EREADEROS_EPUB && format != EREADEROS_AZW3) { state("failed Standard Ebooks has no %s", ereaderos_formats[format].label); return 1; }
+        if (format != EREADEROS_EPUB) { state("failed Standard Ebooks has no %s", ereaderos_formats[format].label); return 1; }
         snprintf(slug, sizeof slug, "%s", id + 8);
         for (char *c = slug; *c; ++c) if (*c == '/') *c = '_';
         char file[340];
@@ -1237,6 +1237,6 @@ int ereaderos_discover(int argc, char **argv)
     int format = EREADEROS_EPUB;
     if (argc == 6) while (format < EREADEROS_FORMATS && strcmp(argv[5], ereaderos_formats[format].code)) ++format;
     if ((argc == 5 || argc == 6) && format < EREADEROS_FORMATS && !strcmp(argv[1], "get") && book) return get(argv[2], argv[3], argv[4], format);
-    fputs("usage: ereaderos-discover search WORDS [PAGE] | browse most-read|popular|newest|SUBJECT [PAGE] | about ID | get ID TITLE AUTHOR [epub|azw3|mobi|pdf|txt] | dictionary ID\n", stderr);
+    fputs("usage: ereaderos-discover search WORDS [PAGE] | browse most-read|popular|newest|SUBJECT [PAGE] | about ID | get ID TITLE AUTHOR [epub|mobi|pdf] | dictionary ID\n", stderr);
     return 2;
 }

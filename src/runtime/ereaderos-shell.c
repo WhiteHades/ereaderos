@@ -84,7 +84,7 @@ static struct { int caption, body, title, headline, display, row, small, icon, l
  * opens each in an app whose desktop entry declares the type. */
 static const struct { const char ext[5]; const char *mime; } formats[] = {
     { "epub", "application/epub+zip" }, { "pdf", "application/pdf" }, { "mobi", "application/x-mobipocket-ebook" },
-    { "azw", "application/vnd.amazon.ebook" }, { "azw3", "application/vnd.amazon.mobi8-ebook" },
+    { "azw", "application/vnd.amazon.ebook" },
     { "fb2", "application/x-fictionbook+xml" }, { "cbz", "application/vnd.comicbook+zip" },
     { "djvu", "image/vnd.djvu" }, { "txt", "text/plain" }, { "html", "text/html" }, { "rtf", "application/rtf" },
     { "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
@@ -1898,7 +1898,7 @@ static void draw_details(void)
     progress_text(it, done);
     snprintf(facts, sizeof facts, "%s, %.1f MB, %s", formats[it->format].ext,
              stat(at(it->path), &st) ? 0.0 : (double)st.st_size / 1048576, done);
-    for (char *c = facts; *c && *c != ','; ++c) *c = (char)toupper((unsigned char)*c); /* AZW3, FB2: a digit stays a digit */
+    for (char *c = facts; *c && *c != ','; ++c) *c = (char)toupper((unsigned char)*c); /* FB2: a digit stays a digit */
     draw_title("Book", tab_names[tab], nullptr); /* every page is named in the bottom bar; the body has its title */
     int x = M + HERO_W + 40, w = UI_W - M - x, y = BAR + HEAD;
     draw_cover((struct ui_box){ M, y, HERO_W, HERO_H }, at(it->path), at(it->title));
