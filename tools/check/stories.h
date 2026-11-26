@@ -35,13 +35,16 @@ static size_t stories(void)
     STORY("a slide up from the light closes quick controls and leaves the light") { ++n; tap_at(536, 40); int y = SLIDER.y + 60, was = setting("frontlight", -1); touch_at(0, SLIDER.x + SLIDER.w - 30, y); touch_at(1, SLIDER.x + SLIDER.w - 30, y - 200); touch_at(2, SLIDER.x + SLIDER.w - 30, y - 300); if (sheet || setting("frontlight", -1) != was || ereaderos_light_get() != was) fail("story", "%s", story); }
     STORY("in the raised strip, a tap on the cover reads on and a hold goes Home") { ++n; go(SETTINGS); tap("Personalize"); tap("Style"); tap_at(line_card(STRIP).x + 100, line_card(STRIP).y + 200); tap("Personalize"); tap("Settings"); struct ui_box b = slot_box(FIRST_PLACE + tab_place(HOME), DOCK); tap_at(536, 1430); hold_at(b.x + TAB / 2, DOCK.y + DOCK.h - 20); see("Continue reading"); tap_at(536, 1430); tap_at(b.x + TAB / 2, DOCK.y + DOCK.h - 20); opened_book("The Count of Monte Cristo"); }
     STORY("fast typing keeps every key, fingers overlapping") { ++n; go(APPS); tap("Discover"); tap("Search"); see("Title or author"); roll('m', 'o'); key("by"); see("moby"); }
-    STORY("discover opens on its shelves, searches, and a book's page adds it to the library") { ++n; go(APPS); tap("Discover"); see("Popular"); see("Moby Dick");
-        tap("Search"); see("Title or author"); key("moby"); key_enter(); see("Moby Dick"); see("Free books from Standard Ebooks and Project Gutenberg");
-        see("In library"); tap("Moby Dick"); see("Book"); see("Read"); gone("Add to library"); tap("Discover");
+    STORY("discover opens on its shelves, searches, and a book's page adds it to the library") { ++n; go(APPS); tap("Discover"); see("Popular"); see("Frankenstein");
+        tap("Search"); see("Title or author"); key("moby"); key_enter(); see("In library"); see("Free books from Standard Ebooks and Project Gutenberg");
+        see("In library"); tap("In library"); see("Book"); see("Read"); gone("Add to library"); tap("Discover");
         tap("Frankenstein"); see("Add to library"); see("EPUB"); see("AZW3"); gone("MOBI"); gone("PDF"); tap("AZW3"); tap("Add to library"); see("Try again"); }
-    STORY("discover shows covers or a list, as library does, from the same choice") { ++n; go(APPS); tap("Discover"); see("Moby Dick"); gone("Herman Melville");
+    STORY("discover shows covers or a list, as library does, from the same choice") { ++n; go(APPS); tap("Discover"); see("In library"); see("Frankenstein"); gone("Herman Melville");
         tap_at(VIEW.x + VIEW.w / 2, VIEW.y + VIEW.h / 2); see("Herman Melville"); see("In library"); tap("Apps"); go(SETTINGS); tap("Personalize"); see("Library and Discover"); see("List");
         tap("Library and Discover"); tap("Covers"); tap("Personalize"); see("Covers"); }
+    STORY("discover keeps its books in view when the view changes in settings") { ++n; go(APPS); tap("Discover"); discover.page = 4; /* a later screen of a long list */
+        tap("Apps"); go(SETTINGS); tap("Personalize"); tap("Library and Discover"); tap("List"); tap("Personalize"); tap("Settings"); go(APPS); tap("Discover");
+        see("Frankenstein"); see("Herman Melville"); }
     STORY("a book's page says where it is from, its facts and what it is, and all of it a tap on") { ++n; go(APPS); tap("Discover"); tap("Frankenstein");
         see("Standard Ebooks"); see("Reading time"); see("5 h 12 min"); see("77,898"); see("English"); see("More about this book");
         tap("More about this book"); see("About this book"); swipe(900, 700, 150, 700); see("Details"); see("Fairly difficult"); see("12 May 2015"); see("Horror, Science fiction");
@@ -81,7 +84,7 @@ static size_t stories(void)
         ereaderos_book_key("Été", true, t);
         if (strcmp(t, "ete")) fail("story", "%s: Été reads %s", story, t); }
     STORY("discover's shelves pick like library's show, the one in view checked") { ++n; go(APPS); tap("Discover"); tap("Popular"); see("Show"); see("New"); see("Adventure");
-        tap("Adventure"); see("Adventure"); see("Moby Dick"); }
+        tap("Adventure"); see("Adventure"); see("Frankenstein"); }
     STORY("find a book by author and title together") { ++n; go(HOME); tap_at(60, 1400); key("stoker drac"); see("Dracula"); gone("Moby Dick"); }
     STORY("a collections file cut short shows none of it") { ++n; static const char cut[] = "return {\n    [\"Poems\"] = {\n        [1] = {\n            [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n        },\n    },\n    [\"Voyages\"] = {\n        [1] = {\n"; disk_put(KO_HOME "/settings/collection.lua", cut, sizeof cut - 1, 0); collections_load(); go(LIBRARY_TAB); tap("All books"); gone("Poems"); gone("Voyages"); }
     STORY("books by one shelf") { ++n; go(LIBRARY_TAB); tap("All books"); tap("New"); gone("The Count of Monte Cristo"); see("Moby Dick"); }
