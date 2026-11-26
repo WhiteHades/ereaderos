@@ -855,7 +855,7 @@ static int get(const char *id, const char *title, const char *author, int format
         if (moved) { state("failed %s", strerror(errno)); return 1; }
         (void)unlink(tag_file);
         if (format != EREADEROS_EPUB) name_it(path, title, author);
-        char kept[1200]; /* Discover's own record: which book of which shelf became which file, for "On this Kindle" */
+        char kept[1200]; /* Discover's own record: which book of which shelf became which file, for "In library" */
         int line = snprintf(kept, sizeof kept, "%s\t%s\n", id, path), fd = open(GOT, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
         if (fd >= 0) (void)!write(fd, kept, (size_t)line), close(fd); /* one write: a line whole or not at all */
         state("done %s", path);
