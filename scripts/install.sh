@@ -3,12 +3,14 @@
 # through the Kindle's own updater. The next boot runs it once: ereaderosd keeps
 # it when Home runs steadily, otherwise the Kindle starts the slot it ran before.
 # Success means one new boot, of exactly this slot, that ereaderosd confirmed;
-# all three are read together, and the whole wait has one deadline.
+# all three are read together, and the whole wait has one deadline. A slot that
+# fails the simulator first (scripts/gate.sh) is never sent.
 #   scripts/install.sh SLOT
 set -euo pipefail
 slot=${1:?usage: scripts/install.sh SLOT}
 root=$(cd "$(dirname "$0")/.." && pwd)
 k() { "$root/scripts/kindle.py" "$@"; }
+"$root/scripts/gate.sh" "$slot"
 boot=$(k "cat /proc/sys/kernel/random/boot_id")
 "$root/scripts/update.sh" "$slot" | k "ereaderos-update install -" | tail -1
 echo "installed $slot as a trial; rebooting"
