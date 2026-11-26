@@ -4480,9 +4480,8 @@ static bool on_drag(struct ui_touch t)
     struct layout *o = drag.over;
     drag.over = nullptr;
     if (!drag.moved) { if (t.gesture == UI_NONE) draw(sheet ? OPEN_SHEET : SCREEN); return t.gesture == UI_NONE; } /* a cancel takes the outline away */
-    if (t.gesture != UI_NONE) drag.to = to; /* dropped where it was let go */
-    if (t.gesture != UI_NONE && drag.to != drag.from && drag.to != drag.from + 1)
-        layout_move(o, drag.place[drag.from], drag.to < drag.n ? drag.place[drag.to] : (size_t)drag.place[drag.n - 1] + 1);
+    if (t.gesture != UI_NONE && to != drag.from && to != drag.from + 1) /* dropped where it was let go */
+        layout_move(o, drag.place[drag.from], to < drag.n ? drag.place[to] : (size_t)drag.place[drag.n - 1] + 1);
     draw(sheet ? OPEN_SHEET : SCREEN);
     return true;
 }
