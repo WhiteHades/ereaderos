@@ -1278,10 +1278,14 @@ static void draw_status(void)
     struct ui_box c = ui_text((struct ui_box){ M, 0, 200, BAR }, clock, sz.caption, UI_BOLD, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ c.x + c.w + 20, 0, 260, BAR }, day, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
     if (!sheet) ui_text((struct ui_box){ UI_W / 2 - 40, 0, 80, BAR }, UI_DOWN, sz.small, UI_ICON, UI_CENTER, 0x88, 1);
-    int x = ui_text((struct ui_box){ UI_W - M - 72, 0, 72, BAR }, cell, sz.small + 6, UI_ICON, UI_RIGHT, 0, 1).x;
-    x = ui_text((struct ui_box){ x - 150, 0, 142, BAR }, battery, sz.caption, UI_REGULAR, UI_RIGHT, 0, 1).x;
+    /* The marks stand on the digits' baseline, each two thirds of the text size tall: a step taller than the
+     * digits, so the battery reads at a glance. Their ink in the icon font's units: ereaderos-icons.ttf. */
+    const int base = ui_baseline((struct ui_box){ 0, 0, UI_W, BAR }, sz.caption), tall = sz.caption * 2 / 3;
+    const int lows[] = { 3, -87, -100 }, highs[] = { 642, 734, 750 };
+    int x = ui_mark(UI_W - M, base, cell, 73, 587, tall, 0).x;
+    x = ui_text((struct ui_box){ x - 150, 0, 140, BAR }, battery, sz.caption, UI_REGULAR, UI_RIGHT, 0, 1).x;
     for (size_t i = 0; i < sizeof marks / sizeof *marks; ++i)
-        if (marks[i]) x = ui_text((struct ui_box){ x - 92, 0, 72, BAR }, marks[i], sz.small, UI_ICON, UI_RIGHT, inks[i], 1).x;
+        if (marks[i]) x = ui_mark(x - 20, base, marks[i], lows[i], highs[i], tall, inks[i]).x;
 }
 
 /* The keyboard is up: the search field or a password. */
