@@ -323,6 +323,14 @@ function M.resumed()
     c.setpriority(0, 0, 0)
     local function take(path) local f = io.open(path) local text = f and f:read("*a") or "" if f then f:close() os.remove(path) end return text end
     local want, shown = take("/run/ereaderos/open"), take("/run/ereaderos/shown")
+    if want == ":home" then -- locked at a wake: out of sight at once, to Home's PIN, the page never drawn
+        M.away = true
+        M.hold(UIManager)
+        local ReaderUI, FileManager = require("apps/reader/readerui"), require("apps/filemanager/filemanager")
+        local open = ReaderUI.instance or FileManager.instance
+        if open and open.menu then return M.leave(open.menu) end
+        return UIManager:quit(0)
+    end
     if want ~= ":close" then -- one that only closes never touches the panel Home owns
         rawset(_G, "EREADEROS_SHOWN", true) -- the screen is this reader's now (patch 0018)
         -- Home set the panel's inversion as it wanted it; night mode puts it back before anything is drawn.

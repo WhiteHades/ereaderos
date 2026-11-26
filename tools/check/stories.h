@@ -59,6 +59,15 @@ static size_t stories(void)
     STORY("free dictionaries are a tap away in settings") { ++n; go(SETTINGS); see("Dictionaries"); tap("Dictionaries"); see("English"); see("108,121 words, 15 MB"); see("English, larger"); }
     STORY("the reading page counts the year's finished books against a goal that steps either way") { ++n; tap("This week"); see("Finished this year"); see("0 of 12");
         struct ui_box on = step_on(goal_row()); tap_at(on.x + on.w / 2, on.y + on.h / 2); see("0 of 13"); }
+    STORY("a pin chosen twice is asked at a wake, wrong ones refused, the right one opens") { ++n;
+        static const char choose[] = "1234k1234k", wrong[] = "0000k", right[] = "1234k";
+        go(SETTINGS); tap("Sleep"); tap("PIN at wake"); see("Choose a PIN");
+        for (const char *c = choose; *c; ++c) { struct ui_box b = pin_key(*c == 'k' ? 9 : *c == '0' ? 10 : *c - '1'); tap_at(b.x + b.w / 2, b.y + b.h / 2); }
+        see("Change PIN"); lock_now(nullptr); draw(SCREEN); see("Enter your PIN"); gone("Change PIN");
+        for (const char *c = wrong; *c; ++c) { struct ui_box b = pin_key(*c == 'k' ? 9 : *c == '0' ? 10 : *c - '1'); tap_at(b.x + b.w / 2, b.y + b.h / 2); }
+        see("Wrong PIN");
+        for (const char *c = right; *c; ++c) { struct ui_box b = pin_key(*c == 'k' ? 9 : *c == '0' ? 10 : *c - '1'); tap_at(b.x + b.w / 2, b.y + b.h / 2); }
+        gone("Enter your PIN"); see("Change PIN"); (void)ereaderos_config_set("pin", ""); }
     STORY("a book's page offers the formats its source has, the first picked") { ++n; go(APPS); tap("Discover"); tap("Search"); key("alice"); key_enter();
         tap("Alice's Adventures in Wonderland"); see("EPUB"); see("AZW3"); see("MOBI"); see("Text"); gone("PDF"); tap("MOBI"); see("Add to library"); }
     STORY("a book is on this kindle by its title and author, whoever offers it and however they are written") { ++n;

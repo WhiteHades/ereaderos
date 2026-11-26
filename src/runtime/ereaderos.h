@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <sys/types.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static inline int ereaderos_fold(unsigned char c) { return (unsigned)(c - 'A') < 26 ? c + 32 : c; }
@@ -83,6 +84,7 @@ static inline void ereaderos_kept_setting(size_t i, char out[128])
 }
 
 #define EREADEROS_RUN "/run/ereaderos"
+#define EREADEROS_LOCKED EREADEROS_RUN "/locked" /* the PIN is asked before anything is shown */
 #define EREADEROS_CONTROL EREADEROS_RUN "/control"
 #define EREADEROS_CONFIG "/mnt/us/ereaderos/config"
 /* Each Kindle's USB link is EREADEROS_USB_NET N.0/24, N from its device id. */
@@ -107,6 +109,26 @@ int ereaderos_net_up(const char *interface, const char *address, int prefix);
 /* key=value lines in EREADEROS_CONFIG; returns 0 when the key is found. */
 int ereaderos_config_get(const char *key, char *value, size_t size);
 int ereaderos_config_set(const char *key, const char *value);
+/* The owner's PIN, kept as "salt:hash" in the config key "pin", never its digits. A short PIN is no secret
+ * from someone holding the card (the cable gives it, and recovery is deleting that line over USB): the
+ * hash only keeps the digits, which may be used elsewhere, off the card. */
+static inline unsigned long long ereaderos_pin_hash(const char *salt, const char *pin)
+{
+    unsigned long long h = 14695981039346656037ULL;
+    for (int round = 0; round < 20000; ++round) {
+        for (const unsigned char *c = (const unsigned char *)salt; *c; ++c) h = (h ^ *c) * 1099511628211ULL;
+        for (const unsigned char *c = (const unsigned char *)pin; *c; ++c) h = (h ^ *c) * 1099511628211ULL;
+    }
+    return h;
+}
+static inline bool ereaderos_pin_set(void) { char v[64]; return !ereaderos_config_get("pin", v, sizeof v) && strchr(v, ':'); }
+static inline bool ereaderos_pin_right(const char *pin)
+{
+    char v[64], *colon;
+    if (ereaderos_config_get("pin", v, sizeof v) || !(colon = strchr(v, ':'))) return false;
+    *colon = '\0';
+    return strtoull(colon + 1, nullptr, 16) == ereaderos_pin_hash(v, pin);
+}
 /* Night mode now: on, or within its hours when scheduled (dark=2). */
 bool ereaderos_dark(void);
 

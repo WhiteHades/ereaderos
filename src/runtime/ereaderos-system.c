@@ -414,7 +414,13 @@ static int wait_app(pid_t pid, const char *exec)
 {
     int status, ended = (int)syscall(434 /* pidfd_open */, pid, 0), told = inotify_init1(IN_CLOEXEC);
     if (told >= 0 && inotify_add_watch(told, EREADEROS_RUN, IN_CLOSE_WRITE) < 0) close(told), told = -1;
+    bool asked = false;
     for (bool gone = false; !gone;) {
+        /* Locked at a wake: the reader steps aside to Home's PIN without drawing; any other app ends. */
+        if (!asked && !access(EREADEROS_LOCKED, F_OK)) {
+            asked = true;
+            if (!strstr(exec, "ereaderos-reader") || ereaderos_write_file(EREADEROS_OPEN, ":home") || !wake()) (void)kill(pid, SIGTERM);
+        }
         if (left_home(pid, exec)) {
             if (ended >= 0) close(ended);
             if (told >= 0) close(told);

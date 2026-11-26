@@ -153,6 +153,7 @@ static void start_over(void)
     disk_put(KO_HOME "/history.lua", opened_books, sizeof opened_books - 1, 0);
     *shelf_name = '\0';
     launching = asleep = stats_open = searching = dock = sheet = setup_on = false;
+    memset(&pin, 0, sizeof pin);
     details = -1, panel = NO_PANEL, panel_page = 0, dialog = NO_DIALOG, key_layer = 0; /* nothing of the last page carries over */
     discover.n = 0, discover.page = 0, discover.typing = discover.picking = discover.telling = false, discover.getting = discover.about = SIZE_MAX, *discover.query = '\0';
     snprintf(discover.shelf, sizeof discover.shelf, "popular"), discover.number = 1;
@@ -226,7 +227,7 @@ static void check_text(const struct shown *s)
     for (size_t i = 0; i < sizeof heavy / sizeof *heavy; ++i) if (strstr(s->text, heavy[i])) fail("wording", "\"%s\" says \"%s\"", s->text, heavy[i]);
     if (from_books(s->text) || strlen(s->text) < 3) return;
     static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Files", "Apps", "Settings", "UTC", "EPUB",
-                                         "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM", "Standard Ebooks", "Ebooks", "Project Gutenberg", "Gutenberg", "EPUB", "AZW3", "MOBI", "PDF" };
+                                         "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM", "Standard Ebooks", "Ebooks", "Project Gutenberg", "Gutenberg", "EPUB", "AZW3", "MOBI", "PDF", "PIN" };
     int capitals = 0;
     for (const char *c = strchr(s->text, ' '); c && c[1]; c = strchr(c + 1, ' ')) {
         bool named = c[1] < 'A' || c[1] > 'Z' || (c > s->text && strchr(".:,?", c[-1]));
