@@ -113,7 +113,7 @@ static void watch(int fd, uint32_t tag)
  * nothing a write leaves behind proves it happened, so the folders of the books it names are watched,
  * and a book written, replaced or removed loses its line at once. The memo's own writes rewatch. */
 #define MEMO_DIR "/mnt/us/koreader/cache/cr3cache"
-static struct { int fd, cache, n, wd[CRC_MEMO_LINES]; char dir[CRC_MEMO_LINES][256]; } memo = { .fd = -1, .cache = -1 };
+static struct { int fd, cache, n, wd[CRC_MEMO_LINES]; char dir[CRC_MEMO_LINES][256]; } memo; /* zero, so it costs no file space: memo_start sets every field before use */
 
 static void memo_rewatch(void)
 {
