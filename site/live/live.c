@@ -243,7 +243,7 @@ void EXPORT(live_start)(int width, int height, int zone)
                                           "/ebooks/bram-stoker/dracula\tDracula\tBram Stoker\n"
                                           "/ebooks/jane-austen/pride-and-prejudice\tPride and Prejudice\tJane Austen\n"
                                           "/ebooks/mary-shelley/frankenstein\tFrankenstein\tMary Shelley\n" /* one not in the library */
-                                          "pg:11\tAlice's Adventures in Wonderland\tLewis Carroll\t23\n" }, /* and one of Gutenberg's */
+                                          "pg:11\tAlice's Adventures in Wonderland\tLewis Carroll\t3\n" }, /* and one of Gutenberg's */
     };
     for (size_t i = 0; i < sizeof seed / sizeof *seed; ++i) disk_put(seed[i].path, seed[i].text, strlen(seed[i].text), 0);
     /* KOReader's own logo, made gray on the device by ereaderos-gray, which the page cannot run: older than its gray copy. */
