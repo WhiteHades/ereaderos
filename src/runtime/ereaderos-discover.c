@@ -15,6 +15,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <ftw.h>
 #include <limits.h>
 #include <math.h>
 #include <signal.h>
@@ -258,8 +259,8 @@ static bool gray(const uint8_t *data, size_t size, int width, int height, bool f
             out[(size_t)y * (size_t)width + (size_t)x] = (uint8_t)lrint(area > 0 ? sum / area : 255);
         }
     stbi_image_free(image);
-    char temp[300];
-    snprintf(temp, sizeof temp, "%s.part", path);
+    char temp[PATH_MAX];
+    if ((size_t)snprintf(temp, sizeof temp, "%s.part", path) >= sizeof temp) { free(out); return false; }
     int fd = out ? open(temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
     size_t bytes = (size_t)width * (size_t)height;
     bool ok = fd >= 0 && write(fd, out, bytes) == (ssize_t)bytes;
@@ -300,16 +301,129 @@ static bool cover(const char *url, const char *path)
 }
 
 /* ereaderos-gray PICTURE OUT SIZE: an app's own logo, PNG or JPEG, fitted in a gray square for Home. */
+static int epub_visit(const char *path, const struct stat *st, int type, struct FTW *walk);
 int ereaderos_gray(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "covers")) return nftw(argv[2], epub_visit, 16, FTW_PHYS | FTW_ACTIONRETVAL) < 0;
     int side = argc == 4 ? atoi(argv[3]) : 0, fd = side > 0 && side <= 512 ? open(argv[1], O_RDONLY | O_CLOEXEC) : -1;
     struct stat st;
     uint8_t *data = fd >= 0 && !fstat(fd, &st) && st.st_size > 0 && st.st_size <= 4 << 20 ? malloc((size_t)st.st_size) : nullptr;
     bool ok = data && read(fd, data, (size_t)st.st_size) == st.st_size && gray(data, (size_t)st.st_size, side, side, false, argv[2]);
     if (fd >= 0) close(fd);
     free(data);
-    if (!ok) fputs("usage: ereaderos-gray PICTURE OUT SIZE (a PNG or JPEG)\n", stderr);
+    if (!ok) fputs("usage: ereaderos-gray PICTURE OUT SIZE | covers LIBRARY\n", stderr);
     return !ok;
+}
+
+static unsigned u16(const uint8_t *p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }
+static size_t u32(const uint8_t *p) { return (size_t)p[0] | (size_t)p[1] << 8 | (size_t)p[2] << 16 | (size_t)p[3] << 24; }
+
+/* A file inside a zip, by name, whole: stored or deflated. The central directory is believed only within the
+ * archive; anything that points outside it, or a file over 16 MB, is no file. */
+static uint8_t *zip_file(const uint8_t *z, size_t size, const char *name, size_t *got)
+{
+    const size_t want = strlen(name);
+    size_t end = size >= 22 ? size - 22 : 0;
+    while (end > 0 && size - end < 65557 && memcmp(z + end, "PK\5\6", 4)) --end;
+    if (size < 22 || memcmp(z + end, "PK\5\6", 4)) return nullptr;
+    size_t at = u32(z + end + 16), n = u16(z + end + 10);
+    for (size_t i = 0; i < n && at + 46 <= size && !memcmp(z + at, "PK\1\2", 4); ++i) {
+        size_t method = u16(z + at + 10), packed = u32(z + at + 20), whole = u32(z + at + 24), length = u16(z + at + 28);
+        size_t skip = 46 + length + u16(z + at + 30) + u16(z + at + 32), local = u32(z + at + 42);
+        if (at + 46 + length <= size && length == want && !memcmp(z + at + 46, name, want) && local + 30 <= size && whole <= 16 << 20) {
+            size_t data = local + 30 + u16(z + local + 26) + u16(z + local + 28);
+            if (data > size || packed > size - data) return nullptr;
+            uint8_t *out = nullptr;
+            int length_out = 0;
+            if (method == 0 && (out = malloc(packed + 1))) memcpy(out, z + data, packed), length_out = (int)packed;
+            else if (method == 8 && packed < INT_MAX && (out = (uint8_t *)stbi_zlib_decode_noheader_malloc((const char *)z + data, (int)packed, &length_out))) {
+                uint8_t *ended = realloc(out, (size_t)length_out + 1); /* text is read as a string: it ends */
+                if (ended) out = ended, out[length_out] = '\0';
+                else free(out), out = nullptr;
+            }
+            if (out && method == 0) out[packed] = '\0';
+            *got = (size_t)length_out;
+            return out;
+        }
+        at += skip;
+    }
+    return nullptr;
+}
+
+/* An attribute's value inside one tag (from < to >), into out; false when the tag has none. */
+static bool attribute(const char *tag, const char *end, const char *name, char *out, size_t size)
+{
+    size_t n = strlen(name);
+    for (const char *p = tag; p + n + 2 < end; ++p)
+        if ((p[-1] == ' ' || p[-1] == '\n' || p[-1] == '\t') && !strncmp(p, name, n) && p[n] == '=' && (p[n + 1] == '"' || p[n + 1] == '\'')) {
+            const char *v = p + n + 2, *close = memchr(v, p[n + 1], (size_t)(end - v));
+            if (!close || (size_t)(close - v) >= size) return false;
+            memcpy(out, v, (size_t)(close - v)), out[close - v] = '\0';
+            return true;
+        }
+    return false;
+}
+
+/* The next tag of this name, not one whose name only starts with it (<rootfile, not <rootfiles>). */
+static const char *tag_named(const char *from, const char *name)
+{
+    size_t n = strlen(name);
+    for (const char *t = from; (t = strstr(t, name)); t += n)
+        if (t[n] == ' ' || t[n] == '\n' || t[n] == '\t' || t[n] == '\r' || t[n] == '/' || t[n] == '>') return t;
+    return nullptr;
+}
+
+/* An EPUB's cover picture, as its package names it: the item marked cover-image (EPUB 3), else the one its
+ * cover meta names (EPUB 2). Its path inside the zip goes to out. */
+static bool epub_cover(const char *opf, const char *dir, char *out, size_t size)
+{
+    char id[200] = "", value[300], href[300] = "";
+    for (const char *m = opf; (m = tag_named(m, "<meta")); ++m) {
+        const char *end = strchr(m, '>');
+        if (end && attribute(m + 1, end, "name", value, sizeof value) && !strcmp(value, "cover") && attribute(m + 1, end, "content", id, sizeof id)) break;
+    }
+    for (const char *t = opf; !*href && (t = tag_named(t, "<item")); ++t) {
+        const char *end = strchr(t, '>');
+        if (!end) break;
+        bool marked = attribute(t + 1, end, "properties", value, sizeof value) && strstr(value, "cover-image");
+        if ((marked || (*id && attribute(t + 1, end, "id", value, sizeof value) && !strcmp(value, id))) && !attribute(t + 1, end, "href", href, sizeof href)) *href = '\0';
+    }
+    if (!*href) return false;
+    size_t n = (size_t)snprintf(out, size, "%s%s", dir, href);
+    char *w = out;
+    for (const char *r = out; *r; ++r) /* %20 and its kind, as the href escapes them */
+        if (*r == '%' && isxdigit((unsigned char)r[1]) && isxdigit((unsigned char)r[2])) *w++ = (char)strtol((char[3]){ r[1], r[2], 0 }, nullptr, 16), r += 2;
+        else *w++ = *r;
+    *w = '\0';
+    return n < size;
+}
+
+/* Each EPUB in the library without Home's cover gets one, read straight from the book: its package names the
+ * picture, no reader is started. A book whose cover is not found is left to the reader's own pass. */
+static int epub_visit(const char *path, const struct stat *st, int type, struct FTW *walk)
+{
+    const char *name = path + walk->base, *dot = strrchr(name, '.');
+    if (type == FTW_D) return walk->level && (*name == '.' || (dot && !strcasecmp(dot, ".sdr")) || !strcmp(name, "dictionaries")) ? FTW_SKIP_SUBTREE : FTW_CONTINUE;
+    if (type != FTW_F || *name == '.' || !dot || strcasecmp(dot, ".epub") || st->st_size < 22) return FTW_CONTINUE;
+    char sidecar[4200], made[4240], opf_name[600] = "", cover[1000];
+    snprintf(sidecar, sizeof sidecar, "%.*s.sdr", (int)(dot - path), path);
+    snprintf(made, sizeof made, "%s/ereaderos-cover-fill.gray", sidecar);
+    if (!access(made, F_OK)) return FTW_CONTINUE;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    uint8_t *z = fd >= 0 ? mmap(nullptr, (size_t)st->st_size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+    if (fd >= 0) close(fd);
+    if (z == MAP_FAILED) return FTW_CONTINUE;
+    size_t got = 0, size = (size_t)st->st_size;
+    char *container = (char *)zip_file(z, size, "META-INF/container.xml", &got), *opf = nullptr;
+    const char *rootfile = container ? tag_named(container, "<rootfile") : nullptr, *end = rootfile ? strchr(rootfile, '>') : nullptr;
+    if (end && attribute(rootfile + 1, end, "full-path", opf_name, sizeof opf_name)) opf = (char *)zip_file(z, size, opf_name, &got);
+    char dir[600];
+    snprintf(dir, sizeof dir, "%.*s", strrchr(opf_name, '/') ? (int)(strrchr(opf_name, '/') - opf_name + 1) : 0, opf_name);
+    uint8_t *picture = opf && epub_cover(opf, dir, cover, sizeof cover) ? zip_file(z, size, cover, &got) : nullptr;
+    if (picture) (void)mkdir(sidecar, 0755), (void)gray(picture, got, 240, 320, true, made);
+    free(picture), free(opf), free(container);
+    munmap(z, size);
+    return FTW_CONTINUE;
 }
 
 

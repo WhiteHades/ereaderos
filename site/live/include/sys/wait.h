@@ -28,5 +28,6 @@ static inline int pipe2(int fd[2], int flags) { (void)fd, (void)flags; return -1
 static inline int dup2(int from, int to) { (void)from, (void)to; return -1; }
 static inline long syscall(long number, ...) { (void)number; return -1; }
 static inline pid_t getppid(void) { return 0; }
+static inline int nice(int step) { (void)step; return -1; }
 static inline pid_t live_getpid(void) { return 1; }
 #define getpid live_getpid /* WASI has no process ids; a page is process 1, with no parent */
