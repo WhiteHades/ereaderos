@@ -10,12 +10,14 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <linux/fs.h> /* RENAME_NOREPLACE */
@@ -183,6 +185,7 @@ static int search(const char *words)
     enum { LANES = 6 };
     for (int lane = 0; lane < LANES; ++lane)
         if (!fork()) {
+            (void)prctl(PR_SET_PDEATHSIG, SIGTERM); /* a lane ends with its search */
             for (size_t i = (size_t)lane; i < found; i += LANES) {
                 char path[64];
                 snprintf(path, sizeof path, HERE "%zu.gray", i);

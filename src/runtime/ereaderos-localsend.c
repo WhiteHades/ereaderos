@@ -22,6 +22,8 @@
 #include <sys/statvfs.h>
 #include <sys/inotify.h>
 #include <sys/timerfd.h>
+#include <sys/syscall.h>
+#include <linux/fs.h> /* RENAME_NOREPLACE */
 #include <unistd.h>
 
 #ifndef INBOX
@@ -41,7 +43,8 @@ static in_addr_t usb_address;
 #define ASK EREADEROS_RUN "/localsend-ask"
 #define ANSWER EREADEROS_RUN "/localsend-answer"
 static struct conn *waiting;
-static unsigned question; /* each question's number: an answer counts only for the question it answers */
+static unsigned question; /* each question's number: an answer counts only for the question it answers; it starts at random,
+                           * so a question after a restart never takes the number of one asked before it */
 static int links[LINKS], link_count;
 
 struct file { char id[96], token[17], name[256]; int64_t size, done; bool saved; };
@@ -239,23 +242,29 @@ static void clean(char *name)
     if (!*name) strcpy(name, "received");
 }
 
-/* INBOX/name, or "name (2).ext" and up when that is taken. */
-static void unique(const char *name, char out[512])
+/* INBOX/name for the first try, "name (2).ext" and up after. */
+static void named(const char *name, int i, char out[512])
 {
     const char *dot = strrchr(name, '.');
     int stem = dot && dot != name ? (int)(dot - name) : (int)strlen(name);
-    snprintf(out, 512, INBOX "/%s", name);
-    for (int i = 2; !access(out, F_OK) && i < 1000; ++i)
-        snprintf(out, 512, INBOX "/%.*s (%d)%s", stem, name, i, dot && dot != name ? dot : "");
+    if (i == 1) snprintf(out, 512, INBOX "/%s", name);
+    else snprintf(out, 512, INBOX "/%.*s (%d)%s", stem, name, i, dot && dot != name ? dot : "");
 }
 
+/* The file goes in under a free name in one step that fails on a taken one, even one taken a moment
+ * before (a copy over USB): it never replaces a book. */
 static void finish(struct conn *c)
 {
     char final[512];
     struct file *f = c->target;
     if (c->out >= 0) { (void)fdatasync(c->out); close(c->out); c->out = -1; }
-    unique(f->name, final);
-    if (!rename(c->temp, final)) { f->saved = true; if (--session.left == 0) session.id[0] = '\0'; }
+    int moved = -1;
+    for (int i = 1; moved && i < 1000; ++i) {
+        named(f->name, i, final);
+        moved = (int)syscall(SYS_renameat2, AT_FDCWD, c->temp, AT_FDCWD, final, RENAME_NOREPLACE);
+        if (moved && errno != EEXIST) break;
+    }
+    if (!moved) { f->saved = true; if (--session.left == 0) session.id[0] = '\0'; }
     else unlink(c->temp);
     *c->temp = '\0';
 }
@@ -532,6 +541,7 @@ int ereaderos_localsend_main(int, char **)
     snprintf(usb, sizeof usb, EREADEROS_USB_NET "%u.2", (unsigned)(id >> 32 & 0xff));
     usb_address = inet_addr(usb);
     (void)unlink(ASK);
+    ereaderos_random(&question, sizeof question);
     asked = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     ask_timer = timerfd_create(CLOCK_BOOTTIME, TFD_NONBLOCK | TFD_CLOEXEC);
     for (int i = 0; i < CONNS; ++i) conns[i] = (struct conn){ .fd = -1, .out = -1 };

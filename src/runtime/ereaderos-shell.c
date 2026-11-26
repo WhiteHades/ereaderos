@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysinfo.h>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -127,7 +128,7 @@ static bool stats_open;
 static char folder[4096] = LIBRARY, status_text[64], query[48];
 static bool launching;
 static size_t coverless;
-static int cover_job = -1, library_watch = -1, picture_watch = -1, run_watch = -1;
+static int cover_job = -1, library_watch = -1, picture_watch = -1, run_watch = -1, current_watch = -1;
 static bool pictures_came; /* while the job ran */
 /* The book list stays until a change can make it wrong: a new or removed book,
  * a cover, a return from an app, or the Files tab reusing the list. */
@@ -886,8 +887,8 @@ static void wifi_refresh(void)
     /* Saved networks know their id; the connected one leads, then the strongest. */
     for (char *line = strchr(saved, '\n'), *next; line && *++line; line = next) {
         if ((next = strchr(line, '\n'))) *next = '\0';
-        char *f[2], ssid_text[33];
-        if (fields(line, f, 2) < 2) continue;
+        char *f[4], ssid_text[33]; /* id, ssid, bssid, flags: the ssid alone, never what follows it */
+        if (fields(line, f, 4) < 2) continue;
         unescape(f[1], ssid_text);
         for (size_t i = 0; i < net_count; ++i) if (!strcmp(nets[i].ssid, ssid_text)) nets[i].id = atoi(f[0]);
         if (!next) break;
@@ -930,8 +931,10 @@ static void wifi_set(const char *ssid_text, const char *key, const char *value)
 static void wifi_join(const char *ssid, const char *pass, bool secured)
 {
     char reply[16], id[8], hex[70], value[80];
-    if (ereaderos_wpa("ADD_NETWORK", reply, sizeof reply) <= 0) return;
-    snprintf(id, sizeof id, "%d", atoi(reply));
+    int saved = -1; /* a network saved before takes the new password in its own profile: no second one */
+    for (size_t i = 0; i < net_count; ++i) if (nets[i].id >= 0 && !strcmp(nets[i].ssid, ssid)) saved = nets[i].id;
+    if (saved < 0 && ereaderos_wpa("ADD_NETWORK", reply, sizeof reply) <= 0) return;
+    snprintf(id, sizeof id, "%d", saved >= 0 ? saved : atoi(reply));
     uint64_t h = ereaderos_device_id();
     size_t n = 0;
     for (const char *c = ssid; *c && n < 64; ++c, n += 2) {
@@ -1209,7 +1212,7 @@ static void draw_status(void)
 
 /* The keyboard is up: the search field or a password. */
 static struct { char query[48], state[700]; struct { char id[200], title[200], author[200]; } found[24]; size_t n, page, getting; int job, shown, pid; bool typing; } discover = { .job = -1, .getting = SIZE_MAX, .shown = -1 };
-static bool typing(void) { return searching || panel == NAME_COLLECTION || (panel == DISCOVER && discover.typing) || (tab == SETTINGS && settings_page == JOIN_PAGE && details < 0); }
+static bool typing(void) { return (searching && details < 0 && !panel) /* a book page over the results has no keyboard */ || panel == NAME_COLLECTION || (panel == DISCOVER && discover.typing) || (tab == SETTINGS && settings_page == JOIN_PAGE && details < 0); }
 
 /* The bottom bar, under the thumb, is the page's title and the way on:
  * the five places as words, the one shown in black, or inside a page the way
@@ -2503,6 +2506,7 @@ static void draw(struct ui_box area)
 
 /* Reads settings, apps and KOReader's history, then the books or a folder. */
 static void refine_for_tab(void);
+static void watch_current(void);
 static void load(void);
 /* Back from a search: the place it began on, with the books it showed there. */
 static void end_search(void)
@@ -2532,7 +2536,23 @@ static void load(void)
     books_stale = tab == FILES;
     stats_stale = true;
     if (*current.path && access(current.path, F_OK)) *current.path = '\0', current.opened = false; /* its book is gone: so is its shortcut */
+    watch_current();
     refine_for_tab();
+}
+
+/* The current book's own folder is watched too, however deep, so its shortcut goes the moment the book
+ * does, on whatever page is up. The library's root has its own watch, which this never replaces. */
+static void watch_current(void)
+{
+    static char dir[4096];
+    char now[4096];
+    snprintf(now, sizeof now, "%s", current.path);
+    char *slash = strrchr(now, '/');
+    if (slash) *slash = '\0'; else *now = '\0';
+    if (!strcmp(now, dir)) return;
+    if (current_watch >= 0) (void)inotify_rm_watch(library_watch, current_watch), current_watch = -1;
+    snprintf(dir, sizeof dir, "%s", now);
+    if (*dir && strcmp(dir, LIBRARY) && library_watch >= 0) current_watch = inotify_add_watch(library_watch, dir, IN_DELETE | IN_MOVED_FROM);
 }
 
 static void refine_for_tab(void)
@@ -2795,6 +2815,7 @@ static bool discover_run(char *const argv[])
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, nullptr);
         (void)setpgid(0, 0); /* a group of its own: stopping it stops the cover fetches it started too */
+        (void)prctl(PR_SET_PDEATHSIG, SIGTERM); /* and it ends with this Home: a new one never reads its files */
         execv("/usr/bin/ereaderos-discover", argv);
         _exit(127);
     }
@@ -2905,8 +2926,10 @@ static void on_discover(struct ui_touch t)
 /* The worker ended: a search shows its books; a book that arrived opens at once. */
 static void discover_ended(void)
 {
-    (void)waitid((idtype_t)3 /* P_PIDFD */, (id_t)discover.job, &(siginfo_t){}, WEXITED);
+    siginfo_t how = {};
+    (void)waitid((idtype_t)3 /* P_PIDFD */, (id_t)discover.job, &how, WEXITED);
     close(discover.job), discover.job = -1;
+    if (how.si_code != CLD_EXITED) return; /* ended from outside: what it left is not an answer */
     discover_read();
     if (!strncmp(discover.state, "done ", 5)) {
         char path[640];
@@ -3197,6 +3220,13 @@ static void on_join(struct ui_touch t)
 
 static void arrange(void) { panel = ARRANGE; panel_page = 0; draw(BELOW); }
 
+/* Asks the daemon to sleep now; false when it could not be asked or says the sleep failed. */
+static bool slept(void)
+{
+    char reply[64];
+    return ereaderos_request("sleep", reply, sizeof reply) >= 0 && strncmp(reply, "failed", 6);
+}
+
 static void on_settings(struct ui_touch t)
 {
     char reply[64];
@@ -3285,7 +3315,7 @@ static void on_settings(struct ui_touch t)
         case UPDATE_CHECK: if (*wifi_ssid) update_run("check", nullptr); else settings_page = WIFI_PAGE, wifi_from = UPDATE_PAGE; break;
         case UPDATE_INSTALL: update_run("install", nullptr); break;
         case UPDATE_FILE: update_run("install", update.file); break;
-        case SLEEP_NOW_ACT: (void)ereaderos_request("sleep", reply, sizeof reply); return;
+        case SLEEP_NOW_ACT: if (!slept()) draw(SCREEN), busy("Could not sleep"); return;
         case TERMINAL: open_terminal(); if (launching) return; break;
         case HOME_BLOCKS: arrange(); return;
         case PERSONAL_OPEN: settings_page = PERSONAL_PAGE; break;
@@ -3331,7 +3361,6 @@ static bool press_control(struct ui_touch t, int c) { int i = control_place(c); 
 
 static void on_sheet(struct ui_touch t)
 {
-    char reply[64];
     int level = ereaderos_light_get();
     bool touch = t.gesture == UI_TAP || t.gesture == UI_HOLD;
     if (t.gesture == UI_UP_SWIPE || (touch && ui_inside(HANDLE, t.x, t.y)) || (touch && !ui_inside(SHEET, t.x, t.y))) {
@@ -3358,7 +3387,7 @@ static void on_sheet(struct ui_touch t)
     else if (press_control(t, 2)) { next_sleep(); draw(SHEET); return; }
     else if (press_control(t, 3)) { /* the page under the sheet is drawn, not shown: the sleep screen keeps it for the wake, in one flash */
         sheet = false, hushed = true, draw(SCREEN), hushed = false;
-        if (ereaderos_request("sleep", reply, sizeof reply) < 0) draw(SCREEN), busy("Could not sleep"); /* the panel still shows the sheet */
+        if (!slept()) draw(SCREEN), busy("Could not sleep"); /* the panel still shows the sheet */
         return;
     }
     else if (press_control(t, 4)) { sheet = false; details = -1; panel = NO_PANEL; stats_open = false; tab = SETTINGS; settings_page = TOP; load(); draw(BELOW); return; }
@@ -3667,8 +3696,8 @@ static void on_touch(struct ui_touch t)
     if (receive_waiting && !dialog && t.gesture != UI_KEYUP) { receive_waiting = false; read_receive(); if (dialog == ASK_RECEIVE) { draw(BELOW); return; } }
     if (t.gesture == UI_KEYUP) { key_lifted(); return; }
     if (t.gesture == UI_KEY) { /* only a typing page has a keyboard, and only its keys come here */
-        if (searching) on_keys(t);
-        else if (panel) on_panel(t);
+        if (panel) on_panel(t);
+        else if (searching) on_keys(t);
         else if (tab == SETTINGS && settings_page == JOIN_PAGE) on_join(t);
         return;
     }
@@ -3959,7 +3988,7 @@ int ereaderos_home_main(int, char **)
         prewarm();
         ereaderos_memo_verify(KO_HOME "/cache/cr3cache");
         while (!launching) {
-            if (receive_waiting && !dialog) { receive_waiting = false; read_receive(); if (dialog == ASK_RECEIVE) draw(BELOW); }
+            if (receive_waiting && !dialog) { receive_waiting = false; read_receive(); if (dialog == ASK_RECEIVE) update_quietly(); } /* the tap had its flash */
             /* poll() skips a negative descriptor: no cover job, no entry. */
             wifi_listen();
             struct pollfd p[] = { { input, POLLIN, 0 }, { signals, POLLIN, 0 }, { cover_job, POLLIN, 0 }, { library_watch, POLLIN, 0 },
@@ -4022,8 +4051,8 @@ int ereaderos_home_main(int, char **)
                 }
                 /* A question being answered keeps its buttons: the same places would otherwise mean Accept. */
                 if (asking == 1 && dialog && dialog != ASK_RECEIVE) receive_waiting = true;
-                else if (asking == 1) { read_receive(); if (dialog == ASK_RECEIVE) draw(BELOW); }
-                else if (asking == 0) { receive_waiting = false; if (dialog == ASK_RECEIVE) { dialog = NO_DIALOG; draw(BELOW); } }
+                else if (asking == 1) { read_receive(); if (dialog == ASK_RECEIVE) update_quietly(); } /* no touch asked: no flash */
+                else if (asking == 0) { receive_waiting = false; if (dialog == ASK_RECEIVE) { dialog = NO_DIALOG; update_quietly(); } }
                 continue;
             }
             if (wpa_events >= 0 && p[4].revents) {
@@ -4075,14 +4104,17 @@ int ereaderos_home_main(int, char **)
             }
             if (p[3].revents) {
                 alignas(struct inotify_event) char events[4096];
-                bool books = false;
+                bool books = false, gone = false;
                 for (ssize_t n; (n = read(library_watch, events, sizeof events)) > 0;)
                     for (char *e = events; e < events + n; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len) {
                         const struct inotify_event *ev = (const struct inotify_event *)e;
                         if (!ev->len || ev->name[0] == '.') continue;
                         if (ev->wd == picture_watch) pictures_came = true;
                         else books = true;
+                        if (ev->wd == current_watch && *current.path && !strcmp(ev->name, strrchr(current.path, '/') + 1))
+                            *current.path = '\0', current.opened = false, gone = true;
                     }
+                if (gone && !lists_books() && !*recovered && !sheet && !dialog) update_quietly(); /* the bar's cover goes on any page */
                 if (pictures_came && cover_job < 0) { pictures_came = false, start_covers(); if (picture_page()) update_quietly(); }
                 books_stale |= books;
                 if (books && lists_books()) { load(); update_quietly(); start_covers(); }
