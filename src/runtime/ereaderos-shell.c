@@ -95,8 +95,8 @@ enum tab : uint8_t { HOME, LIBRARY_TAB, FILES, APPS, SETTINGS };
 enum kind : uint8_t { FOLDER, BOOK, OTHER };
 enum shelf : uint8_t { ALL, READING, NEW, FINISHED, NOTED, COLLECTION };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
-enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE, SOURCES_PAGE, CHOICE_PAGE };
-enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION, ASK_RESTORE, ASK_RESET, ASK_ERASE };
+enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE, SOURCES_PAGE, DICT_PAGE, CHOICE_PAGE };
+enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION, ASK_RESTORE, ASK_RESET, ASK_ERASE, ASK_DICT };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER, PICK_ORDER, PICK_ZONE, SETUP };
 struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
@@ -1864,7 +1864,7 @@ static void draw_details(void)
     progress_text(it, done);
     snprintf(facts, sizeof facts, "%s, %.1f MB, %s", formats[it->format].ext,
              stat(at(it->path), &st) ? 0.0 : (double)st.st_size / 1048576, done);
-    for (char *c = facts; *c && *c != ','; ++c) *c &= ~0x20;
+    for (char *c = facts; *c && *c != ','; ++c) *c = (char)toupper((unsigned char)*c); /* AZW3, FB2: a digit stays a digit */
     draw_title("Book", tab_names[tab], nullptr); /* every page is named in the bottom bar; the body has its title */
     int x = M + HERO_W + 40, w = UI_W - M - x, y = BAR + HEAD;
     draw_cover((struct ui_box){ M, y, HERO_W, HERO_H }, at(it->path), at(it->title));
@@ -1950,11 +1950,11 @@ static bool cover_ready(const char *book)
 /* Settings pages are data: sections and rows, each row with what it does. */
 enum act : uint8_t {
     SECTION, INFO, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN, /* pages, from the light's sheet */
-    WIFI_OPEN, LOCALSEND_OPEN, SOURCES_OPEN, UPDATE_OPEN, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN, ZONE,
+    WIFI_OPEN, LOCALSEND_OPEN, SOURCES_OPEN, DICT_OPEN, UPDATE_OPEN, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN, ZONE,
     TEXT_SIZE, NIGHT_MODE, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, BOOK_SPOT, LIBRARY_VIEW, /* choices among names */
     PICK, NIGHT_FROM, NIGHT_TO, /* a name picked; then steps, one back or on */
     NETWORK, WIFI_SCAN, SLEEP_NOW_ACT, TERMINAL, REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, RESET_ORDER,
-    BACKUP, RESTORE, RESET_SETTINGS, ERASE_ALL, /* commands */
+    BACKUP, RESTORE, RESET_SETTINGS, ERASE_ALL, DICT_GET, /* commands */
     WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, SOURCE_STANDARD, SOURCE_GUTENBERG, /* switches, from Wi-Fi's on */
 };
 struct entry { const char *name, *icon; enum act act; uint8_t arg; char value[48]; };
@@ -2099,6 +2099,17 @@ static bool settings_kept(char when[24]) /* the day the settings were kept aside
     return true;
 }
 
+/* Dictionaries: there, coming (its share as the worker says it), or not there. */
+static size_t asked_dict;
+static bool dict_there(size_t i)
+{
+    char dir[200];
+    snprintf(dir, sizeof dir, EREADEROS_DICTS "%s", ereaderos_dictionaries[i].id);
+    return !access(dir, F_OK);
+}
+static int dict_coming = -1; /* the one the worker fetches */
+static size_t dicts_there(void) { size_t n = 0; for (size_t i = 0; i < EREADEROS_DICTIONARIES; ++i) n += dict_there(i); return n; }
+
 static size_t settings_entries(struct entry e[18])
 {
     size_t n = 0;
@@ -2113,17 +2124,18 @@ static size_t settings_entries(struct entry e[18])
         ROW_OF("Discover", SOURCES_OPEN, "%s", sources == 2 ? "2 sources" : sources ? "1 source" : "Off");
         ROW_OF("Device", SECTION);
         light_text(ereaderos_light_get(), text);
-        ROW_OF("Display", DISPLAY_OPEN, "%s", text);
+        ROW_OF("Display", DISPLAY_OPEN, "%s", strcmp(text, "Off") ? text : "Light off"); /* the light, never the screen, is off */
         ROW_OF("Personalize", PERSONAL_OPEN);
         sleep_text(text);
         ROW_OF("Sleep", SLEEP_PAGE, "%s", text);
         zone_text(text);
         ROW_OF("Date and time", TIME_PAGE, "%s", text);
+        ROW_OF("Dictionaries", DICT_OPEN, "%s", dicts_there() ? (dicts_there() == 1 ? "1 installed" : "2 installed") : "None");
         ROW_OF("System", SECTION);
         ROW_OF("Software update", UPDATE_OPEN, "%s", update.ready ? "Restart to finish" : *update.found ? "Available" : "");
         ROW_OF("About ereaderOS", ABOUT_PAGE, "0.0.1");
         ROW_OF("Advanced", ADVANCED_PAGE);
-        static const char *const icons[] = { nullptr, UI_WIFI, UI_RECEIVE, UI_DISCOVER, nullptr, UI_SUN, UI_INK, UI_ASLEEP, UI_CLOCK, nullptr, UI_UPDATE, UI_LOGO, UI_TERMINAL };
+        static const char *const icons[] = { nullptr, UI_WIFI, UI_RECEIVE, UI_DISCOVER, nullptr, UI_SUN, UI_INK, UI_ASLEEP, UI_CLOCK, UI_BOOK, nullptr, UI_UPDATE, UI_LOGO, UI_TERMINAL };
         for (size_t i = 0; i < n; ++i) e[i].icon = icons[i];
         break;
     case DISPLAY_PAGE:
@@ -2181,6 +2193,20 @@ static size_t settings_entries(struct entry e[18])
         break;
     }
     case JOIN_PAGE:
+        break;
+    case DICT_PAGE: /* free dictionaries for looking words up while reading */
+        for (size_t i = 0; i < EREADEROS_DICTIONARIES; ++i) {
+            long long got = 0, total = 0;
+            bool coming = dict_coming == (int)i && discover.job >= 0;
+            if (dict_there(i)) ROW_OF(ereaderos_dictionaries[i].name, DICT_GET, "Installed");
+            else if (coming && sscanf(discover.state, "%lld %lld", &got, &total) == 2 && total > 0) ROW_OF(ereaderos_dictionaries[i].name, DICT_GET, "%lld%%", got * 100 / total);
+            else if (coming) ROW_OF(ereaderos_dictionaries[i].name, DICT_GET, "%s", !strcmp(discover.state, "unpacking") ? "Unpacking…" : "Downloading…");
+            else if (dict_coming == (int)i && !strncmp(discover.state, "failed", 6)) ROW_OF(ereaderos_dictionaries[i].name, DICT_GET, "Try again");
+            else ROW_OF(ereaderos_dictionaries[i].name, DICT_GET, "%s", ereaderos_dictionaries[i].detail);
+            e[n - 1].arg = (uint8_t)i;
+        }
+        if (!wifi_on() || !*wifi_ssid) ROW_OF("Connect to Wi-Fi to download one", INFO);
+        else if (discover.job >= 0 && dict_coming < 0) ROW_OF("Waiting for Discover to finish", INFO);
         break;
     case SOURCES_PAGE: /* where Discover finds books, each its own choice */
         ROW_OF("Sources", SECTION);
@@ -2293,7 +2319,7 @@ static enum page_id page_up(void)
         : settings_page == CHOICE_PAGE ? choice_parent : TOP;
 }
 static const char *const page_titles[] = { "Settings", "Sleep", "Date and time", "About ereaderOS", "Advanced", "Device status",
-                                           "Display", "Wi-Fi", "LocalSend", "Join network", "Software update", "Personalize", "Discover", "" };
+                                           "Display", "Wi-Fi", "LocalSend", "Join network", "Software update", "Personalize", "Discover", "Dictionaries", "" };
 static const char *page_parent(void)
 {
     return settings_page == TOP ? nullptr : settings_page == STATUS_PAGE ? "Advanced" : settings_page == JOIN_PAGE ? "Wi-Fi"
@@ -2637,14 +2663,14 @@ static void draw_dialog(void)
 {
     static const char *const titles[] = { "", "Restart ereaderOS?", "Power off?", "Delete this book?", "Forget this network?",
                                           "Receive books?", "Return to Kindle software?", "Delete this collection?",
-                                          "Restore settings?", "Reset settings?", "Erase everything?" },
+                                          "Restore settings?", "Reset settings?", "Erase everything?", "Remove this dictionary?" },
         *const notes[] = { "", "Your reading position is saved.", "Press the power button to turn it on again.",
                            "Its notes, highlights and reading position go with it.", "You will need its password to join it again.",
                            receive_note, "ereaderOS stays installed. Open KUAL to come back.", "Its books stay in the library.",
                            "The saved settings replace the ones in use, then ereaderOS restarts.",
                            "Books, notes and reading positions stay. Then ereaderOS restarts.",
-                           "Every book, note, setting and app goes. ereaderOS itself stays." },
-        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept", "Return", "Delete", "Restore", "Reset", "Erase" };
+                           "Every book, note, setting and app goes. ereaderOS itself stays.", "It can be downloaded again here." },
+        *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept", "Return", "Delete", "Restore", "Reset", "Erase", "Remove" };
     ui_round(DIALOG, CARD_RADIUS, 0x88);
     ui_round((struct ui_box){ DIALOG.x + 2, DIALOG.y + 2, DIALOG.w - 4, DIALOG.h - 4 }, CARD_RADIUS - 2, 255);
     ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 40, DIALOG.w - 80, 64 }, titles[dialog], sz.title, UI_BOLD, UI_CENTER, 0, 1);
@@ -2958,6 +2984,12 @@ static void on_dialog(struct ui_touch t)
             if (collections_remove(asked_collection)) unsaved();
             if (panel_page >= panel_pages(collections_count() + 1 + (panel == PICK_SHELF ? COLLECTION : 0))) --panel_page;
             refine_for_tab();
+        }
+        else if (dialog == ASK_DICT) {
+            char dir[200];
+            snprintf(dir, sizeof dir, EREADEROS_DICTS "%s", ereaderos_dictionaries[asked_dict].id);
+            (void)nftw(dir, forget, 8, FTW_DEPTH | FTW_PHYS);
+            ereaderos_warm_end(); /* a warm reader still lists it */
         }
         else if (dialog == ASK_FORGET) {
             char command[32];
@@ -3430,7 +3462,7 @@ static void draw_discover(void)
 }
 
 /* A page of the shelf or search in view, from the site: nothing kept from the last. */
-static bool discover_busy(void) { return discover.getting != SIZE_MAX && discover.job >= 0; } /* a book on its way finishes first */
+static bool discover_busy(void) { return (discover.getting != SIZE_MAX || dict_coming >= 0) && discover.job >= 0; } /* a book or a dictionary on its way finishes first */
 static void discover_fetch(int number)
 {
     char page[8];
@@ -3559,6 +3591,11 @@ static void discover_ended(void)
     close(discover.job), discover.job = -1;
     if (how.si_code != CLD_EXITED) return; /* ended from outside: what it left is not an answer */
     discover_read();
+    if (dict_coming >= 0) { /* a dictionary, not a book: its page says how it went */
+        if (!strncmp(discover.state, "dict done", 9)) dict_coming = -1, ereaderos_warm_end(); /* KOReader lists dictionaries as it starts */
+        if (tab == SETTINGS && (settings_page == DICT_PAGE || settings_page == TOP) && !panel && !sheet && !dialog) update_quietly();
+        return;
+    }
     if (!strncmp(discover.state, "done ", 5)) {
         char path[640];
         snprintf(path, sizeof path, "%s", discover.state + 5);
@@ -3588,6 +3625,7 @@ static void discover_progress(void)
     long long got = 0, total = 0;
     int now = sscanf(discover.state, "%lld %lld", &got, &total) == 2 && total > 0 ? (int)(got * 10 / total) : -1;
     if (now != discover.shown && panel == DISCOVER && !discover.typing && !sheet && !dialog) discover.shown = now, update_quietly();
+    else if (now != discover.shown && dict_coming >= 0 && tab == SETTINGS && settings_page == DICT_PAGE && !panel && !sheet && !dialog) discover.shown = now, update_quietly();
 }
 
 /* Back from a panel: to the page it opened from. */
@@ -3946,6 +3984,15 @@ static void on_settings(struct ui_touch t)
         case DISPLAY_OPEN: settings_page = DISPLAY_PAGE; break;
         case LOCALSEND_OPEN: settings_page = LOCALSEND_PAGE; break;
         case SOURCES_OPEN: settings_page = SOURCES_PAGE; break;
+        case DICT_OPEN: settings_page = DICT_PAGE; break;
+        case DICT_GET:
+            if (dict_there(e[i].arg)) { asked_dict = e[i].arg, dialog = ASK_DICT; break; }
+            if (discover.job >= 0) return; /* one at a time; the page says what it waits on */
+            {
+                char *argv[] = { "ereaderos-discover", "dictionary", (char *)ereaderos_dictionaries[e[i].arg].id, nullptr };
+                if (discover_run(argv)) dict_coming = e[i].arg, snprintf(discover.state, sizeof discover.state, "0 0");
+            }
+            break;
         case WIFI_OPEN: settings_page = WIFI_PAGE, wifi_from = TOP; *wifi_note = '\0'; wifi_refresh(); wifi_scan(); break;
         case WIFI_SWITCH: wifi_toggle(); break;
         case WIFI_SCAN: wifi_scan(); break;

@@ -62,6 +62,15 @@ static inline void ereaderos_book_name(char *out, size_t size, const char *title
     for (char *c = out; *c; ++c) if (strchr(":/\\?*\"<>|", *c)) *c = c[1] == ' ' || !c[1] ? ' ' : '-';
 }
 
+/* Free dictionaries KOReader looks words up in, each unpacked into its own folder of its dictionary folder. */
+#define EREADEROS_DICTS "/mnt/us/koreader/data/dict/"
+static const struct { const char *id, *name, *detail, *url; } ereaderos_dictionaries[] = {
+    { "gcide", "English", "108,121 words, 15 MB", "https://build.koreader.rocks/download/dict/gcide.tar.gz" },
+    { "wiktionary-en", "English, larger", "462,079 words, 22 MB",
+      "https://github.com/Vuizur/Wiktionary-Dictionaries/raw/master/English-English%20Wiktionary%20dictionary%20stardict.tar.gz" },
+};
+enum { EREADEROS_DICTIONARIES = sizeof ereaderos_dictionaries / sizeof *ereaderos_dictionaries };
+
 /* The owner's settings, as Settings keeps them aside in EREADEROS_KEPT_SETTINGS by their file names; the
  * last, KOReader's collections, belongs to the library and survives a reset. */
 #define EREADEROS_KEPT_SETTINGS "/mnt/us/ereaderos/backup"
