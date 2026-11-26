@@ -23,7 +23,6 @@
 #include <sys/inotify.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
-#include <sys/random.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/sysinfo.h>
@@ -3784,7 +3783,8 @@ static void on_pin(struct ui_touch t)
             else { /* kept as a salted hash, never its digits */
                 char salt[17], kept[64];
                 unsigned long long random = (unsigned long long)time(nullptr);
-                (void)getentropy(&random, sizeof random); /* the kernel's randomness; the clock only if it had none */
+                int noise = open("/dev/urandom", O_RDONLY | O_CLOEXEC); /* the kernel's randomness; the clock only if it had none */
+                if (noise >= 0) (void)!read(noise, &random, sizeof random), close(noise);
                 snprintf(salt, sizeof salt, "%016llx", random);
                 snprintf(kept, sizeof kept, "%s:%016llx", salt, ereaderos_pin_hash(salt, pin.typed));
                 (void)ereaderos_config_set("pin", kept), panel = NO_PANEL;
