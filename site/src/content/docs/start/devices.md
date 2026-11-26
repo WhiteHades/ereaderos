@@ -19,4 +19,4 @@ A supported Kindle has one of these:
 
 ## Your device is not here
 
-Owners can add devices. See [Add a device](/contribute/add-a-device/).
+Owners can add devices. On a jailbroken Kindle, open KUAL, then **ereaderOS**, then **Describe this Kindle**, and connect it to a computer: the installer offers to share what it found. See [Add a device](/contribute/add-a-device/).

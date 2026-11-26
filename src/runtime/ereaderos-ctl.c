@@ -20,7 +20,6 @@
 
 #include <dirent.h>
 #include <fcntl.h>
-#include <glob.h>
 #include <linux/fb.h>
 #include <linux/input.h>
 #include <linux/rtc.h>
@@ -118,27 +117,12 @@ static int panel(void)
 }
 
 /* Names only, no serial numbers, so an owner can post the output as it is. */
+/* The device as an ereaderOS entry: the same script KUAL runs on the Kindle software. */
 static int probe(void)
 {
-    static const char *const files[] = {
-        "/sys/firmware/devicetree/base/model", "/sys/firmware/devicetree/base/compatible", "/proc/version",
-        "/sys/class/graphics/fb*/name", "/sys/class/graphics/fb*/virtual_size", "/sys/class/graphics/fb*/bits_per_pixel",
-        "/sys/class/graphics/fb*/rotate", "/sys/class/input/event*/device/name", "/sys/class/backlight/*/max_brightness",
-        "/sys/class/power_supply/*/type", "/sys/class/rtc/*/name", "/sys/class/udc/*/state", "/sys/class/net/*/operstate",
-        "/sys/class/mmc_host/*/*/name", "/sys/bus/i2c/devices/*/name",
-    };
-    for (size_t i = 0; i < sizeof files / sizeof *files; ++i) {
-        glob_t found;
-        if (glob(files[i], 0, nullptr, &found)) continue;
-        for (size_t k = 0; k < found.gl_pathc; ++k) {
-            char text[256];
-            ssize_t n = ereaderos_read_file(found.gl_pathv[k], text, sizeof text);
-            for (ssize_t c = 0; c < n; ++c) if (text[c] < ' ') text[c] = ' ';
-            if (n > 0) printf("%s: %s\n", found.gl_pathv[k], text);
-        }
-        globfree(&found);
-    }
-    return 0;
+    execl("/usr/bin/ereaderos-probe", "ereaderos-probe", (char *)NULL);
+    perror("ereaderosctl: probe");
+    return 1;
 }
 
 /* NTP counts seconds from 1900 in 32.32 fixed point. */

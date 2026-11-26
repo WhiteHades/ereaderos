@@ -11,7 +11,7 @@ A check in steps 1 and 2 stops before anything changes. For a later step, do wha
 
 | Message | What to do |
 | --- | --- |
-| this is not a Kindle Paperwhite 4 (10th generation). | Only this Kindle is supported for now. |
+| this Kindle is not supported yet. Its description is in ereaderos-this-kindle.txt: the installer on a computer can share it. | Only the Kindle Paperwhite 4 is supported for now. Connect the Kindle to a computer and open the installer: it offers to share the description, so this Kindle can be added. |
 | the 4G model is not supported yet. | Only the Wi-Fi model is supported. |
 | this Kindle software has no idme tool. | Update the Kindle software, jailbreak again, then install again. |
 | charge to at least 40% first. | Charge, then install again. |
