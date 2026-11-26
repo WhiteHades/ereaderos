@@ -2958,10 +2958,10 @@ static void draw_discover(void)
         }
         long long got = 0, total = 0;
         if (discover_have(a, path, sizeof path)) snprintf(action, sizeof action, "Read");
-        else if (discover.getting == a && sscanf(discover.state, "%lld %lld", &got, &total) == 2 && total > 0) snprintf(action, sizeof action, "Getting it, %lld%%", got * 100 / total);
+        else if (discover.getting == a && sscanf(discover.state, "%lld %lld", &got, &total) == 2 && total > 0) snprintf(action, sizeof action, "Downloading\u2026 %lld%%", got * 100 / total);
         else if (discover.getting == a && !strncmp(discover.state, "failed", 6)) snprintf(action, sizeof action, "Try again");
-        else if (discover.getting == a) snprintf(action, sizeof action, "Getting it…");
-        else snprintf(action, sizeof action, "Get the book");
+        else if (discover.getting == a) snprintf(action, sizeof action, "Downloading\u2026");
+        else snprintf(action, sizeof action, "Add to library");
         struct ui_box button = discover_action();
         ui_round(button, RADIUS, discover.getting == a && discover.job >= 0 ? 0x88 : 0); /* pale while it comes */
         ui_text(button, action, sz.body, UI_BOLD, UI_CENTER, 255, 1);

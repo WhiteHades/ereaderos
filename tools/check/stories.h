@@ -35,9 +35,9 @@ static size_t stories(void)
     STORY("a slide up from the light closes quick controls and leaves the light") { ++n; tap_at(536, 40); int y = SLIDER.y + 60, was = setting("frontlight", -1); touch_at(0, SLIDER.x + SLIDER.w - 30, y); touch_at(1, SLIDER.x + SLIDER.w - 30, y - 200); touch_at(2, SLIDER.x + SLIDER.w - 30, y - 300); if (sheet || setting("frontlight", -1) != was || ereaderos_light_get() != was) fail("story", "%s", story); }
     STORY("in the raised strip, a tap on the cover reads on and a hold goes Home") { ++n; go(SETTINGS); tap("Personalize"); tap("Style"); tap_at(line_card(STRIP).x + 100, line_card(STRIP).y + 200); tap("Personalize"); tap("Settings"); struct ui_box b = slot_box(FIRST_PLACE + tab_place(HOME), DOCK); tap_at(536, 1430); hold_at(b.x + TAB / 2, DOCK.y + DOCK.h - 20); see("Continue reading"); tap_at(536, 1430); tap_at(b.x + TAB / 2, DOCK.y + DOCK.h - 20); opened_book("The Count of Monte Cristo"); }
     STORY("fast typing keeps every key, fingers overlapping") { ++n; go(APPS); tap("Discover"); tap("Search"); see("Title or author"); roll('m', 'o'); key("by"); see("moby"); }
-    STORY("discover opens on its shelves, searches, and a book's page gets it") { ++n; go(APPS); tap("Discover"); see("Popular"); see("Moby Dick");
+    STORY("discover opens on its shelves, searches, and a book's page adds it to the library") { ++n; go(APPS); tap("Discover"); see("Popular"); see("Moby Dick");
         tap("Search"); see("Title or author"); key("moby"); key_enter(); see("Moby Dick"); see("Free books from Standard Ebooks");
-        tap("Moby Dick"); see("Book"); see("Get the book"); tap("Get the book"); see("Try again"); }
+        tap("Moby Dick"); see("Book"); see("Add to library"); tap("Add to library"); see("Try again"); }
     STORY("discover's shelves pick like library's show, the one in view checked") { ++n; go(APPS); tap("Discover"); tap("Popular"); see("Show"); see("New"); see("Adventure");
         tap("Adventure"); see("Adventure"); see("Moby Dick"); }
     STORY("find a book by author and title together") { ++n; go(HOME); tap_at(60, 1400); key("stoker drac"); see("Dracula"); gone("Moby Dick"); }
