@@ -1154,8 +1154,8 @@ static void draw_gray(struct ui_box b, const char *file, const char *title)
     if (cover != MAP_FAILED) return;
     if (b.w < 160) ui_text(b, UI_BOOK, b.w / 3, UI_ICON, UI_CENTER, 0x99, 1);
     else
-        ui_text((struct ui_box){ b.x + b.w / 10, b.y + b.h / 8, b.w * 8 / 10, b.h * 3 / 4 }, title, b.w / 9,
-                UI_BOLD, UI_CENTER, 0x33, 5);
+        ui_text((struct ui_box){ b.x + b.w / 10, b.y + b.h / 8, b.w * 8 / 10, b.h * 3 / 4 }, title, b.w >= 300 ? sz.title : sz.body,
+                UI_BOLD, UI_CENTER, 0x33, 5); /* one of the five sizes, as all text is */
 }
 static void draw_cover(struct ui_box b, const char *path, const char *title)
 {
@@ -2824,13 +2824,53 @@ static void shelf_title(const char *id, char *out, size_t size)
     *out = (char)toupper((unsigned char)*out);
     for (char *c = out; *c; ++c) if (*c == '-') *c = ' ';
 }
-/* The book on this Kindle by the name Discover gives it, and whether it is there. */
+/* A title or an author as two books are compared, whoever offers them: search's folding, then letters
+ * and digits only; a title loses a leading article and its subtitle, an author is kept to the family
+ * name ("Dumas, Alexandre" and "Alexandre Dumas" both read dumas). */
+static void book_key(const char *text, bool title, char out[256])
+{
+    char f[256];
+    fold_into(text, f);
+    if (title) f[strcspn(f, ":(")] = '\0';
+    else if (strchr(f, ',')) *strchr(f, ',') = '\0'; /* "Family, Given" */
+    else { char *last = strrchr(f, ' '); if (last && last[1]) memmove(f, last + 1, strlen(last)); } /* "Given Family" */
+    const char *from = f;
+    static const char *const articles[] = { "the ", "a ", "an " };
+    for (size_t k = 0; title && k < 3; ++k) if (!strncmp(from, articles[k], strlen(articles[k]))) { from += strlen(articles[k]); break; }
+    int n = 0;
+    for (const char *c = from; *c && n < 255; ++c) if ((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9')) out[n++] = *c;
+    out[n] = '\0';
+}
+
+/* Whether a book Discover shows is on this Kindle, by two checks that do not lean on its file name:
+ * Discover's own record of what it added (the shelf's id for the book, and the file it became), then
+ * any book in the library of the same title and author, compared as book_key reads them. The same
+ * checks hold for every source; path is the book to open. */
 static bool discover_have(size_t i, char *path, size_t size)
 {
-    char name[420];
-    ereaderos_book_name(name, sizeof name, discover.found[i].title, discover.found[i].author);
-    snprintf(path, size, LIBRARY "/Books/%s.epub", name);
-    return !access(path, F_OK);
+    static char got[16384];
+    const char *id = discover.found[i].id;
+    if (ereaderos_read_file("/mnt/us/ereaderos/discover-books", got, sizeof got) > 0)
+        for (char *line = got, *next; *line; line = next) {
+            next = line + strcspn(line, "\n");
+            if (*next) *next++ = '\0';
+            char *tab = strchr(line, '\t');
+            if (tab && (size_t)(tab - line) == strlen(id) && !strncmp(line, id, strlen(id)) && !access(tab + 1, F_OK)) { snprintf(path, size, "%s", tab + 1); return true; }
+        }
+    char title[256], author[256], t[256], a[256];
+    book_key(discover.found[i].title, true, title), book_key(discover.found[i].author, false, author);
+    if (!*title) return false;
+    for (size_t k = 0; k < list.count; ++k) {
+        const struct item *it = &list.items[k];
+        if (it->kind != BOOK) continue;
+        book_key(at(it->title), true, t);
+        if (strcmp(t, title)) continue;
+        book_key(at(it->detail), false, a);
+        if (*a && *author && strcmp(a, author)) continue; /* the same title by someone else */
+        snprintf(path, size, "%s", at(it->path));
+        return true;
+    }
+    return false;
 }
 /* Site pages of 24 books, shown a screen at a time: a screen's place among all of them. */
 static size_t discover_screens(void) { return (24 + found_rows() - 1) / found_rows(); }

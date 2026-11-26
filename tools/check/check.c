@@ -185,6 +185,8 @@ static void drag_to(int x, int y, int to_x, int to_y)
 static bool from_books(const char *s)
 {
     for (int i = 0; i < BOOKS; ++i) if (strstr(books[i].title, s) || strstr(s, books[i].title) || strstr(s, books[i].name) || strstr(s, books[i].author)) return true;
+    for (size_t i = 0; i < discover.n; ++i) /* what a source sends is its books' own words, as the library's are */
+        if (!strcmp(s, discover.found[i].title) || !strcmp(s, discover.found[i].author)) return true;
     /* A highlight's place: its chapter, from the book, then ", Page N". */
     const char *page = strstr(s, ", Page ");
     char chapter[200];

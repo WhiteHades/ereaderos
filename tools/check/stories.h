@@ -37,7 +37,15 @@ static size_t stories(void)
     STORY("fast typing keeps every key, fingers overlapping") { ++n; go(APPS); tap("Discover"); tap("Search"); see("Title or author"); roll('m', 'o'); key("by"); see("moby"); }
     STORY("discover opens on its shelves, searches, and a book's page adds it to the library") { ++n; go(APPS); tap("Discover"); see("Popular"); see("Moby Dick");
         tap("Search"); see("Title or author"); key("moby"); key_enter(); see("Moby Dick"); see("Free books from Standard Ebooks");
-        tap("Moby Dick"); see("Book"); see("Add to library"); tap("Add to library"); see("Try again"); }
+        see("On this Kindle"); tap("Moby Dick"); see("Book"); see("Read"); gone("Add to library"); tap("Discover");
+        tap("Frankenstein"); see("Add to library"); tap("Add to library"); see("Try again"); }
+    STORY("a book is on this kindle by its title and author, whoever offers it and however they are written") { ++n;
+        char t[256], u[256]; book_key("The Count of Monte Cristo: A Romance", true, t), book_key("Count of Monte-Cristo", true, u);
+        if (strcmp(t, u)) fail("story", "%s: titles %s and %s differ", story, t, u);
+        book_key("Dumas, Alexandre", false, t), book_key("Alexandre Dumas", false, u);
+        if (strcmp(t, u)) fail("story", "%s: authors %s and %s differ", story, t, u);
+        book_key("Été", true, t);
+        if (strcmp(t, "ete")) fail("story", "%s: Été reads %s", story, t); }
     STORY("discover's shelves pick like library's show, the one in view checked") { ++n; go(APPS); tap("Discover"); tap("Popular"); see("Show"); see("New"); see("Adventure");
         tap("Adventure"); see("Adventure"); see("Moby Dick"); }
     STORY("find a book by author and title together") { ++n; go(HOME); tap_at(60, 1400); key("stoker drac"); see("Dracula"); gone("Moby Dick"); }
