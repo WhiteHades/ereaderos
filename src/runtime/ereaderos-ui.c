@@ -166,6 +166,32 @@ static bool fits(const char *s, FBInkOTConfig *ot, FBInkConfig *c, FBInkOTFit *f
     return r >= 0 && fit->computed_lines <= lines && !fit->truncated;
 }
 
+bool ui_words_fit(const char *text, int width, int size, enum ui_font font)
+{
+    char word[128];
+    FBInkConfig c = base;
+    for (const char *p = text; *(p += strspn(p, " "));) {
+        size_t n = strcspn(p, " ");
+        snprintf(word, sizeof word, "%.*s", (int)(n < sizeof word - 1 ? n : sizeof word - 1), p);
+        p += n;
+        FBInkOTConfig ot = { .margins = { .bottom = (short)(UI_H - size * 2), .right = (short)(UI_W - width) }, .size_px = (unsigned short)size,
+                             .padding = NO_PADDING, .no_truncation = true, .compute_only = true, .style = font == UI_BOLD ? FNT_BOLD : FNT_REGULAR };
+        FBInkOTFit fit = {};
+        if (!fits(word, &ot, &c, &fit, 1)) return false;
+    }
+    return true;
+}
+
+int ui_text_lines(const char *text, int width, int size, enum ui_font font)
+{
+    FBInkConfig c = base;
+    FBInkOTConfig ot = { .margins = { .right = (short)(UI_W - width) }, .size_px = (unsigned short)size, .padding = NO_PADDING,
+                         .no_truncation = true, .compute_only = true, .style = font == UI_BOLD ? FNT_BOLD : FNT_REGULAR };
+    FBInkOTFit fit = {};
+    if (!*text) return 0;
+    return fbink_print_ot(fb, text, &ot, &c, &fit) >= 0 ? (int)fit.computed_lines : 99; /* more than a page holds */
+}
+
 struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font font,
                      enum ui_align align, uint8_t gray, int lines)
 {

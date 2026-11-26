@@ -36,15 +36,29 @@ static size_t stories(void)
     STORY("in the raised strip, a tap on the cover reads on and a hold goes Home") { ++n; go(SETTINGS); tap("Personalize"); tap("Style"); tap_at(line_card(STRIP).x + 100, line_card(STRIP).y + 200); tap("Personalize"); tap("Settings"); struct ui_box b = slot_box(FIRST_PLACE + tab_place(HOME), DOCK); tap_at(536, 1430); hold_at(b.x + TAB / 2, DOCK.y + DOCK.h - 20); see("Continue reading"); tap_at(536, 1430); tap_at(b.x + TAB / 2, DOCK.y + DOCK.h - 20); opened_book("The Count of Monte Cristo"); }
     STORY("fast typing keeps every key, fingers overlapping") { ++n; go(APPS); tap("Discover"); tap("Search"); see("Title or author"); roll('m', 'o'); key("by"); see("moby"); }
     STORY("discover opens on its shelves, searches, and a book's page adds it to the library") { ++n; go(APPS); tap("Discover"); see("Popular"); see("Moby Dick");
-        tap("Search"); see("Title or author"); key("moby"); key_enter(); see("Moby Dick"); see("Free books from Standard Ebooks");
+        tap("Search"); see("Title or author"); key("moby"); key_enter(); see("Moby Dick"); see("Free books from Standard Ebooks and Project Gutenberg");
         see("On this Kindle"); tap("Moby Dick"); see("Book"); see("Read"); gone("Add to library"); tap("Discover");
-        tap("Frankenstein"); see("Add to library"); tap("Add to library"); see("Try again"); }
+        tap("Frankenstein"); see("Add to library"); see("EPUB"); see("AZW3"); gone("MOBI"); gone("PDF"); gone("Text"); tap("AZW3"); tap("Add to library"); see("Try again"); }
+    STORY("a book's page says where it is from, its facts and what it is, and all of it a tap on") { ++n; go(APPS); tap("Discover"); tap("Frankenstein");
+        see("Standard Ebooks"); see("Reading time"); see("5 h 12 min"); see("77,898"); see("English"); see("More about this book");
+        tap("More about this book"); see("About this book"); swipe(900, 700, 150, 700); see("Details"); see("Fairly difficult"); see("12 May 2015"); see("Horror, Science fiction");
+        tap("Book"); see("Add to library"); }
+    STORY("each source can be turned off, and discover shows only what is on") { ++n; go(SETTINGS); tap("Discover"); see("Standard Ebooks"); see("Project Gutenberg");
+        tap("Project Gutenberg"); tap("Settings"); go(APPS); tap("Discover"); tap("Popular"); gone("Most read"); see("Adventure"); tap("Discover"); tap("Apps");
+        go(SETTINGS); tap("Discover"); tap("Standard Ebooks"); tap("Settings"); go(APPS); tap("Discover"); see("Every source is off. Turn one on in Settings, under Discover."); }
+    STORY("koreader's edit of a book's title and author stands over the book's own, in the library too") { ++n;
+        static const char custom[] = "return {\n    [\"custom_props\"] = {\n        [\"authors\"] = \"Abraham Stoker\",\n        [\"title\"] = \"Dracula, as edited\",\n    },\n}\n";
+        disk_put(DOCS "Dracula - Bram Stoker.sdr/custom_metadata.lua", custom, sizeof custom - 1, 0); books_stale = true;
+        go(LIBRARY_TAB); press_icon_at(VIEW); see("Dracula, as edited"); see("Abraham Stoker");
+        disk_put(DOCS "Dracula - Bram Stoker.sdr/custom_metadata.lua", "return {}\n", 10, 0); books_stale = true; }
+    STORY("a book's page offers the formats its source has, the first picked") { ++n; go(APPS); tap("Discover"); tap("Search"); key("alice"); key_enter();
+        tap("Alice's Adventures in Wonderland"); see("EPUB"); see("AZW3"); see("MOBI"); see("Text"); gone("PDF"); tap("MOBI"); see("Add to library"); }
     STORY("a book is on this kindle by its title and author, whoever offers it and however they are written") { ++n;
-        char t[256], u[256]; book_key("The Count of Monte Cristo: A Romance", true, t), book_key("Count of Monte-Cristo", true, u);
+        char t[256], u[256]; ereaderos_book_key("The Count of Monte Cristo: A Romance", true, t), ereaderos_book_key("Count of Monte-Cristo", true, u);
         if (strcmp(t, u)) fail("story", "%s: titles %s and %s differ", story, t, u);
-        book_key("Dumas, Alexandre", false, t), book_key("Alexandre Dumas", false, u);
+        ereaderos_book_key("Dumas, Alexandre", false, t), ereaderos_book_key("Alexandre Dumas", false, u);
         if (strcmp(t, u)) fail("story", "%s: authors %s and %s differ", story, t, u);
-        book_key("Été", true, t);
+        ereaderos_book_key("Été", true, t);
         if (strcmp(t, "ete")) fail("story", "%s: Été reads %s", story, t); }
     STORY("discover's shelves pick like library's show, the one in view checked") { ++n; go(APPS); tap("Discover"); tap("Popular"); see("Show"); see("New"); see("Adventure");
         tap("Adventure"); see("Adventure"); see("Moby Dick"); }

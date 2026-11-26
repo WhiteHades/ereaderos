@@ -9,6 +9,51 @@
 #include <stdio.h>
 #include <string.h>
 
+static inline int ereaderos_fold(unsigned char c) { return (unsigned)(c - 'A') < 26 ? c + 32 : c; }
+/* Text as search reads it: lower case, and a Latin letter without its accent, so Été reads ete. */
+static inline int ereaderos_fold_into(const char *t, char out[256])
+{
+    static const char upper[] = "aaaaaaaceeeeiiiidnooooo*ouuuuyts", lower[] = "aaaaaaaceeeeiiiidnooooo/ouuuuyty",
+        extended[] = "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
+    int n = 0;
+    for (const unsigned char *p = (const unsigned char *)t; *p && n < 255; ++p)
+        if (*p == 0xc3 && p[1] >= 0x80 && p[1] <= 0xbf) out[n++] = (p[1] < 0xa0 ? upper : lower)[p[1] & 31], ++p;
+        else if ((*p == 0xc4 || *p == 0xc5) && p[1] >= 0x80 && p[1] <= 0xbf) out[n++] = extended[(*p - 0xc4) << 6 | (p[1] & 63)], ++p; /* ř reads r */
+        else if ((*p == 0xcc || (*p == 0xcd && p[1] <= 0xaf)) && p[1] >= 0x80) ++p; /* an accent written apart from its letter */
+        else out[n++] = (char)ereaderos_fold(*p);
+    out[n] = '\0';
+    return n;
+}
+
+/* A title or an author as two books are compared, whoever offers them: search's folding, then letters
+ * and digits only; a title loses a leading article and its subtitle, an author is kept to the family
+ * name ("Dumas, Alexandre" and "Alexandre Dumas" both read dumas). */
+static inline void ereaderos_book_key(const char *text, bool title, char out[256])
+{
+    char f[256];
+    ereaderos_fold_into(text, f);
+    if (title) f[strcspn(f, ":;(")] = '\0';
+    else if (strchr(f, ',')) *strchr(f, ',') = '\0'; /* "Family, Given" */
+    else { char *last = strrchr(f, ' '); if (last && last[1]) memmove(f, last + 1, strlen(last)); } /* "Given Family" */
+    const char *from = f;
+    static const char *const articles[] = { "the ", "a ", "an " };
+    for (size_t k = 0; title && k < 3; ++k) if (!strncmp(from, articles[k], strlen(articles[k]))) { from += strlen(articles[k]); break; }
+    int n = 0;
+    for (const char *c = from; *c && n < 255; ++c) if ((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9')) out[n++] = *c;
+    out[n] = '\0';
+}
+
+/* The formats Discover offers, the ones readers use most, all of which KOReader opens here; a book has some
+ * of them, one bit each, shown in this order and the first it has picked. Each source's EPUB is the one it
+ * advises; a Gutenberg "Kindle" file is KF8, which is AZW3. */
+enum { EREADEROS_EPUB, EREADEROS_AZW3, EREADEROS_MOBI, EREADEROS_PDF, EREADEROS_TEXT, EREADEROS_FORMATS };
+static const struct { const char *code, *label, *ext; } ereaderos_formats[EREADEROS_FORMATS] = {
+    { "epub", "EPUB", "epub" }, { "azw3", "AZW3", "azw3" }, { "mobi", "MOBI", "mobi" }, { "pdf", "PDF", "pdf" }, { "txt", "Text", "txt" },
+};
+/* What a book has when its source did not say: every Standard Ebooks book comes as EPUB and AZW3. */
+static inline unsigned ereaderos_formats_of(const char *id) { return !strncmp(id, "pg:", 3) ? 1u : 3u; }
+enum { EREADEROS_FOUND = 56 }; /* one page of Discover at most: Standard Ebooks' 24 and Gutenberg's 32 */
+
 /* A book Discover gets, named "Title - Author" with the marks a FAT card refuses made plain: the worker
  * writes it by this name and Home finds it by the same. */
 static inline void ereaderos_book_name(char *out, size_t size, const char *title, const char *author)
