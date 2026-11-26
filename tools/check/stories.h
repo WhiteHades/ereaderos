@@ -39,6 +39,9 @@ static size_t stories(void)
         tap("Search"); see("Title or author"); key("moby"); key_enter(); see("Moby Dick"); see("Free books from Standard Ebooks and Project Gutenberg");
         see("On this Kindle"); tap("Moby Dick"); see("Book"); see("Read"); gone("Add to library"); tap("Discover");
         tap("Frankenstein"); see("Add to library"); see("EPUB"); see("AZW3"); gone("MOBI"); gone("PDF"); tap("AZW3"); tap("Add to library"); see("Try again"); }
+    STORY("discover shows covers or a list, as library does, from the same choice") { ++n; go(APPS); tap("Discover"); see("Moby Dick"); gone("Herman Melville");
+        tap_at(VIEW.x + VIEW.w / 2, VIEW.y + VIEW.h / 2); see("Herman Melville"); see("On this Kindle"); tap("Apps"); go(SETTINGS); tap("Personalize"); see("Library and Discover"); see("List");
+        tap("Library and Discover"); tap("Covers"); tap("Personalize"); see("Covers"); }
     STORY("a book's page says where it is from, its facts and what it is, and all of it a tap on") { ++n; go(APPS); tap("Discover"); tap("Frankenstein");
         see("Standard Ebooks"); see("Reading time"); see("5 h 12 min"); see("77,898"); see("English"); see("More about this book");
         tap("More about this book"); see("About this book"); swipe(900, 700, 150, 700); see("Details"); see("Fairly difficult"); see("12 May 2015"); see("Horror, Science fiction");

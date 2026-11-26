@@ -226,7 +226,7 @@ static void check_text(const struct shown *s)
     static const char *const heavy[] = { "please", "Please", "simply", "Oops", "Sorry", "successfully", "in order to", "Are you sure", "Bottom line", "Status bar", "on the line" };
     for (size_t i = 0; i < sizeof heavy / sizeof *heavy; ++i) if (strstr(s->text, heavy[i])) fail("wording", "\"%s\" says \"%s\"", s->text, heavy[i]);
     if (from_books(s->text) || strlen(s->text) < 3) return;
-    static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Files", "Apps", "Settings", "UTC", "EPUB",
+    static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Discover", "Files", "Apps", "Settings", "UTC", "EPUB",
                                          "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM", "Standard Ebooks", "Ebooks", "Project Gutenberg", "Gutenberg", "EPUB", "AZW3", "MOBI", "PDF", "PIN" };
     int capitals = 0;
     for (const char *c = strchr(s->text, ' '); c && c[1]; c = strchr(c + 1, ' ')) {
