@@ -23,6 +23,8 @@ static size_t stories(void)
     STORY("reset Home") { ++n; hold_on("Recent books"); tap("Recent books"); tap("Reset"); tap("Home"); see("Recent books"); }
     STORY("Home stands in the middle") { ++n; if (tab_at(2) != HOME) fail("story", "%s", story); }
     STORY("move a place") { ++n; drag_to(slot_box(FIRST_PLACE + 4, NAVBAR).x + 80, NAV + 60, SIDE + 20, NAV + 60); if (tab_at(0) != SETTINGS) fail("story", "%s", story); go(SETTINGS); see("Software update"); }
+    STORY("a place drops where the finger lifts, after a quick last move") { ++n; int x = slot_box(FIRST_PLACE + 4, NAVBAR).x + 80; clock_ms += 400; touch_at(0, x, NAV + 60); clock_ms += 600; live_lift(clock_ms);
+        touch_at(1, x - 50, NAV + 60); touch_at(2, SIDE + 20, NAV + 60); if (tab_at(0) != SETTINGS) fail("story", "%s", story); }
     STORY("move a quick control") { ++n; tap_at(536, 48); drag_to(toggle_box(4).x + 90, BAR + 70, 60, BAR + 70); if (control_at(0) != 4) fail("story", "%s", story); }
     STORY("find a book by its name") { ++n; go(LIBRARY_TAB); tap_at(60, 1400); key("moby"); see("Moby Dick"); gone("Dracula"); }
     STORY("find a book with a typo") { ++n; go(HOME); tap_at(60, 1400); key("mobu"); see("Moby Dick"); gone("Dracula"); gone("Treasure Island"); }
