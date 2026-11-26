@@ -595,7 +595,7 @@ static void gutenberg(char *page, int, char *out, size_t size)
  * is local and takes milliseconds: Gutendex's own search can go a minute without answering. Made from the
  * catalogue the mirror publishes each week (pg_catalog.csv.gz, 5.6 MB), again when it is a month old. */
 #ifndef CATALOG
-#define CATALOG "/mnt/us/ereaderos/cache/gutenberg-catalog"
+#define CATALOG "/mnt/us/ereaderos/cache/gutenberg-catalog-2" /* -2: names with their dates dropped whole */
 #endif
 enum { CATALOG_AGE = 30 * 86400 };
 
@@ -621,8 +621,7 @@ static void catalog_author(char *a)
     a[strcspn(a, ";")] = '\0';
     char *role = strstr(a, " [");
     if (role) *role = '\0';
-    for (char *c = a + strlen(a); c > a && (isdigit((unsigned char)c[-1]) || c[-1] == '-' || c[-1] == '?' || c[-1] == ' ' || c[-1] == ','
-                                            || !strncmp(c - 2 > a ? c - 2 : a, "BC", 2) || (c - 3 > a && !strncmp(c - 3, "cen", 3)));) *--c = '\0';
+    for (char *comma; (comma = strrchr(a, ',')) && strpbrk(comma, "0123456789");) *comma = '\0'; /* its dates, BCE or not */
     char *comma = strstr(a, ", ");
     if (comma && !strchr(comma + 2, ',')) {
         char given[200];
@@ -640,6 +639,7 @@ static bool catalog_ready(bool may_fetch)
     bool have = !stat(CATALOG, &st) && st.st_size > 0;
     if (have && time(nullptr) - st.st_mtime < CATALOG_AGE) return true;
     if (!may_fetch) return have;
+    (void)unlink("/mnt/us/ereaderos/cache/gutenberg-catalog"); /* the first one, its names made the old way */
     /* The mirror sends each connection some 18 KB/s: eight at once, quietly, as a search waits on it once. */
     const char *url = "https://gutenberg.pglaf.org/cache/epub/feeds/pg_catalog.csv.gz";
     size_t got = 0;
@@ -692,6 +692,27 @@ static bool catalog_ready(bool may_fetch)
     return used > 1000 || have;
 }
 
+/* A name as a reader types it on the keyboard: an accented Latin letter as its plain one (Émile is Emile,
+ * Dvořák is Dvorak, Æsop is AEsop, ß is ss), every other byte as it is. The tables are Unicode's own
+ * decompositions of U+00C0 to U+017F with their marks dropped. */
+static size_t as_typed(const char *in, size_t n, char *out, size_t size)
+{
+    static const char c3[] = "AAAAAA\001CEEEEIIIIDNOOOOOxOUUUUY\002\003aaaaaa\004ceeeeiiiidnooooo/ouuuuy\005y", c4[] = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIi\006\007JjKkkLlLlLlL", c5[] = "lLlNnNnNnnNnOoOoOo\010\011RrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+    static const char *const two[] = { "", "AE", "Th", "ss", "ae", "th", "IJ", "ij", "OE", "oe" };
+    size_t k = 0;
+    for (size_t i = 0; i < n && k + 3 < size; ++i) {
+        unsigned char a = (unsigned char)in[i], b = i + 1 < n ? (unsigned char)in[i + 1] : 0;
+        if ((a == 0xc3 || a == 0xc4 || a == 0xc5) && b >= 0x80 && b <= 0xbf) {
+            char c = (a == 0xc3 ? c3 : a == 0xc4 ? c4 : c5)[b - 0x80];
+            if ((unsigned char)c < 32) for (const char *t = two[(unsigned char)c]; *t; ++t) out[k++] = *t;
+            else out[k++] = c;
+            ++i;
+        } else out[k++] = (char)a;
+    }
+    out[k] = '\0';
+    return k;
+}
+
 /* Whether every word of the query begins a word of the text, letters in either case ("emma" is not in
  * "Dilemma"). */
 static bool has_words(const char *text, size_t length, char words[][48], int count)
@@ -714,6 +735,11 @@ static int by_rank(const void *a, const void *b)
     const struct match *x = a, *y = b;
     return x->rank != y->rank ? x->rank - y->rank : x->number - y->number;
 }
+static bool catalog_old(void)
+{
+    struct stat st;
+    return stat(CATALOG, &st) || time(nullptr) - st.st_mtime >= CATALOG_AGE;
+}
 static bool catalog_search(const char *query, int number, char *out, size_t size, bool may_fetch)
 {
     if (!catalog_ready(may_fetch)) return false;
@@ -722,7 +748,8 @@ static bool catalog_search(const char *query, int number, char *out, size_t size
     char *all = fd >= 0 && !fstat(fd, &st) && st.st_size > 0 ? mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
     if (fd >= 0) close(fd);
     if (all == MAP_FAILED) return false;
-    char words[8][48];
+    char words[8][48], typed[200];
+    as_typed(query, strlen(query), typed, sizeof typed), query = typed;
     int count = 0;
     for (const char *q = query; *q && count < 8;) {
         q += strspn(q, " ");
@@ -735,8 +762,10 @@ static bool catalog_search(const char *query, int number, char *out, size_t size
     for (const char *l = all, *end = all + st.st_size; found && count && l < end;) {
         const char *nl = memchr(l, '\n', (size_t)(end - l)), *stop = nl ? nl : end;
         const char *t = memchr(l, '\t', (size_t)(stop - l)), *a = t ? memchr(t + 1, '\t', (size_t)(stop - t - 1)) : nullptr;
-        if (a && has_words(t + 1, (size_t)(stop - t - 1), words, count)) {
-            int rank = (size_t)(a - t - 1) == strlen(query) && !strncasecmp(t + 1, query, strlen(query)) ? 0 : 1;
+        char line[700], title[400];
+        size_t length = a ? as_typed(t + 1, (size_t)(stop - t - 1), line, sizeof line) : 0, title_length = a ? as_typed(t + 1, (size_t)(a - t - 1), title, sizeof title) : 0;
+        if (a && has_words(line, length, words, count)) {
+            int rank = title_length == strlen(query) && !strncasecmp(title, query, title_length) ? 0 : 1;
             if (kept_n == cap) { struct match *more = realloc(found, (cap *= 2) * sizeof *found); if (!more) break; found = more; }
             found[kept_n++] = (struct match){ rank, atoi(l), l };
         }
@@ -785,7 +814,8 @@ static bool take(const char *url, int number, void (*read)(char *, int, char *, 
             snprintf(unreached, sizeof unreached, "Project Gutenberg");
             return false;
         }
-        use = local, news |= pass == 1 && came_late;
+        old |= pass == 0 && catalog_old(); /* a month old: the second pass makes it again */
+        use = local, news |= pass == 1 && (came_late || local[2]); /* its books show even after another source's did */
     } else if (pass == 0) {
         if (!copy) { missing = true; return false; }
         old |= age >= FRESH_LIST;
