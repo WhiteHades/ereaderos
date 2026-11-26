@@ -61,7 +61,8 @@ static size_t stories(void)
         go(APPS); tap("Discover"); tap("Popular"); gone("Most read"); see("Adventure"); }
     STORY("each source can be turned off, and discover shows only what is on") { ++n; go(SETTINGS); tap("Discover"); see("Standard Ebooks"); see("Project Gutenberg");
         tap("Project Gutenberg"); tap("Settings"); go(APPS); tap("Discover"); tap("Popular"); gone("Most read"); see("Adventure"); tap("Discover"); tap("Apps");
-        go(SETTINGS); tap("Discover"); tap("Standard Ebooks"); tap("Settings"); go(APPS); tap("Discover"); see("Every source is off. Turn one on in Settings, under Discover."); }
+        go(SETTINGS); tap("Discover"); tap("Standard Ebooks"); tap("Settings"); go(APPS); tap("Discover"); see("Every source is off. Turn one on in Settings, under Discover.");
+        tap_at(M + 80, FILTER.y + FILTER.h / 2); see("Every source is off. Turn one on in Settings, under Discover."); }
     STORY("koreader's edit of a book's title and author stands over the book's own, in the library too") { ++n;
         static const char custom[] = "return {\n    [\"custom_props\"] = {\n        [\"authors\"] = \"Abraham Stoker\",\n        [\"title\"] = \"Dracula, as edited\",\n    },\n}\n";
         disk_put(DOCS "Dracula - Bram Stoker.sdr/custom_metadata.lua", custom, sizeof custom - 1, 0); books_stale = true;
