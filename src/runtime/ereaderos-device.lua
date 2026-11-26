@@ -198,7 +198,7 @@ function M.hold(UIManager)
     pcall(ffi.cdef, "int memcmp(const void *a, const void *b, size_t n);")
     UIManager._repaint = function(self, ...)
         if M.away then return end
-        if not M.quiet then return paint(self, ...) end
+        if not M.quiet or next(self._dirty) == nil then return paint(self, ...) end -- an empty repaint keeps the check for one that draws
         -- Drawn, so all that drawing works out is there for the next touch, but not refreshed while the panel
         -- already shows it: the frame in memory before and after the drawing is compared row by row, and the
         -- rows that differ (a clock that moved on, a stale picture, another book of the same name) are refreshed.

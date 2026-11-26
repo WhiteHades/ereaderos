@@ -169,13 +169,26 @@ const facts = [
     if (!dialog.open) return;
     const moved = dialog.contains(document.activeElement) && document.activeElement !== host; // to Close, while it loaded
     if (m && gpu) m.show(); else host.replaceWith(face); /* a GPU lost while it was closed: the flat device until it returns */
-    if (!moved) (m ? host : screen).focus({ preventScroll: true });
+    if (!moved) (m && gpu ? host : screen).focus({ preventScroll: true }); /* the device in view, never a detached one */
   };
   pick('[data-look]').addEventListener('click', (e) => void look(e.currentTarget as HTMLElement));
   // A lost GPU leaves the flat device in its place, still usable, open or closed; the model returns when the GPU does.
   let gpu = true;
-  host.addEventListener('lost', () => { gpu = false; if (dialog.open && host.isConnected) host.replaceWith(face); });
-  host.addEventListener('back', () => { gpu = true; if (dialog.open && !host.isConnected) { face.replaceWith(host); void model?.then((m) => m?.show()); } });
+  // Focus moves with the swap, so a keyboard keeps the device it was on.
+  host.addEventListener('lost', () => {
+    gpu = false;
+    if (!dialog.open || !host.isConnected) return;
+    const had = host.contains(document.activeElement) || document.activeElement === host;
+    host.replaceWith(face);
+    if (had) screen.focus({ preventScroll: true });
+  });
+  host.addEventListener('back', () => {
+    gpu = true;
+    if (!dialog.open || host.isConnected) return;
+    const had = face.contains(document.activeElement);
+    face.replaceWith(host);
+    void model?.then((m) => { m?.show(); if (had) host.focus({ preventScroll: true }); });
+  });
 
   // The reel: native scrolling does the work; this only says where it is. The card in the middle is
   // read from where the cards stand at that moment, so a late scroll event never holds a step back.

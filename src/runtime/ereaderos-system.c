@@ -517,6 +517,9 @@ ssize_t ereaderos_wpa(const char *command, char *reply, size_t size)
  * remembered, at the lowest CPU and disk priority, so a book switch after a boot is fast again and a book
  * rewritten outside this boot is never trusted (ereaderos-crcmemo.h). Once per process; a grandchild that
  * init reaps, so the caller waits on nothing. */
+#ifndef SYS_close_range
+#define SYS_close_range 436 /* the same on every architecture; older headers lack the name */
+#endif
 void ereaderos_memo_verify(const char *dir)
 {
     static bool done;
@@ -525,6 +528,7 @@ void ereaderos_memo_verify(const char *dir)
     pid_t pid = fork();
     if (pid == 0) {
         if (fork() == 0) {
+            (void)syscall(SYS_close_range, 3, ~0U, 0); /* nothing of its parent's: a grabbed touch panel kept open here would starve the reader */
             (void)setpriority(PRIO_PROCESS, 0, 19);
             (void)syscall(SYS_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, 3 << 13 /* IOPRIO_CLASS_IDLE */);
             crc_memo_verify(dir);

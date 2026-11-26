@@ -28,10 +28,12 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/inotify.h>
+#include "ereaderos-crcmemo.h"
 
 enum { WATCHDOG_TIMEOUT_S = 16, WATCHDOG_PING_S = 4, TRIAL_CONFIRM_S = 30 };
 enum { SSH, DHCP, SHARE, UI, WPA, DHCPC, FILES, CHILDREN };
-enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM, TAG_WPA, TAG_ATTACH, TAG_POWER, TAG_NOTICE, TAG_USB, TAG_COVER };
+enum { TAG_SIGNAL, TAG_WATCHDOG, TAG_IDLE, TAG_RESPAWN, TAG_KEY, TAG_CONTROL, TAG_CONFIRM, TAG_WPA, TAG_ATTACH, TAG_POWER, TAG_NOTICE, TAG_USB, TAG_COVER, TAG_MEMO };
 
 struct child {
     const char *const *argv;
@@ -105,6 +107,64 @@ static void watch(int fd, uint32_t tag)
 {
     struct epoll_event event = { .events = EPOLLIN, .data.u32 = tag };
     (void)epoll_ctl(d.epoll, EPOLL_CTL_ADD, fd, &event);
+}
+
+/* The reader's checksum memo (ereaderos-crcmemo.h) trusts a book in the boot that read it whole; on FAT
+ * nothing a write leaves behind proves it happened, so the folders of the books it names are watched,
+ * and a book written, replaced or removed loses its line at once. The memo's own writes rewatch. */
+#define MEMO_DIR "/mnt/us/koreader/cache/cr3cache"
+static struct { int fd, cache, n, wd[CRC_MEMO_LINES]; char dir[CRC_MEMO_LINES][256]; } memo = { .fd = -1, .cache = -1 };
+
+static void memo_rewatch(void)
+{
+    char *buf = malloc(CRC_MEMO_BYTES + 1), *at = buf, *line;
+    struct crc_memo seen;
+    size_t length;
+    for (int i = 0; i < memo.n; ++i) (void)inotify_rm_watch(memo.fd, memo.wd[i]);
+    memo.n = 0;
+    if (!buf) return;
+    crc_memo_read(MEMO_DIR, buf);
+    while (memo.n < CRC_MEMO_LINES && crc_memo_next(&at, &seen, &line, &length)) {
+        char dir[256];
+        snprintf(dir, sizeof dir, "%s", seen.path);
+        char *slash = strrchr(dir, '/');
+        if (!slash || slash == dir) continue;
+        *slash = '\0';
+        int k = 0;
+        while (k < memo.n && strcmp(memo.dir[k], dir)) ++k;
+        if (k < memo.n) continue;
+        int wd = inotify_add_watch(memo.fd, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE);
+        if (wd >= 0 && wd != memo.cache) memo.wd[memo.n] = wd, memcpy(memo.dir[memo.n++], dir, sizeof dir);
+    }
+    free(buf);
+}
+
+static void memo_start(void)
+{
+    (void)mkdir("/mnt/us/koreader/cache", 0755), (void)mkdir(MEMO_DIR, 0755); /* KOReader's own, made early so it can be watched */
+    if ((memo.fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC)) < 0) return;
+    memo.cache = inotify_add_watch(memo.fd, MEMO_DIR, IN_CLOSE_WRITE | IN_MOVED_TO);
+    memo_rewatch();
+}
+
+static void on_memo(void)
+{
+    alignas(struct inotify_event) char events[4096];
+    bool again = false;
+    for (ssize_t got; (got = read(memo.fd, events, sizeof events)) > 0;)
+        for (char *e = events; e < events + got; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len) {
+            const struct inotify_event *ev = (const struct inotify_event *)e;
+            if (ev->mask & IN_Q_OVERFLOW) { (void)unlink(MEMO_DIR "/" CRC_MEMO_NAME), again = true; continue; } /* writes lost: trust none */
+            if (!ev->len) continue;
+            if (ev->wd == memo.cache) { again |= !strcmp(ev->name, CRC_MEMO_NAME); continue; }
+            for (int k = 0; k < memo.n; ++k)
+                if (memo.wd[k] == ev->wd) {
+                    char path[512];
+                    snprintf(path, sizeof path, "%s/%s", memo.dir[k], ev->name);
+                    crc_memo_forget(MEMO_DIR, path);
+                }
+        }
+    if (again) memo_rewatch();
 }
 
 static void drain(int fd)
@@ -747,6 +807,8 @@ int ereaderos_daemon_main(int argc, char **argv)
     } else log_line("ereaderosd: power key missing");
     control_open();
     power_open();
+    memo_start();
+    if (memo.fd >= 0) watch(memo.fd, TAG_MEMO);
     (void)mkdir(EREADEROS_SSH, 0700);
     /* A normal boot that still finds a trial recorded follows a failed update:
      * Home says the previous system was restored, once. */
@@ -804,6 +866,7 @@ int ereaderos_daemon_main(int argc, char **argv)
             case TAG_POWER: on_power(); break;
             case TAG_USB: drain(d.usb); usb_bind(); break;
             case TAG_NOTICE: drain(d.notice); (void)ereaderos_notice(NULL); break;
+            case TAG_MEMO: on_memo(); break;
             }
         }
     }

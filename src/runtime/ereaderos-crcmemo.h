@@ -16,6 +16,9 @@
      because outside it (another system on the same storage, a computer over USB) a book
      can be rewritten in place with its size and times kept. Home verifies the lines of a
      new boot in the background (crc_memo_verify), so the next switch is fast again.
+     Within a boot, FAT keeps no change time a write cannot fake, so ereaderosd watches
+     the folders of the files the memo names and drops a file's line the moment it is
+     written, replaced or removed (crc_memo_forget).
    The memo holds at most CRC_MEMO_LINES lines in CRC_MEMO_BYTES bytes, is changed only
    under its lock and replaced whole by a rename, so a torn write leaves the old memo or a
    new one. Lines that do not parse are dropped. Plain C, for crengine, the runtime and a
@@ -289,6 +292,25 @@ static inline int crc_memo_keep_all(struct crc_memo * line, void * with) { (void
 static inline void crc_memo_store(const char * dir, const struct crc_memo * m)
 {
     crc_memo_rewrite(dir, m, crc_memo_keep_all, NULL);
+}
+
+static inline int crc_memo_other_path(struct crc_memo * line, void * path) { return strcmp(line->path, (const char *)path) != 0; }
+
+/* Drops the line for path, if any: its file was written, replaced or removed in this boot. */
+static inline void crc_memo_forget(const char * dir, const char * path)
+{
+    char * buf = (char *)malloc(CRC_MEMO_BYTES + 1), * at = buf, * line;
+    struct crc_memo seen;
+    size_t length;
+    int held = 0;
+    if (!buf)
+        return;
+    crc_memo_read(dir, buf);
+    while (!held && crc_memo_next(&at, &seen, &line, &length))
+        held = !strcmp(seen.path, path);
+    free(buf);
+    if (held)
+        crc_memo_rewrite(dir, NULL, crc_memo_other_path, (void *)path);
 }
 
 /* What a verification found: each line of an earlier boot read whole again now, with its verdict. */
