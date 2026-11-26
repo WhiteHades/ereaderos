@@ -450,7 +450,11 @@ int ereaderos_app_open(char *const argv[], const char *file)
     if (warm.pid && !warm.stopped && *warm.file && file && strcmp(file, warm.file)) /* another book: the hidden opening is not worth its wait */
         reap_killed(warm.pid), warm.pid = 0, (void)unlink(EREADEROS_WARM);
     if (warm.pid && !warm.stopped) (void)setpriority(PRIO_PROCESS, (id_t)warm.pid, 0); /* still opening hidden: it is awaited now */
-    if (warm_ready() && (strcmp(warm.exec, argv[0]) || !file || !*file)) ereaderos_warm_end();
+    /* A reader still saving its layout on the way out stops saving: it is waited for now, not in a minute. */
+    bool hurried = warm.pid && !warm.stopped && !ereaderos_write_file(EREADEROS_RUN "/hurry", "");
+    bool ready = warm_ready();
+    if (hurried) (void)unlink(EREADEROS_RUN "/hurry");
+    if (ready && (strcmp(warm.exec, argv[0]) || !file || !*file)) ereaderos_warm_end();
     pid_t pid = warm.pid;
     if (pid) {
         warm.pid = 0;

@@ -213,8 +213,9 @@ end
 -- Without the wake pipe nobody could resume it, so it ends and the first tap starts a reader afresh.
 -- Stopped until Home asks: Home writes what to open before it continues a reader, so a continue from anyone
 -- else (the daemon's sleep, which may catch a reader stopping itself) only stops it again.
+local function exists(path) local f = io.open(path) if f then f:close() end return f ~= nil end
+local function asked() return exists("/run/ereaderos/open") end
 local function stop_until_asked(c, pid)
-    local function asked() local f = io.open("/run/ereaderos/open") if f then f:close() end return f ~= nil end
     while not asked() do c.kill(pid, 19) end -- asked first: a wake that came before the stop is never missed
 end
 
@@ -264,11 +265,21 @@ function M.leave(menu)
         UIManager:broadcastEvent(Event:new("ReadingPaused"))
         -- Saved before it stops; storage that refuses is asked again every 2 s, five times. Whatever happens
         -- the position stays in this process, and a close saves it again.
+        -- Then the book's layout, saved as a close saves it (engine patch 0002), so the next opening finds it even
+        -- after a power-off: in 100 ms steps at this lowest priority. Home asking for a book while it waits for
+        -- this reader to stop (/run/ereaderos/hurry) ends it at once: the layout is saved again the next time.
+        local doc = ui and ui.document and ui.document._document
+        local function keep_layout()
+            local more = doc and doc.updateCache and not asked() and not exists("/run/ereaderos/hurry") and doc:isCacheFileStale()
+                and doc:updateCache(100) == false
+            if more then return UIManager:scheduleIn(0, keep_layout) end
+            stop_until_asked(c, mine) -- it goes on from here when the shell resumes it
+        end
         local function settle(tries)
             if not save(ui) and tries > 0 then return UIManager:scheduleIn(2, function() settle(tries - 1) end) end
             local done = io.open("/run/ereaderos/saved.new", "w") -- Home reads the progress again
             if done then done:close() os.rename("/run/ereaderos/saved.new", "/run/ereaderos/saved") end
-            stop_until_asked(c, mine) -- it goes on from here when the shell resumes it
+            keep_layout()
         end
         settle(5)
     end)
