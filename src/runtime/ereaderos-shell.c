@@ -2536,7 +2536,7 @@ static void draw_line_card(struct ui_box c, enum line style)
     ui_text((struct ui_box){ c.x, c.y + h + 8, c.w, 64 }, line_names[style], sz.body, style == line ? UI_BOLD : UI_REGULAR, UI_CENTER, style == line ? 0 : 0x55, 1);
 }
 
-static size_t panel_pages(size_t n) { return (n + panel_rows(n) - 1) / panel_rows(n); }
+static size_t panel_pages(size_t n) { size_t rows = panel_rows(n); return rows ? (n + rows - 1) / rows : 1; } /* nothing to list is one empty page */
 static struct ui_box panel_row(size_t i) { return (struct ui_box){ 0, BAR + HEAD + (int)i * sz.row, UI_W, sz.row }; }
 
 /* ---- The time zone, by city; and the first start, which sets the clock, Wi-Fi, and says how books come in. ---- */
@@ -3701,6 +3701,7 @@ static void on_discover(struct ui_touch t)
         return;
     }
     if (press_shape(t, FILTER, (struct ui_box){ M - 16, FILTER.y + 8, 340, FILTER.h - 16 }, RADIUS)) {
+        if (!shelves_on()) return; /* every source off: no shelves to pick, the page says where to turn one on */
         size_t shown = panel_rows(shelves_on()), at = 0;
         while (at < shelves_on() && strcmp(on_shelves[at], discover.shelf)) ++at;
         discover.picking = true, panel_page = at < shelves_on() ? at / shown : 0; /* opens where the shelf in view is */
