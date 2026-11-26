@@ -9,7 +9,7 @@ static size_t stories(void)
     STORY("turn the new books") { ++n; swipe(500, 1100, 500, 500); see("Treasure Island"); struct shown *t = need("New books"); int y = t ? t->at.y + 200 : 900; swipe(800, y, 300, y); gone("Treasure Island"); swipe(300, y, 800, y); see("Treasure Island"); }
     STORY("a shelf turns forward and back by its arrows") { ++n; swipe(500, 1100, 500, 500); struct shown *t = need("New books"); if (!t) return n; struct ui_box on = shelf_turn(t->at.y, true), back = shelf_turn(t->at.y, false); tap_at(on.x + on.w / 2, on.y + on.h / 2); gone("Treasure Island"); tap_at(back.x + back.w / 2, back.y + back.h / 2); see("Treasure Island"); }
     STORY("the book stands in Home's place: a hold goes Home, a tap opens the book") { ++n; go(SETTINGS); hold_at(536, 1400); see("Continue reading"); go(SETTINGS); tap_at(536, 1400); opened_book("The Count of Monte Cristo"); }
-    STORY("with the book at the end, Home is a tap away again") { ++n; go(SETTINGS); tap("Personalize"); tap("Book"); see("At the end"); tap("Settings"); tap_at(536, 1400); see("Continue reading"); }
+    STORY("with the book at the end, Home is a tap away again") { ++n; go(SETTINGS); tap("Personalize"); tap("Book"); tap("At the end"); tap("Personalize"); see("At the end"); tap("Settings"); tap_at(536, 1400); see("Continue reading"); }
     STORY("a page inside Settings has no book at the end of the line") { ++n; go(SETTINGS); tap("Display"); tap_at(UI_W - 50, 1400); see("Front light"); }
     STORY("search from any place") { ++n; go(APPS); tap_at(60, 1400); key("moby"); see("Moby Dick"); }
     STORY("all recent books") { ++n; tap("Recent books"); see("All books"); see("By recent"); see("The Count of Monte Cristo"); }
@@ -44,14 +44,19 @@ static size_t stories(void)
     STORY("make a collection") { ++n; hold_at(200, 480); tap("Collections"); tap("New collection"); key("Classics"); tap("Create"); see("Classics"); }
     STORY("a book's notes") { ++n; hold_at(200, 480); tap("Notes and highlights"); see("The sea is the cemetery"); tap("Book"); see("Read in KOReader"); }
     STORY("deleting asks first") { ++n; hold_at(200, 480); tap("Delete book"); see("Delete this book?"); tap("Cancel"); see("Read in KOReader"); }
-    STORY("larger text") { ++n; go(SETTINGS); tap("Display"); tap("Text size"); see("Larger"); }
+    STORY("larger text") { ++n; go(SETTINGS); tap("Display"); tap("Text size"); tap("Larger"); tap("Display"); see("Larger"); }
     STORY("the bottom bar as icons") { ++n; go(SETTINGS); tap("Personalize"); tap("Style"); tap_at(line_card(ICONS).x + 100, line_card(ICONS).y + 200); if (line != ICONS) fail("story", "%s", story); tap("Personalize"); tap("Settings"); hold_at(slot_box(FIRST_PLACE + 2, NAVBAR).x + 80, 1400); see("Continue reading"); }
     STORY("the bottom bar as a strip: press, slide, let go") { ++n; go(SETTINGS); tap("Personalize"); tap("Style"); tap_at(line_card(STRIP).x + 100, line_card(STRIP).y + 200); tap("Personalize"); tap("Settings"); swipe(536, 1430, SIDE + 80, DOCK.y + 60); see("All books"); tap_at(536, 1430); tap("Settings"); see("Connections"); }
     STORY("the strip opens on a tap or a hold, and a swipe along it turns to the next place") { ++n; go(SETTINGS); tap("Personalize"); tap("Style"); tap_at(line_card(STRIP).x + 100, line_card(STRIP).y + 200); tap("Personalize"); tap("Settings"); struct ui_box lib = slot_box(FIRST_PLACE + tab_place(LIBRARY_TAB), DOCK), files = slot_box(FIRST_PLACE + tab_place(FILES), DOCK); tap_at(536, 1430); press_icon_at(lib); see("All books"); hold_at(536, 1430); press_icon_at(files); see("Documents"); swipe(800, 1430, 300, 1430); see("Continue reading"); }
     STORY("no date, no percentage") { ++n; go(SETTINGS); tap("Personalize"); tap("Date"); gone("Wed 25 Nov"); tap("Battery percentage"); gone("76%"); }
     STORY("back by a swipe from either edge") { ++n; go(SETTINGS); tap("Display"); swipe(1060, 700, 600, 700); see("Connections"); tap("Display"); swipe(10, 700, 500, 700); see("Connections"); }
     STORY("night mode from quick controls") { ++n; tap_at(536, 48); tap("Night mode"); if (!night_shown) fail("story", "%s", story); tap("Night mode"); if (night_shown) fail("story", "%s", story); }
-    STORY("night mode on a schedule") { ++n; go(SETTINGS); tap("Display"); tap("Night mode"); tap("Night mode"); see("Scheduled"); see("Starts"); see("Ends"); }
+    STORY("quick night mode keeps the schedule") { /* the other state holds until the schedule's next change; a second tap ends it */
+        ++n; go(SETTINGS); tap("Display"); tap("Night mode"); tap("Scheduled"); bool was = night_shown;
+        tap_at(536, 48); tap("Night mode"); if (night_shown == was || setting("dark", 0) != 2) fail("story", "%s: the schedule went", story);
+        tap("Night mode"); if (night_shown != was || setting("dark", 0) != 2) fail("story", "%s: the hold stayed", story);
+    }
+    STORY("night mode on a schedule") { ++n; go(SETTINGS); tap("Display"); tap("Night mode"); tap("Scheduled"); tap("Display"); see("Scheduled"); see("Starts"); see("Ends"); }
     STORY("join a network with a password") { ++n; go(SETTINGS); tap("Wi-Fi"); see("Cafe"); tap("Cafe"); }
     STORY("the second symbols layer types what the first lacks") { /* with the first, every printable character: a Wi-Fi password may use any */
         ++n; go(LIBRARY_TAB); tap("All books"); tap("New collection"); tap("123"); tap("#+="); key("\\|{}^`");
@@ -59,7 +64,7 @@ static size_t stories(void)
     }
     STORY("Wi-Fi off") { ++n; tap_at(536, 48); tap("Wi-Fi"); if (wifi_on()) fail("story", "%s", story); }
     STORY("sleep and wake") { ++n; tap_at(536, 48); tap("Sleep now"); if (!asleep) fail("story", "%s", story); on_n = 0; live_power(); draw(SCREEN); see("Continue reading"); }
-    STORY("the sleep screen's style") { ++n; go(SETTINGS); tap("Sleep"); tap("Cover style"); see("Whole cover"); tap("Cover style"); see("Framed"); tap("Cover style"); see("Full screen"); }
+    STORY("the sleep screen's style") { ++n; go(SETTINGS); tap("Sleep"); tap("Cover style"); tap("Whole cover"); tap("Sleep"); see("Whole cover"); tap("Cover style"); tap("Framed"); tap("Sleep"); see("Framed"); }
     STORY("no magnetic cover") { ++n; go(SETTINGS); tap("Sleep"); tap("Magnetic cover"); if (setting("cover", 1)) fail("story", "%s", story); }
     STORY("restart asks first") { ++n; go(SETTINGS); tap("Advanced"); tap("Restart"); see("Restart ereaderOS?"); tap("Cancel"); see("Advanced"); }
     STORY("back by the edge") { ++n; go(SETTINGS); tap("Display"); swipe(10, 700, 400, 700); see("Connections"); }

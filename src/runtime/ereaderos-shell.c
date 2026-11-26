@@ -78,7 +78,6 @@ static void line_layout(enum line style)
  * their place so the layout stays where the reader expects it. */
 /* Icons come in three sizes: beside words, on their own, and in the bottom bar. */
 static struct { int caption, body, title, headline, display, row, small, icon, large; } sz;
-static const char *const size_names[] = { "Standard", "Larger", "Smaller" };
 
 /* Book formats as freedesktop MIME types: the shell lists these files and
  * opens each in an app whose desktop entry declares the type. */
@@ -95,7 +94,7 @@ enum tab : uint8_t { HOME, LIBRARY_TAB, FILES, APPS, SETTINGS };
 enum kind : uint8_t { FOLDER, BOOK, OTHER };
 enum shelf : uint8_t { ALL, READING, NEW, FINISHED, NOTED, COLLECTION };
 enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
-enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE };
+enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE, CHOICE_PAGE };
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER };
@@ -714,22 +713,27 @@ static void flip(const char *key, int fallback) { set_setting(key, !setting(key,
 
 static const unsigned sleep_steps[] = { 0, 2, 5, 10, 15, 30, 60 };
 
-/* Steps through the choices and wraps from an hour back to never. */
+static void set_sleep(unsigned minutes)
+{
+    char request[24], reply[64];
+    set_setting("idle_minutes", (int)minutes);
+    snprintf(request, sizeof request, "idle %u", minutes);
+    (void)ereaderos_request(request, reply, sizeof reply);
+}
+/* Steps through the choices and wraps from an hour back to never: the quick control's way. */
 static void next_sleep(void)
 {
     unsigned minutes = (unsigned)setting("idle_minutes", 10);
     size_t i = 0, n = sizeof sleep_steps / sizeof *sleep_steps;
     while (i < n && sleep_steps[i] <= minutes) ++i;
-    char request[24], reply[64];
-    set_setting("idle_minutes", (int)sleep_steps[i % n]);
-    snprintf(request, sizeof request, "idle %u", sleep_steps[i % n]);
-    (void)ereaderos_request(request, reply, sizeof reply);
+    set_sleep(sleep_steps[i % n]);
 }
 
 static void sleep_text(char out[24])
 {
     unsigned minutes = (unsigned)setting("idle_minutes", 10);
-    if (minutes) snprintf(out, 24, "%u minutes", minutes);
+    if (minutes == 60) snprintf(out, 24, "1 hour");
+    else if (minutes) snprintf(out, 24, "%u minutes", minutes);
     else snprintf(out, 24, "Never");
 }
 
@@ -1841,12 +1845,54 @@ static bool cover_ready(const char *book)
 
 /* Settings pages are data: sections and rows, each row with what it does. */
 enum act : uint8_t {
-    SECTION, INFO, TEXT_SIZE, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN,
-    WIFI_OPEN, LOCALSEND_OPEN, NETWORK, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, SLEEP_NOW_ACT, ZONE_EARLIER, ZONE_LATER, TERMINAL,
-    REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_OPEN, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN, BOOK_SPOT, RESET_ORDER, LIBRARY_VIEW, NIGHT_MODE, NIGHT_FROM, NIGHT_TO, WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, /* switches, from Wi-Fi's on */
+    SECTION, INFO, LIGHT, SLEEP_PAGE, TIME_PAGE, ABOUT_PAGE, ADVANCED_PAGE, STATUS_OPEN, DISPLAY_OPEN, /* pages, from the light's sheet */
+    WIFI_OPEN, LOCALSEND_OPEN, UPDATE_OPEN, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN,
+    TEXT_SIZE, NIGHT_MODE, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, BOOK_SPOT, LIBRARY_VIEW, /* choices among names */
+    PICK, NIGHT_FROM, NIGHT_TO, ZONE, /* a name picked; then steps, one back or on */
+    NETWORK, SLEEP_NOW_ACT, TERMINAL, REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, RESET_ORDER, /* commands */
+    WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, /* switches, from Wi-Fi's on */
 };
 struct entry { const char *name, *icon; enum act act; uint8_t arg; char value[48]; };
+/* Each row has one role, seen at a glance: a page or a choice ends in a chevron, a step has its arrows,
+ * a switch its switch; a fact and a command have none, a fact being gray beside its name. */
 static bool is_switch(enum act a) { return a >= WIFI_SWITCH; }
+static bool is_choice(enum act a) { return a >= TEXT_SIZE && a < PICK; }
+static bool is_step(enum act a) { return a > PICK && a < NETWORK; }
+static bool leads_on(enum act a) { return a >= LIGHT && a < PICK; }
+
+/* A choice's names, in their order on its page, and the one in use. Text size lists smallest first. */
+static const char *const night_names[] = { "Off", "On", "Scheduled" }, *const screen_names[] = { "Plain", "Book cover", "Own pictures" },
+    *const style_names[] = { "Full screen", "Whole cover", "Framed" }, *const spot_names[] = { "In the middle", "At the end" },
+    *const view_names[] = { "Covers", "List" }, *const sizes_shown[] = { "Smaller", "Standard", "Larger" },
+    *const sleep_names[] = { "Never", "2 minutes", "5 minutes", "10 minutes", "15 minutes", "30 minutes", "1 hour" };
+static enum act choosing;
+static enum page_id choice_parent;
+static const char *choice_title;
+static size_t choice_names(enum act a, const char *const **names)
+{
+    switch (a) {
+    case TEXT_SIZE: *names = sizes_shown; return 3;
+    case NIGHT_MODE: *names = night_names; return 3;
+    case SLEEP_STEP: *names = sleep_names; return sizeof sleep_names / sizeof *sleep_names;
+    case SLEEP_SCREEN: *names = screen_names; return 3;
+    case SLEEP_STYLE: *names = style_names; return 3;
+    case BOOK_SPOT: *names = spot_names; return 2;
+    default: *names = view_names; return 2;
+    }
+}
+static size_t choice_now(enum act a)
+{
+    switch (a) {
+    case TEXT_SIZE: return (size_t[]){ 1, 2, 0 }[setting("interface_size", 0) % 3];
+    case NIGHT_MODE: return (size_t)setting("dark", 0) % 3;
+    case SLEEP_STEP: { size_t i = 0; while (i < 7 && sleep_steps[i] != (unsigned)setting("idle_minutes", 10)) ++i; return i; }
+    case SLEEP_SCREEN: return (size_t)setting("sleep_cover", 1) % 3;
+    case SLEEP_STYLE: return (size_t)cover_style();
+    case BOOK_SPOT: return !middle_chosen();
+    default: return !grid;
+    }
+}
+static const char *choice_name(enum act a) { const char *const *names; size_t n = choice_names(a, &names), i = choice_now(a); return i < n ? names[i] : ""; }
 
 
 static void update_run(const char *what, const char *source)
@@ -1892,7 +1938,7 @@ static bool update_read(void)
     unsigned long long bytes = 0;
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : 1, build;
     const char *why = strstr(update.line, ": ");
-    if (code == 3) snprintf(update.note, sizeof update.note, "This is the newest version.");
+    if (code == 3) *update.found = '\0', snprintf(update.note, sizeof update.note, "This is the newest version."); /* an older find is gone */
     else if (code) snprintf(update.note, sizeof update.note, "%c%s.", why ? (char)(why[2] & ~0x20) : 'F', why ? why + 3 : "ailed");
     else if (update.checking && sscanf(update.line, "%d %31s %llu", &build, update.found, &bytes) == 3)
         snprintf(update.size, sizeof update.size, "%llu MB", (bytes + 999999) / 1000000);
@@ -1942,9 +1988,9 @@ static size_t settings_entries(struct entry e[18])
         break;
     case DISPLAY_PAGE:
         light_text(ereaderos_light_get(), text);
-        ROW_OF("Text size", TEXT_SIZE, "%s", size_names[setting("interface_size", 0) % 3]);
+        ROW_OF("Text size", TEXT_SIZE, "%s", choice_name(TEXT_SIZE));
         ROW_OF("High contrast", CONTRAST, "%s", setting("contrast", 0) ? "On" : "Off");
-        ROW_OF("Night mode", NIGHT_MODE, "%s", ((const char *[]){ "Off", "On", "Scheduled" })[setting("dark", 0) % 3]);
+        ROW_OF("Night mode", NIGHT_MODE, "%s", choice_name(NIGHT_MODE));
         if (setting("dark", 0) == 2) {
             ROW_OF("Starts", NIGHT_FROM, "%d:00", setting("dark_from", 20));
             ROW_OF("Ends", NIGHT_TO, "%d:00", setting("dark_to", 7));
@@ -1954,11 +2000,11 @@ static size_t settings_entries(struct entry e[18])
     case PERSONAL_PAGE:
         ROW_OF("Bottom bar", SECTION);
         ROW_OF("Style", LINE_OPEN, "%s", line_names[line]);
-        ROW_OF("Book", BOOK_SPOT, "%s", middle_chosen() ? "In the middle" : "At the end");
+        ROW_OF("Book", BOOK_SPOT, "%s", choice_name(BOOK_SPOT));
         ROW_OF("Home and Library", SECTION);
         ROW_OF("Arrange Home", HOME_BLOCKS);
         ROW_OF("Places and controls", RESET_ORDER, "%s", !strcmp(layouts[TAB_ORDER].now, layouts[TAB_ORDER].own) && !strcmp(layouts[CONTROLS].now, layouts[CONTROLS].own) ? "Hold and drag" : "Reset");
-        ROW_OF("Library", LIBRARY_VIEW, "%s", grid ? "Covers" : "List");
+        ROW_OF("Library", LIBRARY_VIEW, "%s", choice_name(LIBRARY_VIEW));
         ROW_OF("Top bar", SECTION);
         ROW_OF("Date", SHOW_DATE, "%s", setting("show_date", 1) ? "On" : "Off");
         ROW_OF("Battery percentage", SHOW_PERCENT, "%s", setting("show_percent", 1) ? "On" : "Off");
@@ -1966,8 +2012,8 @@ static size_t settings_entries(struct entry e[18])
     case SLEEP:
         sleep_text(text);
         ROW_OF("Sleep after", SLEEP_STEP, "%s", text);
-        ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", ((const char *[]){ "Plain", "Book cover", "Own pictures" })[setting("sleep_cover", 1) % 3]);
-        if (setting("sleep_cover", 1) == 1) ROW_OF("Cover style", SLEEP_STYLE, "%s", ((const char *[]){ "Full screen", "Whole cover", "Framed" })[cover_style()]);
+        ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", choice_name(SLEEP_SCREEN));
+        if (setting("sleep_cover", 1) == 1) ROW_OF("Cover style", SLEEP_STYLE, "%s", choice_name(SLEEP_STYLE));
         if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
         ROW_OF("Magnetic cover", COVER_SWITCH, "%s", setting("cover", 1) ? "On" : "Off");
         ROW_OF("Sleep now", SLEEP_NOW_ACT);
@@ -2017,9 +2063,13 @@ static size_t settings_entries(struct entry e[18])
         if (localtime_r(&now, &tm) && tm.tm_year >= 124) strftime(e[0].value, sizeof e[0].value, setting("clock_12", 0) ? "%a %d %b, %-I:%M %p" : "%a %d %b, %H:%M", &tm);
         zone_text(text);
         ROW_OF("24-hour clock", CLOCK_24, "%s", setting("clock_12", 0) ? "Off" : "On");
-        ROW_OF("Time zone", INFO, "%s", text);
-        ROW_OF("Earlier time zone", ZONE_EARLIER);
-        ROW_OF("Later time zone", ZONE_LATER);
+        ROW_OF("Time zone", ZONE, "%s", text);
+        break;
+    }
+    case CHOICE_PAGE: {
+        const char *const *names;
+        size_t k = choice_names(choosing, &names), now = choice_now(choosing);
+        for (size_t i = 0; i < k; ++i) { ROW_OF(names[i], PICK, "%s", i == now ? "1" : ""); e[n - 1].arg = (uint8_t)i; }
         break;
     }
     case ABOUT: {
@@ -2086,12 +2136,15 @@ static struct ui_box entry_box(const struct entry *e, size_t n, size_t i)
 static enum page_id page_up(void)
 {
     if (settings_page == JOIN_PAGE) memset(password, 0, sizeof password);
-    return settings_page == STATUS_PAGE ? ADVANCED : settings_page == JOIN_PAGE ? WIFI_PAGE : settings_page == WIFI_PAGE ? wifi_from : TOP;
+    return settings_page == STATUS_PAGE ? ADVANCED : settings_page == JOIN_PAGE ? WIFI_PAGE : settings_page == WIFI_PAGE ? wifi_from
+        : settings_page == CHOICE_PAGE ? choice_parent : TOP;
 }
+static const char *const page_titles[] = { "Settings", "Sleep", "Date and time", "About ereaderOS", "Advanced", "Device status",
+                                           "Display", "Wi-Fi", "LocalSend", "Join network", "Software update", "Personalize", "" };
 static const char *page_parent(void)
 {
     return settings_page == TOP ? nullptr : settings_page == STATUS_PAGE ? "Advanced" : settings_page == JOIN_PAGE ? "Wi-Fi"
-        : settings_page == WIFI_PAGE && wifi_from == UPDATE_PAGE ? "Software update" : "Settings";
+        : settings_page == WIFI_PAGE && wifi_from == UPDATE_PAGE ? "Software update" : settings_page == CHOICE_PAGE ? page_titles[choice_parent] : "Settings";
 }
 
 /* An outline switch: filled with the knob on the right when on. */
@@ -2122,13 +2175,15 @@ static void draw_join(void)
     typed_bottom = SECRET.y + SECRET.h + 88; /* the field and the note under it */
 }
 
+/* A step's two arrows, one back and one on, with the value between them. */
+static struct ui_box step_back(struct ui_box r) { return (struct ui_box){ UI_W - M - 400, r.y, 112, r.h }; }
+static struct ui_box step_on(struct ui_box r) { return (struct ui_box){ UI_W - M - 112, r.y, 112, r.h }; }
+
 static void draw_settings(void)
 {
-    static const char *const titles[] = { "Settings", "Sleep", "Date and time", "About ereaderOS", "Advanced", "Device status",
-                                          "Display", "Wi-Fi", "LocalSend", "Join network", "Software update", "Personalize" };
     struct entry e[18];
     size_t n = settings_entries(e);
-    draw_title(titles[settings_page], page_parent(), nullptr);
+    draw_title(settings_page == CHOICE_PAGE ? choice_title : page_titles[settings_page], page_parent(), nullptr);
     if (settings_page == JOIN_PAGE) { draw_join(); return; }
     for (size_t i = 0; i < n; ++i) {
         struct ui_box b = entry_box(e, n, i);
@@ -2140,7 +2195,20 @@ static void draw_settings(void)
             if (nets[e[i].arg].secured) ui_text((struct ui_box){ UI_W - M - 56, b.y, 56, b.h }, UI_LOCK, sz.small, UI_ICON, UI_RIGHT, 0x55, 1);
             continue;
         }
-        if (e[i].act != SECTION) draw_row(b, e[i].icon, nullptr, e[i].name, nullptr, e[i].value, e[i].act > INFO);
+        if (e[i].act == PICK) { /* the one in use is checked, in a column of its own */
+            draw_row((struct ui_box){ b.x, b.y, b.w - 72, b.h }, nullptr, nullptr, e[i].name, nullptr, nullptr, false);
+            if (*e[i].value) ui_text((struct ui_box){ UI_W - M - 72, b.y, 72, b.h }, UI_CHECK, sz.icon, UI_ICON, UI_RIGHT, 0, 1);
+            continue;
+        }
+        if (is_step(e[i].act)) {
+            struct ui_box back = step_back(b), on = step_on(b);
+            draw_row((struct ui_box){ b.x, b.y, back.x, b.h }, e[i].icon, nullptr, e[i].name, nullptr, nullptr, false);
+            ui_text(back, UI_BACK, sz.small, UI_ICON, UI_LEFT, 0, 1);
+            ui_text((struct ui_box){ back.x + back.w, b.y, on.x - back.x - back.w, b.h }, e[i].value, sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
+            ui_text(on, UI_NEXT, sz.small, UI_ICON, UI_RIGHT, 0, 1);
+            continue;
+        }
+        if (e[i].act != SECTION) draw_row(b, e[i].icon, nullptr, e[i].name, nullptr, e[i].value, leads_on(e[i].act) || is_choice(e[i].act));
         else ui_text((struct ui_box){ M, b.y + b.h - 44, 600, 44 }, e[i].name, sz.caption, UI_BOLD, UI_LEFT, 0x55, 1);
     }
 }
@@ -3061,12 +3129,38 @@ static void on_settings(struct ui_touch t)
     if (settings_page != TOP && press_back(t)) { settings_page = page_up(); draw(BELOW); return; }
     if (settings_page == JOIN_PAGE) { on_join(t); return; }
     for (size_t i = 0; i < n; ++i) {
+        if (is_step(e[i].act)) { /* one back or one on, the whole day round */
+            struct ui_box b = entry_box(e, n, i);
+            int by = press_icon(t, step_back(b)) ? -1 : press_icon(t, step_on(b)) ? 1 : 0;
+            if (!by) continue;
+            if (e[i].act == ZONE) next_zone(by), stats_stale = true;
+            else {
+                const char *key = e[i].act == NIGHT_FROM ? "dark_from" : "dark_to";
+                set_setting(key, (setting(key, e[i].act == NIGHT_FROM ? 20 : 7) + 24 + by) % 24);
+                (void)ereaderos_config_set("dark_hold", "0"); /* a hold was timed to the old schedule: the new one rules */
+            }
+            apply_settings();
+            draw(SCREEN);
+            return;
+        }
         if (e[i].act <= INFO || !press(t, entry_box(e, n, i))) continue;
+        if (is_choice(e[i].act)) { choosing = e[i].act, choice_title = e[i].name, choice_parent = settings_page, settings_page = CHOICE_PAGE; draw(BELOW); return; }
         switch (e[i].act) {
-        case TEXT_SIZE: set_setting("interface_size", (setting("interface_size", 0) + 1) % 3); apply_settings(); page = 0; draw(SCREEN); return;
-        case NIGHT_MODE: set_setting("dark", (setting("dark", 0) + 1) % 3); apply_settings(); draw(SCREEN); return;
-        case NIGHT_FROM: set_setting("dark_from", (setting("dark_from", 20) + 1) % 24); apply_settings(); draw(SCREEN); return;
-        case NIGHT_TO: set_setting("dark_to", (setting("dark_to", 7) + 1) % 24); apply_settings(); draw(SCREEN); return;
+        case PICK: {
+            size_t k = e[i].arg;
+            switch (choosing) {
+            case TEXT_SIZE: set_setting("interface_size", (int[]){ 2, 0, 1 }[k]); page = 0; break;
+            case NIGHT_MODE: set_setting("dark", (int)k), (void)ereaderos_config_set("dark_hold", "0"); break;
+            case SLEEP_STEP: set_sleep(sleep_steps[k]); break;
+            case SLEEP_SCREEN: set_setting("sleep_cover", (int)k), (void)mkdir(PICTURES, 0755), start_covers(); break;
+            case SLEEP_STYLE: set_setting("sleep_style", (int)k), start_covers(); break;
+            case BOOK_SPOT: set_setting("book_middle", !k); break;
+            default: grid = !k, set_setting("library_grid", grid); break;
+            }
+            apply_settings();
+            draw(SCREEN); /* the check moves, and what the choice changes shows */
+            return;
+        }
         case CONTRAST: flip("contrast", 0); apply_settings(); draw(SCREEN); return;
         case CLOCK_24: flip("clock_12", 0); draw(SCREEN); return;
         case COVER_SWITCH: flip("cover", 1); break;
@@ -3111,31 +3205,15 @@ static void on_settings(struct ui_touch t)
         case UPDATE_CHECK: if (*wifi_ssid) update_run("check", nullptr); else settings_page = WIFI_PAGE, wifi_from = UPDATE_PAGE; break;
         case UPDATE_INSTALL: update_run("install", nullptr); break;
         case UPDATE_FILE: update_run("install", update.file); break;
-        case SLEEP_STEP: next_sleep(); break;
-        case SLEEP_SCREEN:
-            set_setting("sleep_cover", (setting("sleep_cover", 1) + 1) % 3);
-            (void)mkdir(PICTURES, 0755);
-            start_covers();
-            break;
-        case SLEEP_STYLE: set_setting("sleep_style", (cover_style() + 1) % COVER_STYLES); start_covers(); break;
         case SLEEP_NOW_ACT: (void)ereaderos_request("sleep", reply, sizeof reply); return;
-        case ZONE_EARLIER:
-        case ZONE_LATER:
-            next_zone(e[i].act == ZONE_EARLIER ? -1 : 1);
-            stats_stale = true;
-            apply_settings();
-            draw(SCREEN);
-            return;
         case TERMINAL: open_terminal(); if (launching) return; break;
         case HOME_BLOCKS: arrange(); return;
         case PERSONAL_OPEN: settings_page = PERSONAL_PAGE; break;
         case LINE_OPEN: panel = LINE_STYLE; break;
-        case BOOK_SPOT: set_setting("book_middle", !middle_chosen()); draw(SCREEN); return;
         case RESET_ORDER:
             for (int o = TAB_ORDER; o <= CONTROLS; ++o) (void)ereaderos_config_set(layouts[o].key, layouts[o].own);
             layouts_read();
             break;
-        case LIBRARY_VIEW: grid = !grid; set_setting("library_grid", grid); break;
         case SHOW_DATE: flip("show_date", 1); draw(SCREEN); return;
         case SHOW_PERCENT: flip("show_percent", 1); draw(SCREEN); return;
         case REFRESH: draw(SCREEN); return;
@@ -3149,6 +3227,26 @@ static void on_settings(struct ui_touch t)
     }
 }
 
+/* Night mode from quick controls. On a schedule, the other state holds until the schedule next changes, and
+ * the schedule stays; otherwise it is simply on or off. */
+static void toggle_night(void)
+{
+    if (setting("dark", 0) != 2) { set_setting("dark", !night_shown); return; }
+    time_t now = time(nullptr), until;
+    struct tm tm;
+    char hold[32];
+    long long held = 0;
+    /* A hold is always the other state from the schedule's, which cannot change before it ends: a second tap ends it. */
+    if (!ereaderos_config_get("dark_hold", hold, sizeof hold) && sscanf(hold, "%lld", &held) == 1 && now < (time_t)held) {
+        (void)ereaderos_config_set("dark_hold", "0");
+        return;
+    }
+    if (!localtime_r(&now, &tm)) return;
+    tm.tm_hour = night_shown ? setting("dark_to", 7) : setting("dark_from", 20), tm.tm_min = tm.tm_sec = 0, tm.tm_isdst = -1;
+    if ((until = mktime(&tm)) <= now) until += 24 * 3600;
+    snprintf(hold, sizeof hold, "%lld:%d", (long long)until, !night_shown);
+    (void)ereaderos_config_set("dark_hold", hold);
+}
 static bool press_control(struct ui_touch t, int c) { int i = control_place(c); return press_shape(t, toggle_box(i), toggle_face(i), 52); }
 
 static void on_sheet(struct ui_touch t)
@@ -3176,7 +3274,7 @@ static void on_sheet(struct ui_touch t)
     if (press_shape(t, DIMMER, shrink(DIMMER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? 0 : level - 1;
     else if (press_shape(t, BRIGHTER, shrink(BRIGHTER, 0, 12), RADIUS)) level = t.gesture == UI_HOLD ? EREADEROS_LIGHT_MAX : level + 1;
     else if (press_control(t, 0)) { wifi_toggle(); draw(OPEN_SHEET); return; }
-    else if (press_control(t, 1)) { set_setting("dark", !night_shown); apply_settings(); draw(SCREEN); return; }
+    else if (press_control(t, 1)) { toggle_night(); apply_settings(); draw(SCREEN); return; }
     else if (press_control(t, 2)) { next_sleep(); draw(SHEET); return; }
     else if (press_control(t, 3)) { sheet = false; draw(BELOW); (void)ereaderos_request("sleep", reply, sizeof reply); return; }
     else if (press_control(t, 4)) { sheet = false; details = -1; panel = NO_PANEL; stats_open = false; tab = SETTINGS; settings_page = TOP; load(); draw(BELOW); return; }
@@ -3815,7 +3913,7 @@ int ereaderos_home_main(int, char **)
             }
             if (discover.job >= 0 && p[7].revents) { discover_ended(); continue; }
             if (p[6].revents) {
-                if (update_read() && tab == SETTINGS && settings_page == UPDATE_PAGE && !sheet && !dialog) update_quietly();
+                if (update_read() && tab == SETTINGS && (settings_page == UPDATE_PAGE || settings_page == TOP) && !sheet && !dialog && !panel && details < 0) update_quietly();
                 continue;
             }
             if (p[5].revents) {
@@ -3904,6 +4002,8 @@ int ereaderos_home_main(int, char **)
                 if (ereaderos_dark() != night_shown) { apply_settings(); draw(SCREEN); continue; }
                 draw_status();
                 if (strcmp(before, status_text)) show(STATUS, false);
+                /* The time on Date and time moves with the top bar's. */
+                if (tab == SETTINGS && settings_page == TIME && !sheet && !dialog && !panel && details < 0) update_quietly();
                 /* Midnight starts a new day of reading. */
                 if (tab == HOME && !*recovered && !sheet && !dialog && details < 0 && !panel && stats_day != day_of(time(nullptr))) update_quietly();
                 continue;
