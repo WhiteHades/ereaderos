@@ -1,0 +1,84 @@
+crengine: remember the CRC32 of each opened book in crc32.memo in the cache directory,
+so a book opened before is not read whole again before its cache is found. The memo is
+ereaderOS's src/runtime/ereaderos-crcmemo.h, copied in as crengine/include/crcmemo.h
+by the build; see it for what a line must match to be used. Cache names and
+validation use the same CRC as before.
+
+diff --git a/thirdparty/kpvcrlib/crengine/crengine/include/lvstream.h b/thirdparty/kpvcrlib/crengine/crengine/include/lvstream.h
+index 7de8c82..270f708 100644
+--- a/thirdparty/kpvcrlib/crengine/crengine/include/lvstream.h
++++ b/thirdparty/kpvcrlib/crengine/crengine/include/lvstream.h
+@@ -817,6 +817,9 @@ LVStreamRef LVOpenFileStream( const lChar32 * pathname, int mode );
+ */
+ LVStreamRef LVOpenFileStream( const lChar8 * pathname, int mode );
+ 
++/// Sets the directory where the CRC32 of each file opened for reading is remembered, empty for none
++void LVSetCrcMemoDir( const lString32 & dir );
++
+ /// Open memory mapped file
+ /**
+     \param pathname is file name to open (unicode)
+diff --git a/thirdparty/kpvcrlib/crengine/crengine/src/lvstream.cpp b/thirdparty/kpvcrlib/crengine/crengine/src/lvstream.cpp
+index 00bfa70..3af3552 100644
+--- a/thirdparty/kpvcrlib/crengine/crengine/src/lvstream.cpp
++++ b/thirdparty/kpvcrlib/crengine/crengine/src/lvstream.cpp
+@@ -61,6 +61,12 @@ extern "C" {
+ #include <unistd.h>
+ #include <dlfcn.h>
+ #include <errno.h>
++#include "../include/crcmemo.h"
++/// The document cache directory, where the CRC32 of each opened file is remembered.
++static lString8 crcMemoDir;
++void LVSetCrcMemoDir( const lString32 & dir ) { crcMemoDir = UnicodeToUtf8(dir); }
++#else
++void LVSetCrcMemoDir( const lString32 & ) { }
+ #endif
+ 
+ 
+@@ -1037,6 +1043,25 @@ protected:
+     lvsize_t               m_size;
+     lvpos_t                m_pos;
+ public:
++#ifdef _LINUX
++    /// calculate crc32 code for the whole file, or take it from the memo when the file is the one it was taken from
++    virtual lverror_t getcrc32( lUInt32 & dst )
++    {
++        struct crc_memo memo;
++        bool known = !_crc && !_crcFailed && m_mode == LVOM_READ && m_fd != -1 && !crcMemoDir.empty()
++            && crc_memo_identity( m_fd, UnicodeToUtf8(m_fname).c_str(), &memo );
++        if ( known && crc_memo_find( crcMemoDir.c_str(), &memo ) ) {
++            dst = _crc = memo.crc;
++            return LVERR_OK;
++        }
++        lverror_t res = LVNamedStream::getcrc32( dst );
++        if ( known && res == LVERR_OK ) {
++            memo.crc = dst;
++            crc_memo_store( crcMemoDir.c_str(), &memo );
++        }
++        return res;
++    }
++#endif
+     /// flushes unsaved data from buffers to file, with optional flush of OS buffers
+     virtual lverror_t Flush( bool sync )
+     {
+diff --git a/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp b/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
+index 0ef7ac2..a955520 100644
+--- a/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
++++ b/thirdparty/kpvcrlib/crengine/crengine/src/lvtinydom.cpp
+@@ -19022,13 +19022,16 @@ bool ldomDocCache::init( lString32 cacheDir, lvsize_t maxSize )
+     if ( !_cacheInstance->init() ) {
+         delete _cacheInstance;
+         _cacheInstance = NULL;
++        LVSetCrcMemoDir( lString32::empty_str );
+         return false;
+     }
++    LVSetCrcMemoDir( cacheDir );
+     return true;
+ }
+ 
+ bool ldomDocCache::close()
+ {
++    LVSetCrcMemoDir( lString32::empty_str );
+     if ( !_cacheInstance )
+         return false;
+     delete _cacheInstance;

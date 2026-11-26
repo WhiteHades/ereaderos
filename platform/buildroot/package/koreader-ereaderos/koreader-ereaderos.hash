@@ -16,3 +16,24 @@ sha256  c736d3ae9ee32254e28718b2be802b0c768f2c2cbe658d792d8d926406d9e004  koread
 sha256  670beeddaa23e28254f11100c7ec03666bca1103fba9e01b38627e511862d9f8  koreader/resources/icons/mdlight/LICENSE-SIL-OFL-1.1.md
 sha256  65cd576ad6c38e52cf0292a4e49d89c6f8dfb08d773dd0478a311d9c26365c9d  koreader/resources/icons/mdlight/icons-license.txt
 sha256  fe2c47c29751861c00d505a42b0e5bbd710b60b494230b93b3498d9e4853cd1a  koreader/resources/icons/mdlight/license.txt
+
+# libkoreader-cre.so sources (crengine/sources.mk). Where koreader-base pins an MD5, this
+# file matched it: freetype, harfbuzz, libunibreak, fribidi, libjpeg-turbo, libpng,
+# libwebp, md4c, utf8proc, xxHash, zlib, zstd. koreader-base, crengine and LuaJIT are
+# GitHub archives of the pinned commits; lunasvg of the pinned tag.
+sha256  8d6973b53807ae40cc3596a2cb957013033689f72cde20c9a2ad91adf6a75dfe  6e4bc81af4e04f78d81677a323a780a71b29702a.tar.gz
+sha256  aa9b372e313da1323c6a397436ce247e16b07efb1d66665c50391483f1b5c1fa  b32a88ffbbf505cf2ea5208c1a49002d70d3609f.tar.gz
+sha256  dc49de6b01a266eef4876a4dd34d9842c475d3e28ff2eff63bd2fb760ab56261  VER-2-14-3.tar.gz
+sha256  a54a5d8e9380a41fbb762ce367bcbf7704792dfca0d93f1bbca86c5a57902e0e  harfbuzz-14.2.1.tar.xz
+sha256  8c9a6e121736cd0d5c890ae3ae96f3f4010a19aa040f1dbded833a62a87717d3  libunibreak-7.0.tar.gz
+sha256  1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c  fribidi-1.0.16.tar.xz
+sha256  6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e  libjpeg-turbo-3.2.0.tar.gz
+sha256  a9d4df463d36a6e5f9c29bd6f4967312d17e996c1854f3511f833924eb1993cf  v1.6.58.tar.gz
+sha256  e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564  libwebp-1.6.0.tar.gz
+sha256  088bc9fd1191a004552c65bdcc260989b83da441b0bdaa965e79d984feba88fa  v2.3.9.tar.gz
+sha256  353c346f376b87c954a13f3415ede2d51264cc61dc5abcd38ff1d2aa0d059b9e  release-0.5.3.tar.gz
+sha256  abfed50b6d4da51345713661370290f4f4747263ee73dc90356299dfc7990c78  v2.11.3.tar.gz
+sha256  aae608dfe8213dfd05d909a57718ef82f30722c392344583d3f39050c7f29a80  v0.8.3.tar.gz
+sha256  d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3  zlib-1.3.2.tar.xz
+sha256  eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3  zstd-1.5.7.tar.gz
+sha256  295f9e6722a2200aaf41297b28f73d337ac12236cdf1788981e46bd0afd466ff  3c4f9fe2052b8d08a917ac0d5f38563f0297b5a3.tar.gz

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ereaderos.h"
+#include "ereaderos-crcmemo.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -507,3 +508,24 @@ ssize_t ereaderos_wpa(const char *command, char *reply, size_t size)
     return n;
 }
 
+
+/* After a start, the reader's memo of book checksums is read whole again for the books an earlier boot
+ * remembered, at the lowest CPU and disk priority, so a book switch after a boot is fast again and a book
+ * rewritten outside this boot is never trusted (ereaderos-crcmemo.h). Once per process; a grandchild that
+ * init reaps, so the caller waits on nothing. */
+void ereaderos_memo_verify(const char *dir)
+{
+    static bool done;
+    if (done) return;
+    done = true;
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() == 0) {
+            (void)setpriority(PRIO_PROCESS, 0, 19);
+            (void)syscall(SYS_ioprio_set, 1 /* IOPRIO_WHO_PROCESS */, 0, 3 << 13 /* IOPRIO_CLASS_IDLE */);
+            crc_memo_verify(dir);
+        }
+        _exit(0);
+    }
+    if (pid > 0) (void)waitpid(pid, nullptr, 0);
+}

@@ -3711,6 +3711,7 @@ int ereaderos_home_main(int, char **)
         bool keep = *left; /* the page the app left, stored once Home is idle: touch comes first */
         start_covers();
         prewarm();
+        ereaderos_memo_verify(KO_HOME "/cache/cr3cache");
         while (!launching) {
             /* poll() skips a negative descriptor: no cover job, no entry. */
             wifi_listen();

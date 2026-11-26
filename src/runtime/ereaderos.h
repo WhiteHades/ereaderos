@@ -88,6 +88,7 @@ int ereaderos_notice(const char *text);
 int ereaderos_app_run(char *const argv[]);
 int ereaderos_app_open(char *const argv[], const char *file);
 void ereaderos_app_prewarm(char *const argv[], const char *file);
+void ereaderos_memo_verify(const char *dir); /* the reader's checksum memo, checked again in the background once */
 void ereaderos_warm_end(void);
 int ereaderos_touch_open(int flags);
 #define EREADEROS_WARM EREADEROS_RUN "/warm"
