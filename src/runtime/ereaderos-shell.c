@@ -126,7 +126,7 @@ static size_t page;
 static bool grid, sheet, searching;
 static int refreshes, details = -1;
 static bool stats_open;
-static char folder[4096] = LIBRARY, status_text[64], query[48];
+static char folder[4096], status_text[64], query[48]; /* folder starts as zeros, so its 4 KB takes no file space: load sets it */
 static bool launching;
 static size_t coverless;
 static int cover_job = -1, library_watch = -1, picture_watch = -1, run_watch = -1;
@@ -2796,7 +2796,7 @@ static void draw(struct ui_box area)
     bool turned = memcmp(was, now, sizeof now);
     if (was[1] != sheet) area = (struct ui_box){ 0, 0, UI_W, area.y + area.h };  /* the status bar's arrow turns */
     memcpy(was, now, sizeof now);
-    ui_fill(typing() ? BELOW : BELOW, 255);
+    ui_fill(BELOW, 255);
     if (panel) draw_panel();
     else if (stats_open) draw_stats();
     else if (details >= 0) draw_details();
@@ -2827,6 +2827,7 @@ static void end_search(void)
 }
 static void load(void)
 {
+    if (!*folder) memcpy(folder, LIBRARY, sizeof LIBRARY);
     apply_settings();
     if (tab != FILES && !books_stale) { refine_for_tab(); return; }
     load_apps();
