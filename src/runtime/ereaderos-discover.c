@@ -13,6 +13,7 @@
 #include "ereaderos-net.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <limits.h>
 #include <signal.h>
@@ -22,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -45,6 +47,10 @@
 #define HERE "/run/ereaderos/discover/"
 #define BOOKS "/mnt/us/documents/Books"
 #define GOT "/mnt/us/ereaderos/discover-books"
+#define KEPT "/mnt/us/ereaderos/cache/discover/" /* on the card: what was read survives a restart */
+#endif
+#ifndef KEPT
+#define KEPT HERE "kept/"
 #endif
 #define SITE "https://standardebooks.org"
 #define AGENT "ereaderos-discover (+https://ereaderos.org)"
@@ -61,15 +67,129 @@ static void state(const char *format, ...)
 }
 
 /* The whole answer, at most `max` bytes, or nullptr. */
+static bool server_failed; /* the last fetch reached the server, which then failed or kept silent */
 static char *fetch(const char *url, size_t max, size_t *size)
 {
     struct ereaderos_http h;
-    if (ereaderos_https_get(&h, url, 0, nullptr, AGENT)) return nullptr;
+    server_failed = false;
+    if (ereaderos_https_get(&h, url, 0, nullptr, AGENT))
+        return server_failed = h.status >= 500 || (h.error && !strcmp(h.error, "answer")), nullptr;
     char *text = malloc(max + 1);
     ssize_t n = text ? ereaderos_http_read(&h, text, max) : -1;
     ereaderos_http_close(&h);
-    if (n <= 0) { free(text); return nullptr; }
+    if (n <= 0) { free(text); server_failed = true; return nullptr; } /* it answered, then stopped */
     text[n] = '\0', *size = (size_t)n;
+    return text;
+}
+
+/* ---- Discover's own record of what it read: a source's page of books, a book's page, a cover, kept on the
+ * card with when it came and its version. A repeat costs nothing while it is fresh, asks only for what
+ * changed after, and a source that fails answers from what was kept. What it keeps is what it read, never
+ * a site's raw page: Standard Ebooks asks that its pages are not stored. ---- */
+enum { FRESH_LIST = 6 * 3600, FRESH_PAGE = 7 * 86400, FRESH_COVER = 30 * 86400, KEPT_MAX = 32 << 20 };
+
+static void kept_name(const char *key, char out[160])
+{
+    unsigned long long h = 14695981039346656037ULL; /* FNV-1a */
+    for (const unsigned char *c = (const unsigned char *)key; *c; ++c) h = (h ^ *c) * 1099511628211ULL;
+    snprintf(out, 160, KEPT "%016llx", h);
+}
+
+/* What is kept for this key (its own memory, ended by a NUL), its age in seconds (a time ahead of the clock
+ * counts as old) and its version; nullptr when nothing whole is kept. The file names its key and length,
+ * so another key's file or a cut one is never taken. */
+static char *kept(const char *key, size_t *size, long long *age, char version[128])
+{
+    char name[160];
+    kept_name(key, name);
+    int fd = open(name, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    char *all = fd >= 0 && !fstat(fd, &st) && st.st_size > 0 && st.st_size < 4 << 20 ? malloc((size_t)st.st_size + 1) : nullptr;
+    ssize_t n = all ? pread(fd, all, (size_t)st.st_size, 0) : -1;
+    if (fd >= 0) close(fd);
+    if (n <= 0) { free(all); return nullptr; }
+    all[n] = '\0';
+    /* "kept 1", when, length, version (maybe empty), key: one tab between each, one line */
+    char *head_end = memchr(all, '\n', (size_t)n), *p = all + 7, *v, *key_at = nullptr;
+    long long stored = head_end && !strncmp(all, "kept 1\t", 7) ? strtoll(p, &p, 10) : 0, length = -1;
+    if (stored && *p == '\t') length = strtoll(p + 1, &p, 10);
+    if (length >= 0 && *p == '\t') v = p + 1, key_at = memchr(v, '\t', (size_t)(head_end - v));
+    if (!key_at || (size_t)(head_end - key_at - 1) != strlen(key) || memcmp(key_at + 1, key, strlen(key)) || length != n - (head_end + 1 - all)) { free(all); return nullptr; }
+    snprintf(version, 128, "%.*s", (int)(key_at - v), v);
+    *size = (size_t)length;
+    memmove(all, head_end + 1, (size_t)length + 1);
+    long long now = (long long)time(nullptr);
+    *age = stored > now + 60 ? LLONG_MAX : now - stored;
+    return all;
+}
+
+static void keep(const char *key, const char *version, const char *body, size_t size)
+{
+    char name[160], fresh[170];
+    (void)mkdir("/mnt/us/ereaderos/cache", 0755), (void)mkdir(KEPT, 0755);
+    kept_name(key, name);
+    snprintf(fresh, sizeof fresh, "%s.new", name);
+    int fd = open(fresh, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    char head[600];
+    int n = snprintf(head, sizeof head, "kept 1\t%lld\t%zu\t%.127s\t%s\n", (long long)time(nullptr), size, strpbrk(version, "\t\n") ? "" : version, key);
+    bool ok = n > 0 && n < (int)sizeof head && !strpbrk(key, "\t\n") && write(fd, head, (size_t)n) == n && write(fd, body, size) == (ssize_t)size;
+    close(fd);
+    if (!ok || rename(fresh, name)) (void)unlink(fresh); /* whole or not at all */
+}
+
+/* Past its size the record loses its oldest until three quarters is left. */
+static int by_time(const void *a, const void *b)
+{
+    time_t x = ((const struct stat *)a)->st_mtime, y = ((const struct stat *)b)->st_mtime;
+    return (x > y) - (x < y);
+}
+static void kept_trim(void)
+{
+    enum { MOST = 4096 };
+    static struct { struct stat st; char name[24]; } files[MOST];
+    DIR *d = opendir(KEPT);
+    size_t n = 0;
+    long long total = 0;
+    for (struct dirent *e; d && n < MOST && (e = readdir(d));) {
+        char path[200];
+        snprintf(path, sizeof path, KEPT "%.23s", e->d_name);
+        if (*e->d_name == '.' || stat(path, &files[n].st)) continue;
+        snprintf(files[n].name, sizeof files[n].name, "%.23s", e->d_name), total += files[n].st.st_size, ++n;
+    }
+    if (d) closedir(d);
+    if (total <= KEPT_MAX) return;
+    qsort(files, n, sizeof *files, by_time); /* the stat leads each entry, so it sorts them whole */
+    for (size_t i = 0; i < n && total > KEPT_MAX / 4 * 3; ++i) {
+        char path[200];
+        snprintf(path, sizeof path, KEPT "%s", files[i].name);
+        if (!unlink(path)) total -= files[i].st.st_size;
+    }
+}
+
+/* An answer through the record: the kept copy while it is fresh; after, asked again with its version, so
+ * an unchanged answer is a few bytes; on a failure, the kept copy however old. */
+static char *fetch_kept(const char *url, size_t max, size_t *size, long long fresh)
+{
+    char version[128] = "";
+    long long age = 0;
+    size_t n = 0;
+    char *copy = kept(url, &n, &age, version);
+    if (copy && age < fresh) return *size = n, copy;
+    struct ereaderos_http h;
+    if (ereaderos_https_get(&h, url, 0, copy && *version ? version : nullptr, AGENT)) {
+        if (copy && h.status == 304) keep(url, version, copy, n); /* the same: fresh again */
+        if (copy) *size = n;
+        return copy;
+    }
+    char *text = malloc(max + 1);
+    ssize_t got = text ? ereaderos_http_read(&h, text, max) : -1;
+    bool whole = got > 0 && (h.length < 0 || got == h.length);
+    ereaderos_http_close(&h);
+    if (!whole) { free(text); if (copy) *size = n; return copy; }
+    text[got] = '\0', *size = (size_t)got;
+    keep(url, *h.tag ? h.tag : h.modified, text, (size_t)got);
+    free(copy);
     return text;
 }
 
@@ -131,7 +251,7 @@ static bool gray(const uint8_t *data, size_t size, int width, int height, bool f
 static bool cover(const char *url, const char *path)
 {
     size_t size;
-    char *jpeg = fetch(url, 1 << 20, &size);
+    char *jpeg = fetch_kept(url, 1 << 20, &size, FRESH_COVER);
     bool ok = jpeg && gray((const uint8_t *)jpeg, size, COVER_W, COVER_H, true, path);
     free(jpeg);
     return ok;
@@ -171,12 +291,22 @@ static void add(const char *id, const char *title, const char *author, const cha
     ++shelf.n;
 }
 
-/* A page of Standard Ebooks' lists (a search, the popular or newest, a subject); false when unreached. */
-static bool standard(const char *url, int number)
+/* What a source's page says, as Discover keeps it: "+" or "-" (more pages or not), then a line a book:
+ * id, title, author, formats, cover, tab-separated. */
+static void line(char *out, size_t size, size_t *used, const char *id, const char *title, const char *author, unsigned formats, const char *jpg)
 {
-    size_t size, taken = 0;
-    char *page = fetch(url, 1 << 21, &size);
-    if (!page) return false;
+    char t[200], a[200];
+    snprintf(t, sizeof t, "%s", title), snprintf(a, sizeof a, "%s", author);
+    for (char *c = t; *c; ++c) if (*c == '\t' || *c == '\n') *c = ' ';
+    for (char *c = a; *c; ++c) if (*c == '\t' || *c == '\n') *c = ' ';
+    int n = snprintf(out + *used, size - *used, "%s\t%s\t%s\t%u\t%s\n", id, t, a, formats, jpg);
+    if (n > 0 && (size_t)n < size - *used) *used += (size_t)n;
+}
+
+/* A page of Standard Ebooks' lists (a search, the popular or newest, a subject). */
+static void standard(char *page, int number, char *out, size_t size)
+{
+    size_t taken = 0, used = 2;
     for (char *p = page; taken < RESULTS && (p = strstr(p, "typeof=\"schema:Book\" about=\""));) {
         char id[200], title[200] = "", author[200] = "", jpg[400] = "";
         p += 28;
@@ -191,13 +321,11 @@ static bool standard(const char *url, int number)
         char *two = strstr(jpg, "cover@2x.jpg");
         if (two) memmove(two + 5, two + 8, strlen(two + 8) + 1); /* the small cover: Home draws 240 pixels wide */
         if (!*title || strncmp(id, "/ebooks/", 8)) continue;
-        add(id, title, author, jpg, ereaderos_formats_of(id)), ++taken;
+        line(out, size, &used, id, title, author, ereaderos_formats_of(id), jpg), ++taken;
     }
     char next[32];
     snprintf(next, sizeof next, "page=%d&", number + 1);
-    shelf.more |= strstr(page, next) != nullptr;
-    free(page);
-    return true;
+    out[0] = strstr(page, next) ? '+' : '-', out[1] = '\n';
 }
 
 /* The JSON string after its opening quote, as UTF-8 on one line; past its closing quote, or nullptr. */
@@ -225,11 +353,9 @@ static const char *json_text(const char *p, char *out, size_t size)
 #define GUTENDEX "https://gutendex.com/books/"
 #define GUTENBERG "https://gutenberg.pglaf.org/cache/epub/" /* Project Gutenberg's own mirror */
 /* A page of Project Gutenberg's books from Gutendex, its catalogue: only those free of copyright. */
-static bool gutenberg(const char *url)
+static void gutenberg(char *page, int, char *out, size_t size)
 {
-    size_t size;
-    char *page = fetch(url, 1 << 21, &size);
-    if (!page) return false;
+    size_t used = 2;
     for (char *p = page; (p = strstr(p, "{\"id\":")); ) {
         int number = atoi(p + 6);
         char *next = strstr(p + 6, "{\"id\":"), *t = strstr(p, "\"title\":\""), *a = strstr(p, "\"authors\":[{\"name\":\""), *c = strstr(p, "\"copyright\":"),
@@ -251,13 +377,83 @@ static bool gutenberg(const char *url)
         unsigned formats = (memmem(p, span, "\"application/epub+zip\"", 22) ? 1u << EREADEROS_EPUB : 0)
             | (memmem(p, span, "\"application/x-mobipocket-ebook\"", 32) ? 1u << EREADEROS_AZW3 | 1u << EREADEROS_MOBI : 0)
             | (memmem(p, span, "\"application/pdf\"", 17) ? 1u << EREADEROS_PDF : 0) | (memmem(p, span, "\"text/plain", 11) ? 1u << EREADEROS_TEXT : 0);
-        if (number > 0 && text && formats && !(c && (!next || c < next) && !strncmp(c + 12, "true", 4))) add(id, title, author, jpg, formats);
+        if (number > 0 && text && formats && !(c && (!next || c < next) && !strncmp(c + 12, "true", 4))) line(out, size, &used, id, title, author, formats, jpg);
         p = next ? next : p + 6;
         if (!next) break;
     }
-    shelf.more |= strstr(page, "\"next\":\"http") != nullptr;
-    free(page);
+    out[0] = strstr(page, "\"next\":\"http") ? '+' : '-', out[1] = '\n';
+}
+
+/* A source's page of books through the record. The first pass takes only what is kept, however old, so a
+ * shelf seen before shows at once; the second takes it while fresh and asks the source only when it is
+ * old, keeping the kept copy when the source fails. */
+static bool missing, old, news;
+static bool take(const char *url, int number, void (*read)(char *, int, char *, size_t), int pass)
+{
+    char version[128];
+    long long age = 0;
+    size_t n = 0;
+    char *copy = kept(url, &n, &age, version), *use = copy;
+    if (pass == 0) {
+        if (!copy) { missing = true; return false; }
+        old |= age >= FRESH_LIST;
+    } else if (!copy || age >= FRESH_LIST) {
+        /* A list that just failed is not waited on again for ten minutes: Gutendex's can hang 20 s. */
+        char down[600], dv[128];
+        long long since = 0;
+        size_t dn;
+        snprintf(down, sizeof down, "down %.*s", (int)strcspn(url, "?"), url);
+        char *mark = kept(down, &dn, &since, dv);
+        free(mark);
+        size_t size;
+        char *page = mark && since < 600 ? nullptr : fetch(url, 1 << 21, &size);
+        if (!page && server_failed) keep(down, "", "", 0); /* never for no network: Wi-Fi back is tried at once */
+        static char fresh[SHOWN * 700];
+        if (page) {
+            fresh[0] = '-', fresh[1] = '\n', fresh[2] = '\0';
+            read(page, number, fresh, sizeof fresh);
+            free(page);
+            keep(url, "", fresh, strlen(fresh));
+            news |= !copy || strcmp(copy, fresh);
+            use = fresh;
+        }
+        if (!use) return false;
+    }
+    shelf.more |= *use == '+';
+    for (char *l = strchr(use, '\n'), *next; l && *++l; l = next) {
+        next = l + strcspn(l, "\n");
+        if (*next) *next = '\0'; else next = nullptr;
+        char *f[5] = { l };
+        for (int k = 1; k < 5 && f[k - 1]; ++k) if ((f[k] = strchr(f[k - 1], '\t'))) *f[k]++ = '\0';
+        if (f[4]) add(f[0], f[1], f[2], f[4], (unsigned)atoi(f[3]));
+        if (!next) break;
+    }
+    free(copy);
     return true;
+}
+
+static int publish(void);
+/* A shelf from one or two source pages: what is kept shows at once; the sources are asked only for what
+ * is old, and the shelf shows again only if they said something new. */
+static int run(size_t count, const char *const urls[], void (*const readers[])(char *, int, char *, size_t), int number, const char *unreached)
+{
+    bool shown = false;
+    for (int pass = 0; pass < 2; ++pass) {
+        memset(&shelf, 0, sizeof shelf), missing = old = news = false;
+        bool reached = false;
+        for (size_t k = 0; k < count; ++k) {
+            reached |= take(urls[k], number, readers[k], pass);
+            /* A source that answered shows before a slower one: Gutendex's lists can take 20 s. */
+            if (pass == 1 && k + 1 < count && reached && !shown) (void)publish(), shown = true, news = false;
+        }
+        if (pass == 0) {
+            if (reached && !missing) { (void)publish(); shown = true; if (!old) return 0; }
+            continue;
+        }
+        if (!reached) { if (shown) return 0; state("failed %s", unreached); return 1; }
+        if (shown && !news) return 0;
+    }
+    return publish();
 }
 
 /* The page for Home: the list, then the covers. The state says how many, and "more" when a source has more. */
@@ -302,17 +498,21 @@ static bool on(const char *key)
 /* A search asks the sources that are on, Standard Ebooks first: its editions lead, a book both have shows once. */
 static int search(const char *words, int number)
 {
-    char url[512], query[200];
-    bool standard_on = on("discover_standard"), gutenberg_on = on("discover_gutenberg"), reached = false;
+    char query[200];
+    bool standard_on = on("discover_standard"), gutenberg_on = on("discover_gutenberg");
     if (!standard_on && !gutenberg_on) { state("failed %s", "Every source is off"); return 1; }
     escaped(words, query, sizeof query);
     state("searching");
-    snprintf(url, sizeof url, SITE "/ebooks?query=%s&per-page=%d&page=%d", query, RESULTS, number);
-    if (standard_on) reached |= standard(url, number);
-    snprintf(url, sizeof url, GUTENDEX "?search=%s&page=%d", query, number);
-    if (gutenberg_on) reached |= gutenberg(url);
-    if (!reached) { state("failed %s could not be reached", standard_on && gutenberg_on ? "Standard Ebooks and Project Gutenberg" : standard_on ? "Standard Ebooks" : "Project Gutenberg"); return 1; }
-    return publish();
+    char se[512], pg[512];
+    snprintf(se, sizeof se, SITE "/ebooks?query=%s&per-page=%d&page=%d", query, RESULTS, number);
+    snprintf(pg, sizeof pg, GUTENDEX "?search=%s&page=%d", query, number);
+    const char *urls[2];
+    void (*readers[2])(char *, int, char *, size_t);
+    size_t n = 0;
+    if (standard_on) urls[n] = se, readers[n++] = standard;
+    if (gutenberg_on) urls[n] = pg, readers[n++] = gutenberg;
+    return run(n, urls, readers, number, standard_on && gutenberg_on ? "Standard Ebooks and Project Gutenberg could not be reached"
+               : standard_on ? "Standard Ebooks could not be reached" : "Project Gutenberg could not be reached");
 }
 
 /* The shelves: Gutenberg's most read, Standard Ebooks' popular or newest, or one of its subjects. */
@@ -323,16 +523,14 @@ static int browse(const char *what, int number)
     if (!on(!strcmp(what, "most-read") ? "discover_gutenberg" : "discover_standard")) { state("failed %s", "This source is off"); return 1; }
     if (!strcmp(what, "most-read")) {
         snprintf(url, sizeof url, GUTENDEX "?sort=popular&page=%d", number);
-        if (!gutenberg(url)) { state("failed %s", "Project Gutenberg could not be reached"); return 1; }
-        return publish();
+        return run(1, (const char *[]){ url }, (void (*[])(char *, int, char *, size_t)){ gutenberg }, number, "Project Gutenberg could not be reached");
     }
     if (!strcmp(what, "popular") || !strcmp(what, "newest"))
         snprintf(url, sizeof url, SITE "/ebooks?sort=%s&per-page=%d&page=%d", *what == 'p' ? "popularity" : "newest", RESULTS, number);
     else if (*what && strspn(what, "abcdefghijklmnopqrstuvwxyz-") == strlen(what))
         snprintf(url, sizeof url, SITE "/subjects/%s?per-page=%d&page=%d", what, RESULTS, number);
     else return 2;
-    if (!standard(url, number)) { state("failed %s", "Standard Ebooks could not be reached"); return 1; }
-    return publish();
+    return run(1, (const char *[]){ url }, (void (*[])(char *, int, char *, size_t)){ standard }, number, "Standard Ebooks could not be reached");
 }
 
 /* An EPUB is a zip whose first entry is "mimetype", whose end record closes the file, and whose central
@@ -409,6 +607,59 @@ static void name_it(const char *path, const char *title, const char *author)
     if (!mkdir(dir, 0755) || errno == EEXIST) (void)ereaderos_write_file(file, text);
 }
 
+/* A book in four parts at once, each on its own connection and all of one version (its strong ETag: the
+ * first part must carry it, the rest ask for it by If-Range and must come as parts). Gutenberg's mirror
+ * sends each connection about 35 KB/s, so four take well under half the time (Moby Dick, 700 KB: 30.2 s to
+ * 12.4 s). False leaves no part behind; the one-connection way then begins from nothing. */
+static bool split(const char *url, const char *part)
+{
+    enum { PARTS = 4 };
+    struct ereaderos_http h;
+    /* From its second byte: a part's answer names the size and the version (nginx's "past the end" names no
+     * version); the connection closes before more than a buffer comes. */
+    long long total = ereaderos_https_get(&h, url, 1, nullptr, AGENT) ? -1 : h.status == 206 ? h.total : -1;
+    ereaderos_http_close(&h);
+    char tag[128];
+    snprintf(tag, sizeof tag, "%s", h.tag);
+    if (total < 256 << 10 || *tag != '"') return false;
+    int fd = open(part, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    long long *done = fd >= 0 ? mmap(nullptr, sizeof *done * PARTS, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
+    bool ok = done != MAP_FAILED && !ftruncate(fd, (off_t)total);
+    pid_t kids[PARTS] = { 0 };
+    for (int k = 0; ok && k < PARTS; ++k) {
+        long long from = total * k / PARTS, end = total * (k + 1) / PARTS;
+        if ((kids[k] = fork()) < 0) { ok = false; break; }
+        if (kids[k]) continue;
+        (void)prctl(PR_SET_PDEATHSIG, SIGTERM);
+        struct ereaderos_http c;
+        if (ereaderos_https_get(&c, url, from, from ? tag : nullptr, AGENT) || (from && c.status != 206) || strcmp(c.tag, tag)) _exit(1);
+        char buffer[32768];
+        for (long long at = from; at < end;) {
+            ssize_t n = ereaderos_http_read(&c, buffer, (size_t)(end - at < (long long)sizeof buffer ? end - at : (long long)sizeof buffer));
+            if (n <= 0 || pwrite(fd, buffer, (size_t)n, (off_t)at) != n) _exit(1);
+            at += n, done[k] = at - from;
+        }
+        ereaderos_http_close(&c);
+        _exit(0);
+    }
+    for (int left = ok ? PARTS : 0; left;) { /* the parts as they come, as one count */
+        int how;
+        pid_t kid = waitpid(-1, &how, WNOHANG);
+        if (kid > 0) { --left, ok &= WIFEXITED(how) && !WEXITSTATUS(how); continue; }
+        if (kid < 0) { ok = false; break; }
+        long long got = 0;
+        for (int k = 0; k < PARTS; ++k) got += done[k];
+        state("%lld %lld", got, total);
+        (void)usleep(250000);
+    }
+    for (int k = 0; !ok && k < PARTS; ++k) if (kids[k] > 0) (void)kill(kids[k], SIGTERM), (void)waitpid(kids[k], nullptr, 0);
+    ok = ok && !fsync(fd);
+    if (fd >= 0) close(fd);
+    if (done != MAP_FAILED) munmap(done, sizeof *done * PARTS);
+    if (!ok) (void)unlink(part);
+    return ok;
+}
+
 static int get(const char *id, const char *title, const char *author, int format)
 {
     char url[600], slug[300], name[300], path[620], part[640], tag_file[640], tag[128] = "";
@@ -418,15 +669,26 @@ static int get(const char *id, const char *title, const char *author, int format
      * the book itself lives: a folder for each digit but the last, then N (13309 is 1/3/3/0/13309). */
     static const char *const mirror[] = { "pg%d-images-3.epub", "pg%d-images-kf8.mobi", "pg%d-images.mobi", "%d-pdf.pdf", "pg%d.txt" },
         *const own[] = { "ebooks/%d.epub3.images", "ebooks/%d.kf8.images", "ebooks/%d.kindle.images", "files/%d/%d-pdf.pdf", "ebooks/%d.txt.utf-8" };
-    if (gutenberg_id && format == EREADEROS_PDF) {
-        char digits[16];
-        int n = snprintf(digits, sizeof digits, "%d", gutenberg_id), at = snprintf(url, sizeof url, "https://gutenberg.pglaf.org/");
-        if (n == 1) at += snprintf(url + at, sizeof url - (size_t)at, "0/");
-        for (int d = 0; d + 1 < n; ++d) at += snprintf(url + at, sizeof url - (size_t)at, "%c/", digits[d]);
-        snprintf(url + at, sizeof url - (size_t)at, "%d/%d-pdf.pdf", gutenberg_id, gutenberg_id);
-    } else if (gutenberg_id) { /* its mirror first */
-        int n = snprintf(url, sizeof url, GUTENBERG "%d/", gutenberg_id);
-        snprintf(url + n, sizeof url - (size_t)n, mirror[format], gutenberg_id);
+    /* Where to ask, in order; each try that fails moves to the next. A text or a PDF lives in the collection
+     * itself, which the fast mirrors keep (xmission: Moby Dick's text 1.2 MB in 2.1 s, a 606 KB PDF in 1.9 s
+     * against 28.6 s from pglaf); what Gutenberg makes (EPUB, AZW3, MOBI) only pglaf keeps. */
+    char urls[3][600];
+    int count = 1;
+    if (gutenberg_id) {
+        char digits[16], tree[64] = "";
+        int n = snprintf(digits, sizeof digits, "%d", gutenberg_id), at = n == 1 ? snprintf(tree, sizeof tree, "0/") : 0;
+        for (int d = 0; d + 1 < n; ++d) at += snprintf(tree + at, sizeof tree - (size_t)at, "%c/", digits[d]);
+        count = 0;
+        if (format == EREADEROS_TEXT) snprintf(urls[count++], 600, "https://mirrors.xmission.com/gutenberg/%s%d/%d-0.txt", tree, gutenberg_id, gutenberg_id);
+        if (format == EREADEROS_PDF) snprintf(urls[count++], 600, "https://mirrors.xmission.com/gutenberg/%s%d/%d-pdf.pdf", tree, gutenberg_id, gutenberg_id);
+        if (format == EREADEROS_PDF) snprintf(urls[count++], 600, "https://gutenberg.pglaf.org/%s%d/%d-pdf.pdf", tree, gutenberg_id, gutenberg_id);
+        else {
+            int k = snprintf(urls[count], 600, GUTENBERG "%d/", gutenberg_id);
+            snprintf(urls[count++] + k, 600 - (size_t)k, mirror[format], gutenberg_id);
+        }
+        int k = snprintf(urls[count], 600, "https://www.gutenberg.org/");
+        snprintf(urls[count++] + k, 600 - (size_t)k, own[format], gutenberg_id, gutenberg_id);
+        snprintf(url, sizeof url, "%s", urls[0]);
     } else {
         if (format != EREADEROS_EPUB && format != EREADEROS_AZW3) { state("failed Standard Ebooks has no %s", ereaderos_formats[format].label); return 1; }
         snprintf(slug, sizeof slug, "%s", id + 8);
@@ -447,22 +709,24 @@ static int get(const char *id, const char *title, const char *author, int format
     /* Self healing: a cut answer resumes from the bytes kept, for the same version only; five tries, waiting
      * longer each time. */
     bool rest = false; /* a pause only after a try that failed, never before a part that follows a good one */
-    for (int attempt = 0, turns = 0; attempt < 5; ++attempt) {
+    /* Gutenberg's mirror, for a book not begun: four parts at once. */
+    struct stat begun;
+    bool parts = gutenberg_id && !strncmp(url, GUTENBERG, strlen(GUTENBERG)) && stat(part, &begun) && split(url, part);
+    for (int attempt = 0, turns = 0, at = 0; attempt < 5; ++attempt) {
+        if (parts) goto arrived;
         if (rest) sleep(1u << attempt);
-        if (gutenberg_id && attempt == 2) { /* the mirror twice unanswered: Gutenberg's own site, a new version to resume */
-            int n = snprintf(url, sizeof url, "https://www.gutenberg.org/");
-            snprintf(url + n, sizeof url - (size_t)n, own[format], gutenberg_id, gutenberg_id);
-        }
+        if (count > 1 && attempt && at + 1 < count) snprintf(url, sizeof url, "%s", urls[++at]); /* the next place; a new version to resume */
         rest = true;
         struct stat st;
         /* Kept bytes resume only under a strong validator; without one they are no book of a known version. */
         long long have = *tag && !stat(part, &st) ? (long long)st.st_size : 0;
         struct ereaderos_http h;
         if (have > best) best = have; /* progress counts from what was already held */
-        if (ereaderos_https_get(&h, url, have, tag, AGENT)) {
+        if (ereaderos_https_get(&h, url, have, have ? tag : nullptr, AGENT)) { /* a version only for bytes held */
             if (h.status == 416 && !whole(part, format)) (void)unlink(part), (void)unlink(tag_file), *tag = '\0'; /* asked past its end */
             else if (h.status != 416) { /* a part that cannot resume starts over next time, so the server may send it whole */
                 if (have) (void)unlink(part), (void)unlink(tag_file), *tag = '\0';
+                if (h.status == 404 && at + 1 < count) rest = false; /* not kept there: the next place at once */
                 state("failed %s", h.error);
                 continue;
             }
@@ -497,6 +761,8 @@ static int get(const char *id, const char *title, const char *author, int format
             if (got > best) best = got;
             if (broken || (total >= 0 && got != total)) continue;
         }
+    arrived:
+        parts = false;
         if (!whole(part, format)) { (void)unlink(part), (void)unlink(tag_file), *tag = '\0'; state("failed %s", "the book arrived damaged"); continue; }
         /* Never over a book already there: the owner's own edition keeps its name, this one takes the next. */
         int moved = -1;
@@ -608,9 +874,8 @@ static int gutenberg_about(const char *id)
 }
 
 /* A Standard Ebooks book's page: its abstract, description, length, ease, language, release and subjects. */
-static int about(const char *id)
+static int standard_about(const char *id)
 {
-    if (!strncmp(id, "pg:", 3)) return gutenberg_about(id);
     char url[400], abstract[500] = "", ease[60] = "", subjects[300] = "", lang[24] = "", released[24] = "", words[24] = "";
     static char description[6000];
     size_t size;
@@ -652,16 +917,37 @@ static int about(const char *id)
     return write_about(id, abstract, words, ease, lang, released, 0, subjects, description);
 }
 
+/* A book's page through the record: kept for a week, and kept however old when its source fails. */
+static int about(const char *id)
+{
+    char key[300], version[128];
+    long long age = 0;
+    size_t n = 0;
+    snprintf(key, sizeof key, "about %s", id);
+    char *copy = kept(key, &n, &age, version);
+    int r = copy && age < FRESH_PAGE ? 0 : !strncmp(id, "pg:", 3) ? gutenberg_about(id) : standard_about(id);
+    if (copy && (age < FRESH_PAGE || r)) (void)ereaderos_write_file(HERE "about", copy), state("about %s", id), r = 0;
+    else if (!r) {
+        static char text[1 << 14];
+        ssize_t got = ereaderos_read_file(HERE "about", text, sizeof text);
+        if (got > 0) keep(key, "", text, (size_t)got);
+    }
+    free(copy);
+    return r;
+}
+
 int ereaderos_discover(int argc, char **argv)
 {
     (void)mkdir("/run/ereaderos", 0755), (void)mkdir(HERE, 0755); /* /run is memory: nothing kept across a start */
     int number = argc == 4 ? atoi(argv[3]) : 1;
     if (number < 1 || number > 999) number = 1;
-    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "search")) return search(argv[2], number);
-    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "browse")) return browse(argv[2], number);
+    int r = -1;
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "search")) r = search(argv[2], number);
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "browse")) r = browse(argv[2], number);
     /* A book is Standard Ebooks' /ebooks/... or Gutenberg's pg:NUMBER, nothing else. */
     bool book = argc >= 3 && (!strncmp(argv[2], "/ebooks/", 8) || (!strncmp(argv[2], "pg:", 3) && argv[2][3] && strspn(argv[2] + 3, "0123456789") == strlen(argv[2] + 3)));
-    if (argc == 3 && !strcmp(argv[1], "about") && book) return about(argv[2]);
+    if (argc == 3 && !strcmp(argv[1], "about") && book) r = about(argv[2]);
+    if (r >= 0) { kept_trim(); return r; }
     int format = EREADEROS_EPUB;
     if (argc == 6) while (format < EREADEROS_FORMATS && strcmp(argv[5], ereaderos_formats[format].code)) ++format;
     if ((argc == 5 || argc == 6) && format < EREADEROS_FORMATS && !strcmp(argv[1], "get") && book) return get(argv[2], argv[3], argv[4], format);

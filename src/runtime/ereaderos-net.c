@@ -104,14 +104,17 @@ static int get(struct ereaderos_http *h, const char *url, long long from, const 
         SSL_connect(ssl) != 1) { errno = 0; return fail(h, "secure connection"); }
     char range[220] = "";
     if (from > 0) snprintf(range, sizeof range, "Range: bytes=%lld-\r\n%s%s%s", from, same && *same ? "If-Range: " : "", same && *same ? same : "", same && *same ? "\r\n" : "");
+    else if (same && *same && !strpbrk(same, "\r\n")) /* a copy held: only what changed comes back */
+        snprintf(range, sizeof range, "%s: %s\r\n", *same == '"' || !strncmp(same, "W/", 2) ? "If-None-Match" : "If-Modified-Since", same);
     n = (size_t)snprintf(request, sizeof request, "GET %s HTTP/1.0\r\nHost: %s\r\nUser-Agent: %s\r\n%s\r\n", *path ? path : "/", host, agent, range);
     if (n >= sizeof request || SSL_write(ssl, request, (int)n) != (int)n) return fail(h, "request");
     for (n = 0; n < sizeof head - 1 && (n < 4 || memcmp(head + n - 4, "\r\n\r\n", 4)); ++n)
         if (ereaderos_http_read(h, head + n, 1) != 1) return fail(h, "answer");
     head[n] = '\0';
     h->status = atoi(head + 9);
-    const char *length = field(head, "content-length"), *tag = field(head, "etag");
+    const char *length = field(head, "content-length"), *tag = field(head, "etag"), *modified = field(head, "last-modified");
     if (length) h->length = atoll(length);
+    if (modified) snprintf(h->modified, sizeof h->modified, "%.*s", (int)strcspn(modified, "\r\n"), modified);
     if (tag) { /* the ETag as sent, weak or strong, its trailing spaces off */
         int n = (int)strcspn(tag, "\r\n");
         while (n > 0 && (tag[n - 1] == ' ' || tag[n - 1] == '\t')) --n;
@@ -128,6 +131,7 @@ static int get(struct ereaderos_http *h, const char *url, long long from, const 
         next[strcspn(next, "\r\n")] = '\0';
         if (*next == '/') snprintf(to, sizeof to, "https://%s%s", host, next); /* a path on the same host */
         else if (*next == '?') snprintf(to, sizeof to, "https://%s%.*s%s", host, (int)strcspn(path, "?"), *path ? path : "/", next); /* the same path, new query */
+        else if (!strncmp(next, "http://", 7)) snprintf(to, sizeof to, "https://%s", next + 7); /* never down to plain HTTP: up to HTTPS */
         else if (strncmp(next, "https://", 8)) { /* a path beside this one */
             int dir = (int)strcspn(path, "?");
             while (dir > 0 && path[dir - 1] != '/') --dir;
