@@ -17,7 +17,7 @@ def lean(x, ground, w, h, r, deg): # a book that stands on the ground and touche
     W, H, arc = w - 2*r, h - 2*r, f'A{r} {r} 0 0 1 '
     book = f'M{at(0, -r)}L{at(W, -r)}{arc}{at(W + r, 0)}L{at(W + r, H)}{arc}{at(W, H + r)}L{at(0, H + r)}{arc}{at(-r, H)}L{at(-r, 0)}{arc}{at(0, -r)}z'
     return book, f'M{at(W/2, r*.9)}L{at(W/2, r*.9 + 2.4)}'
-body = rect(2.25, 7.25, 17, 9.5, 2.9)
+body = rect(0.75, 7.25, 19.5, 9.5, 2.9) # about twice as long as tall, so it reads as a battery at the digits' height
 SET = {
  'HOME': (0xe0f5, ['M4.25 12.35a2.25 2.25 0 0 1 .75-1.68l5.67-5.1a2 2 0 0 1 2.66 0l5.67 5.1a2.25 2.25 0 0 1 .75 1.68v5.15a2.5 2.5 0 0 1-2.5 2.5H6.75a2.5 2.5 0 0 1-2.5-2.5z', 'M9 15.75h6'], []),
  'BOOKS': (0xe54e, [rect(4.9, 4.25, 5.3, 15.75, 1.8), 'M7.55 7.9v2.4', *lean(10.2, 20, 5.3, 14.6, 1.8, 14)], []),
@@ -66,8 +66,9 @@ MORE = {
 }
 
 def tenths(n):
-    x, y, r = 2.6, 7.6, 2.55 # under the outline, so no seam shows
-    w, h, full = round(1.63 * n, 2), 8.8, 16.3
+    x, y, r = 1.1, 7.6, 2.55 # under the outline, so no seam shows
+    h, full = 8.8, 18.8
+    w = round(full * n / 10, 2)
     if n == 0: return []
     if w >= full: return [rect(x, y, full, h, r)]
     if w <= r: # the round end alone
@@ -80,10 +81,10 @@ def tenths(n):
     return [f'M{x + r} {y}H{x + w}V{y + h}H{x + r}A{r} {r} 0 0 1 {x} {y + h - r}v{-(h - 2 * r)}A{r} {r} 0 0 1 {x + r} {y}z']
 # Charging, the bolt sits inside and stays one whole shape: dark with a clear
 # edge where the level is behind it, cut out of the level once that surrounds it.
-bolt = 'M11.5 8.45 7.8 12.2a.35.35 0 0 0 .24.6h2.16l-.55 2.75c-.08.38.38.62.65.35L13.8 11.8a.35.35 0 0 0-.25-.6h-2l.55-2.4c.1-.38-.32-.63-.6-.35z'
+bolt = 'M11.25 8.45 7.55 12.2a.35.35 0 0 0 .24.6h2.16l-.55 2.75c-.08.38.38.62.65.35L13.55 11.8a.35.35 0 0 0-.25-.6h-2l.55-2.4c.1-.38-.32-.63-.6-.35z'
 for n in range(11):
-    SET[f'BATTERY_{n}'] = (0xf010 + n, [body, 'M21.9 10.75v2.5'], tenths(n))
-    SET[f'CHARGING_{n}'] = (0xf01b + n, [body, 'M21.9 10.75v2.5'], tenths(n), bolt, n < 7)
+    SET[f'BATTERY_{n}'] = (0xf010 + n, [body, 'M22.9 10.75v2.5'], tenths(n))
+    SET[f'CHARGING_{n}'] = (0xf01b + n, [body, 'M22.9 10.75v2.5'], tenths(n), bolt, n < 7)
 
 def site():
     """The set as SVG for the site: site/src/icons.json."""
