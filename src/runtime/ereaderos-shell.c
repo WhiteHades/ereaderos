@@ -1291,7 +1291,7 @@ static struct {
     char query[48], state[700], shelf[24], abstract[400], ease[40], subjects[300], language[24], released[24], description[6000];
     struct { char id[200], title[200], author[200]; unsigned formats; } found[EREADEROS_FOUND];
     size_t n, page, getting, about, told; int job, shown, pid, number, format; long long words, readers; bool typing, more, picking, land_last, telling, guessed;
-    uint8_t screens[1000]; /* how many screens each page of the site's filled, for "Page 7" across them */
+    uint8_t counts[1000]; /* how many books each page of the site's held, for "Page 7" across them in either view */
 } discover; /* zeroed, so its 40 KB cost the program file nothing; discover_init gives the rest */
 static void discover_init(void)
 {
@@ -3211,8 +3211,18 @@ static size_t found_pages(void) { return discover.n ? (discover.n + found_rows()
 static size_t discover_before(void) /* the screens of the site's pages before this one */
 {
     size_t n = 0;
-    for (int k = 1; k < discover.number && k < 1000; ++k) n += discover.screens[k] ? discover.screens[k] : found_pages();
+    for (int k = 1; k < discover.number && k < 1000; ++k) n += discover.counts[k] ? (discover.counts[k] + found_rows() - 1) / found_rows() : found_pages();
     return n;
+}
+/* The view or the text size changed, here or in Settings: the first book in view stays in view, and the
+ * screen is one that has books. */
+static void discover_relayout(void)
+{
+    static size_t seen;
+    size_t rows = found_rows();
+    if (seen && seen != rows) discover.page = discover.page * seen / rows;
+    seen = rows;
+    if (discover.page >= found_pages()) discover.page = found_pages() - 1;
 }
 
 static bool discover_run(char *const argv[])
@@ -3288,7 +3298,7 @@ static void discover_read(void)
         f->formats = formats ? (unsigned)atoi(formats) & ((1u << EREADEROS_FORMATS) - 1) : 0;
         if (!f->formats) f->formats = ereaderos_formats_of(f->id); /* a list from before formats were named */
     }
-    if (discover.number > 0 && discover.number < 1000) discover.screens[discover.number] = (uint8_t)found_pages();
+    if (discover.number > 0 && discover.number < 1000) discover.counts[discover.number] = (uint8_t)discover.n;
     if (discover.land_last) discover.land_last = false, discover.page = found_pages() - 1; /* paged back: its last screen */
 }
 
@@ -3424,6 +3434,7 @@ static void draw_way(struct ui_box row, const char *words) /* a line that leads 
 
 static void draw_discover(void)
 {
+    discover_relayout();
     char name[64];
     if (discover.typing) {
         draw_title(discover.n ? "Search" : "Discover", "Discover", nullptr);
@@ -3544,13 +3555,12 @@ static void draw_discover(void)
         int y = top + (int)(i - first) * found_row();
         char cover[64], path[640];
         snprintf(cover, sizeof cover, FOUND "%zu.gray", i);
-        if (grid) { /* Library's cell: the cover and its title, and under them, in the gap between rows, that it is here already
-             * (its words, as in the list, as short as the cover is wide at every size) */
+        if (grid) { /* Library's cell: the cover and one line under it, its title, or for a book here already "In library",
+             * the words the list says (the cover names it): every tile Library's height, none reaching the pager */
             struct ui_box b = cell(i - first);
+            bool here = discover_have(i, path, sizeof path);
             draw_gray((struct ui_box){ b.x, b.y, COVER_W, COVER_H }, cover, discover.found[i].title);
-            ui_text((struct ui_box){ b.x, b.y + COVER_H + 16, COVER_W, sz.caption + 1 }, discover.found[i].title, sz.caption, UI_REGULAR, UI_LEFT, 0x22, 1);
-            if (discover_have(i, path, sizeof path))
-                ui_text((struct ui_box){ b.x, b.y + COVER_H + 16 + sz.caption + 1, COVER_W, sz.caption + 1 }, "In library", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
+            ui_text((struct ui_box){ b.x, b.y + COVER_H + 16, COVER_W, sz.caption + 1 }, here ? "In library" : discover.found[i].title, sz.caption, UI_REGULAR, UI_LEFT, here ? 0x55 : 0x22, 1);
             continue;
         }
         draw_gray((struct ui_box){ M, y + 20, 120, 160 }, cover, discover.found[i].title);
@@ -3606,6 +3616,7 @@ static void discover_open(void)
 
 static void on_discover(struct ui_touch t)
 {
+    discover_relayout();
     if (discover.typing) {
         if (press_back(t)) { discover.typing = false; if (!discover.n && discover.job < 0) panel = NO_PANEL; draw(BELOW); return; }
         int k = key_hit(t, discover.query, sizeof discover.query);
@@ -3673,10 +3684,8 @@ static void on_discover(struct ui_touch t)
     if (press_back(t)) { panel = NO_PANEL; draw(BELOW); return; }
     if (press_icon(t, DONE)) { discover.typing = true, key_layer = 0; draw(BELOW); return; }
     if (press_icon(t, VIEW)) { /* Library's choice too; the first book in view stays in view */
-        size_t first = discover.page * found_rows();
         grid = !grid, set_setting("library_grid", grid);
-        discover.page = first / found_rows();
-        memset(discover.screens, 0, sizeof discover.screens); /* counted for the other view */
+        discover_relayout();
         draw(BELOW);
         return;
     }
