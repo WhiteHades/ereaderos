@@ -232,8 +232,7 @@ static int get(const char *id, const char *title, const char *author)
     snprintf(slug, sizeof slug, "%s", id + 8);
     for (char *c = slug; *c; ++c) if (*c == '/') *c = '_';
     snprintf(url, sizeof url, SITE "%s/downloads/%s.epub?source=download", id, slug);
-    snprintf(name, sizeof name, "%s - %s", title, author);
-    for (char *c = name; *c; ++c) if (strchr(":/\\?*\"<>|", *c)) *c = c[1] == ' ' || !c[1] ? ' ' : '-'; /* names the card can hold */
+    ereaderos_book_name(name, sizeof name, title, author); /* names the card can hold */
     (void)mkdir(BOOKS, 0755);
     snprintf(part, sizeof part, BOOKS "/%s.epub.part", name);
     snprintf(tag_file, sizeof tag_file, "%s.tag", part); /* the version the kept bytes belong to */

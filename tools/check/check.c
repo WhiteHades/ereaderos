@@ -154,7 +154,8 @@ static void start_over(void)
     *shelf_name = '\0';
     launching = asleep = stats_open = searching = dock = sheet = false;
     details = -1, panel = NO_PANEL, panel_page = 0, dialog = NO_DIALOG, key_layer = 0; /* nothing of the last page carries over */
-    discover.n = 0, discover.page = 0, discover.typing = false, discover.getting = SIZE_MAX, *discover.query = '\0';
+    discover.n = 0, discover.page = 0, discover.typing = discover.picking = false, discover.getting = discover.about = SIZE_MAX, *discover.query = '\0';
+    snprintf(discover.shelf, sizeof discover.shelf, "popular"), discover.number = 1;
     tab = HOME, shelf = ALL, order = BY_RECENT, page = home_top = home_depth = app_page = 0, grid = true, settings_page = TOP;
     memset(shelves.page, 0, sizeof shelves.page);
     snprintf(folder, sizeof folder, LIBRARY);
@@ -434,7 +435,12 @@ static void roll(char a, char b)
     feed(EV_ABS, ABS_MT_SLOT, 0);
 }
 /* Home is reached by a hold while its place shows the book being read. */
-static void key_enter(void) { struct shown *s = find("Search"); if (s && s->at.y >= KEYS_Y) tap_at(s->at.x + s->at.w / 2, s->at.y + s->at.h / 2); else fail("story", "%s: no Search key", story); }
+static void key_enter(void) /* the action key, not a title of the same name */
+{
+    for (size_t i = 0; i < on_n; ++i)
+        if (on[i].at.y >= KEYS_Y && !strcmp(on[i].text, "Search")) { tap_at(on[i].at.x + on[i].at.w / 2, on[i].at.y + on[i].at.h / 2); return; }
+    fail("story", "%s: no Search key", story);
+}
 static void go(enum tab t) { struct ui_box b = slot_box(FIRST_PLACE + tab_place(t), NAVBAR); if (t == HOME && book_home()) hold_at(b.x + TAB / 2, NAV + 60); else tap_at(b.x + TAB / 2, NAV + 60); }
 static void opened_book(const char *title)
 {
@@ -487,8 +493,8 @@ static void shots(void)
         tap("Personalize"), tap("Book"), tap("At the end"), tap("Personalize"), tap("Settings"), tap_at(536, 1400), shot("book-home");
         go(SETTINGS), shot("book-home-settings");
         start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
-        start_over(), go(APPS), tap("Discover"), key("moby"), shot("discover-search");
-        key_enter(), shot("discover-results");
+        start_over(), go(APPS), tap("Discover"), shot("discover-shelf"), tap("Search"), key("moby"), shot("discover-search");
+        key_enter(), shot("discover-results"), tap("Moby Dick"), shot("discover-book"), tap("Discover"), tap_at(M + 80, FILTER.y + FILTER.h / 2), shot("discover-shelves");
         start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection"), tap("123"), tap("#+="), shot("symbols");
     }
     night = 0; /* the site's pictures */
