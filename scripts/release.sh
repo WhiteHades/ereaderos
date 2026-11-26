@@ -91,6 +91,9 @@ if [ ${#rebuild[@]} -gt 0 ] || [ ! -f "$br/images/rootfs.tar" ]; then
 fi
 for entry in "${rebuild[@]}"; do echo "${entry#*:}" > "$br/${entry%%:*}.key"; done
 echo "$brkey" > "$br/key"
+# A table given starting values is stored whole in the program file; one that starts as zeros costs nothing there.
+data=$("$root"/build/c23-toolchain-v2/arm-kindlehf-linux-gnueabihf/bin/arm-kindlehf-linux-gnueabihf-size -A "$br/target/usr/bin/ereaderos" | awk '$1 == ".data" { print $2 }')
+[ "${data:-0}" -le 4096 ] || { echo "ereaderos stores $data bytes of starting values: start its large tables as zeros" >&2; exit 1; }
 [ -z "$kernel_job" ] || wait "$kernel_job" || { tail -30 "$work/kernel.log" >&2; exit 1; }
 
 fakeroot -- bash -euo pipefail -c '
