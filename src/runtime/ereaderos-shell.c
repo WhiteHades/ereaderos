@@ -2257,7 +2257,7 @@ static const char *const page_titles[] = { "Settings", "Sleep", "Date and time",
 static const char *page_parent(void)
 {
     return settings_page == TOP ? nullptr : settings_page == STATUS_PAGE ? "Advanced" : settings_page == JOIN_PAGE ? "Wi-Fi"
-        : settings_page == WIFI_PAGE && setup_on ? "Wi-Fi" /* the first start's own page */
+        : settings_page == WIFI_PAGE && setup_on ? "Setup" /* the first start it came from */
         : settings_page == WIFI_PAGE && wifi_from == UPDATE_PAGE ? "Software update" : settings_page == CHOICE_PAGE ? page_titles[choice_parent] : "Settings";
 }
 
@@ -4612,7 +4612,7 @@ int ereaderos_home_main(int, char **)
         if (home_shown) memcpy(px, home_shown, bytes), aside ? ui_show_back() : (void)ui_show(SCREEN, UI_SETTLE);
         record_session(); /* the app's time, once Home is in sight */
         launching = sheet = searching = false;
-        panel = NO_PANEL;
+        panel = setup_on ? SETUP : NO_PANEL; /* the first start stays until it is done, an app opened in it or not */
         if (ereaderos_read_file(EREADEROS_RECOVERED, recovered, sizeof recovered) < 0) *recovered = '\0';
         dialog = NO_DIALOG;
         details = -1;
