@@ -1212,7 +1212,7 @@ static void draw_gray(struct ui_box b, const char *file, const char *title)
     const uint8_t *cover = fd >= 0 && !fstat(fd, &st) && st.st_size == 240 * 320
         ? mmap(nullptr, 240 * 320, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
     if (fd >= 0) close(fd);
-    if (cover != MAP_FAILED) ui_image(b, cover, 240, 320), munmap((void *)cover, 240 * 320);
+    if (cover != MAP_FAILED) ui_picture(b, cover, 240, 320), munmap((void *)cover, 240 * 320);
     else ui_fill(b, 0xee);
     /* A full-bleed cover with rounded corners, as a book is. */
     int round = b.w < 80 ? 5 : 8;
@@ -1373,6 +1373,8 @@ static void draw_slots(struct ui_box in, bool words)
 
 static void draw_dock(void)
 {
+    /* Clear page around the floating bar, its corners concentric with the bar's: what lies under never touches its edge. */
+    ui_round((struct ui_box){ DOCK.x - 16, DOCK.y - 16, DOCK.w + 32, DOCK.h + 32 }, CARD_RADIUS + 16, 255);
     ui_round(DOCK, CARD_RADIUS, 0x88);
     ui_round(shrink(DOCK, 2, 2), CARD_RADIUS - 2, 255);
     draw_slots(DOCK, true);
@@ -5096,7 +5098,7 @@ static bool draw_whole(const char *path, size_t from_w, size_t from_h)
     const uint8_t *image = fd >= 0 && !fstat(fd, &st) && st.st_size == (off_t)size ? mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
     if (fd >= 0) close(fd);
     if (image == MAP_FAILED) return false;
-    ui_image(SCREEN, image, (int)from_w, (int)from_h);
+    ui_picture(SCREEN, image, (int)from_w, (int)from_h);
     munmap((void *)image, size);
     return true;
 }

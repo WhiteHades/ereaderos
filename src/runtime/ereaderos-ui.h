@@ -90,6 +90,9 @@ struct ui_box ui_text(struct ui_box box, const char *text, int px, enum ui_font 
 bool ui_words_fit(const char *text, int width, int px, enum ui_font font);
 /* How many lines the text takes at this width and size, drawing nothing. */
 int ui_text_lines(const char *text, int width, int px, enum ui_font font);
+/* A photo (a cover, a picture) as it is, night or not: the panel inverts night pages, so a photo goes down
+ * inverted first and comes out as it was. Icons and logos stay with ui_image and invert with the page. */
+void ui_picture(struct ui_box box, const uint8_t *pixels, int width, int height);
 /* Bilinear scale of a row-major grayscale image into the box. */
 void ui_image(struct ui_box box, const uint8_t *pixels, int width, int height);
 int ui_show(struct ui_box box, enum ui_wave wave);

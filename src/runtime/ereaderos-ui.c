@@ -177,6 +177,14 @@ void ui_corners(struct ui_box b, int r, uint8_t gray)
     }
 }
 
+void ui_picture(struct ui_box b, const uint8_t *src, int width, int height)
+{
+    ui_image(b, src, width, height);
+    if (!base.is_nightmode) return;
+    for (int y = b.y; y < b.y + b.h && y < clip; ++y)
+        for (uint8_t *p = px + (size_t)y * stride + b.x, *end = p + wide(b); p < end; ++p) *p ^= 0xff;
+}
+
 /* Fixed point with 8-bit weights: every product stays inside 32 bits. */
 void ui_image(struct ui_box b, const uint8_t *src, int width, int height)
 {

@@ -17,6 +17,7 @@
 #define ui_frame native_frame
 #define ui_corners native_corners
 #define ui_image native_image
+#define ui_picture native_picture
 #define ui_pixels native_pixels
 #include "../../src/runtime/ereaderos-ui.c"
 #undef ui_fill
@@ -24,6 +25,7 @@
 #undef ui_frame
 #undef ui_corners
 #undef ui_image
+#undef ui_picture
 #undef ui_pixels
 
 #define STBTT_STATIC
@@ -199,6 +201,14 @@ void ui_image(struct ui_box b, const uint8_t *src, int width, int height)
     }
     for (int y = c.y0; y < c.y1 && c.x1 > c.x0; ++y)
         memcpy(frame + y * page_w + c.x0, kept[at].made + (y - e.y0) * w + c.x0 - e.x0, (size_t)(c.x1 - c.x0));
+}
+
+void ui_picture(struct ui_box b, const uint8_t *src, int width, int height)
+{
+    ui_image(b, src, width, height);
+    if (!base.is_nightmode) return;
+    struct edges c = inside(edges(b));
+    for (int y = c.y0; y < c.y1; ++y) for (int x = c.x0; x < c.x1; ++x) frame[y * page_w + x] ^= 0xff;
 }
 
 /* ---- text ---- */
