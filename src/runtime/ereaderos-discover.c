@@ -434,7 +434,7 @@ static void gutenberg(char *page, int, char *out, size_t size)
         size_t span = next ? (size_t)(next - p) : strlen(p); /* this book's own entry */
         unsigned formats = (memmem(p, span, "\"application/epub+zip\"", 22) ? 1u << EREADEROS_EPUB : 0)
             | (memmem(p, span, "\"application/x-mobipocket-ebook\"", 32) ? 1u << EREADEROS_AZW3 | 1u << EREADEROS_MOBI : 0)
-            | (memmem(p, span, "\"application/pdf\"", 17) ? 1u << EREADEROS_PDF : 0) | (memmem(p, span, "\"text/plain", 11) ? 1u << EREADEROS_TEXT : 0);
+            | (memmem(p, span, "\"application/pdf\"", 17) ? 1u << EREADEROS_PDF : 0);
         if (number > 0 && text && formats && !(c && (!next || c < next) && !strncmp(c + 12, "true", 4))) line(out, size, &used, id, title, author, formats, jpg);
         p = next ? next : p + 6;
         if (!next) break;
@@ -640,9 +640,7 @@ static bool whole_pdf(const char *path)
 }
 static bool whole(const char *path, int format)
 {
-    struct stat st;
-    return format == EREADEROS_AZW3 || format == EREADEROS_MOBI ? whole_mobi(path) : format == EREADEROS_PDF ? whole_pdf(path)
-         : format == EREADEROS_TEXT ? !stat(path, &st) && st.st_size > 0 : whole_epub(path);
+    return format == EREADEROS_AZW3 || format == EREADEROS_MOBI ? whole_mobi(path) : format == EREADEROS_PDF ? whole_pdf(path) : whole_epub(path);
 }
 
 /* A Lua string as KOReader reads it. */
@@ -738,11 +736,11 @@ static int get(const char *id, const char *title, const char *author, int format
     int gutenberg_id = !strncmp(id, "pg:", 3) ? atoi(id + 3) : 0;
     /* Gutenberg's mirror keeps what it makes under cache/epub/N/, and a PDF, which a volunteer made, where
      * the book itself lives: a folder for each digit but the last, then N (13309 is 1/3/3/0/13309). */
-    static const char *const mirror[] = { "pg%d-images-3.epub", "pg%d-images-kf8.mobi", "pg%d-images.mobi", "%d-pdf.pdf", "pg%d.txt" },
-        *const own[] = { "ebooks/%d.epub3.images", "ebooks/%d.kf8.images", "ebooks/%d.kindle.images", "files/%d/%d-pdf.pdf", "ebooks/%d.txt.utf-8" };
-    /* Where to ask, in order; each try that fails moves to the next. A text or a PDF lives in the collection
-     * itself, which the fast mirrors keep (xmission: Moby Dick's text 1.2 MB in 2.1 s, a 606 KB PDF in 1.9 s
-     * against 28.6 s from pglaf); what Gutenberg makes (EPUB, AZW3, MOBI) only pglaf keeps. */
+    static const char *const mirror[] = { "pg%d-images-3.epub", "pg%d-images-kf8.mobi", "pg%d-images.mobi", "%d-pdf.pdf" },
+        *const own[] = { "ebooks/%d.epub3.images", "ebooks/%d.kf8.images", "ebooks/%d.kindle.images", "files/%d/%d-pdf.pdf" };
+    /* Where to ask, in order; each try that fails moves to the next. A PDF lives in the collection itself,
+     * which the fast mirrors keep (xmission: a 606 KB PDF in 1.9 s against 28.6 s from pglaf); what
+     * Gutenberg makes (EPUB, AZW3, MOBI) only pglaf keeps. */
     char urls[3][600];
     int count = 1;
     if (gutenberg_id) {
@@ -750,7 +748,6 @@ static int get(const char *id, const char *title, const char *author, int format
         int n = snprintf(digits, sizeof digits, "%d", gutenberg_id), at = n == 1 ? snprintf(tree, sizeof tree, "0/") : 0;
         for (int d = 0; d + 1 < n; ++d) at += snprintf(tree + at, sizeof tree - (size_t)at, "%c/", digits[d]);
         count = 0;
-        if (format == EREADEROS_TEXT) snprintf(urls[count++], 600, "https://mirrors.xmission.com/gutenberg/%s%d/%d-0.txt", tree, gutenberg_id, gutenberg_id);
         if (format == EREADEROS_PDF) snprintf(urls[count++], 600, "https://mirrors.xmission.com/gutenberg/%s%d/%d-pdf.pdf", tree, gutenberg_id, gutenberg_id);
         if (format == EREADEROS_PDF) snprintf(urls[count++], 600, "https://gutenberg.pglaf.org/%s%d/%d-pdf.pdf", tree, gutenberg_id, gutenberg_id);
         else {
