@@ -631,6 +631,8 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     (void)ereaderos_write_file(backlight, light);
     restore_display();
     if (d.wifi) wifi_power(true);
+    if (ereaderos_pin_set()) /* the PIN before anything: Home asks for it, the page under stays unseen */
+        (void)ereaderos_write_file(EREADEROS_LOCKED ".new", "1"), (void)rename(EREADEROS_LOCKED ".new", EREADEROS_LOCKED);
     if (ereaderos_sleep_screen(false) < 0) log_line("ereaderosd: screen restore failed");
     hold_ui(false);
     long after = rtc_seconds();

@@ -98,7 +98,7 @@ enum order : uint8_t { BY_RECENT, BY_TITLE, BY_AUTHOR };
 enum page_id : uint8_t { TOP, SLEEP, TIME, ABOUT, ADVANCED, STATUS_PAGE, DISPLAY_PAGE, WIFI_PAGE, LOCALSEND_PAGE, JOIN_PAGE, UPDATE_PAGE, PERSONAL_PAGE, SOURCES_PAGE, DICT_PAGE, CHOICE_PAGE };
 enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_FORGET, ASK_RECEIVE, ASK_KINDLE, ASK_COLLECTION, ASK_RESTORE, ASK_RESET, ASK_ERASE, ASK_DICT };
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
-enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER, PICK_ORDER, PICK_ZONE, SETUP };
+enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER, PICK_ORDER, PICK_ZONE, SETUP, PIN_PAD };
 struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank, done_year; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
 struct app { char id[64], name[48], comment[80], exec[192], mime[512], logo[128]; bool terminal, warm; }; /* logo: its own, made gray */
 
@@ -1975,9 +1975,9 @@ enum act : uint8_t {
     WIFI_OPEN, LOCALSEND_OPEN, SOURCES_OPEN, DICT_OPEN, UPDATE_OPEN, HOME_BLOCKS, PERSONAL_OPEN, LINE_OPEN, ZONE,
     TEXT_SIZE, NIGHT_MODE, SLEEP_STEP, SLEEP_SCREEN, SLEEP_STYLE, BOOK_SPOT, LIBRARY_VIEW, /* choices among names */
     PICK, NIGHT_FROM, NIGHT_TO, /* a name picked; then steps, one back or on */
-    NETWORK, WIFI_SCAN, SLEEP_NOW_ACT, TERMINAL, REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, RESET_ORDER,
+    NETWORK, WIFI_SCAN, SLEEP_NOW_ACT, PIN_CHANGE, TERMINAL, REFRESH, RESTART, POWER_OFF, KINDLE_SOFTWARE, UPDATE_CHECK, UPDATE_INSTALL, UPDATE_FILE, RESET_ORDER,
     BACKUP, RESTORE, RESET_SETTINGS, ERASE_ALL, DICT_GET, /* commands */
-    WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, SOURCE_STANDARD, SOURCE_GUTENBERG, /* switches, from Wi-Fi's on */
+    WIFI_SWITCH, RECEIVE_SWITCH, CONTRAST, CLOCK_24, COVER_SWITCH, SHOW_DATE, SHOW_PERCENT, SOURCE_STANDARD, SOURCE_GUTENBERG, PIN_SWITCH, /* switches, from Wi-Fi's on */
 };
 struct entry { const char *name, *icon; enum act act; uint8_t arg; char value[48]; };
 /* Each row has one role, seen at a glance: a page or a choice ends in a chevron, a step has its arrows,
@@ -2190,6 +2190,8 @@ static size_t settings_entries(struct entry e[18])
         if (setting("sleep_cover", 1) == 1) ROW_OF("Cover style", SLEEP_STYLE, "%s", choice_name(SLEEP_STYLE));
         if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
         ROW_OF("Magnetic cover", COVER_SWITCH, "%s", setting("cover", 1) ? "On" : "Off");
+        ROW_OF("PIN at wake", PIN_SWITCH, "%s", ereaderos_pin_set() ? "On" : "Off");
+        if (ereaderos_pin_set()) ROW_OF("Change PIN", PIN_CHANGE);
         ROW_OF("Sleep now", SLEEP_NOW_ACT);
         break;
     case WIFI_PAGE:
@@ -2603,9 +2605,53 @@ static void draw_setup(void)
         }
     }
 }
+/* ---- The PIN: asked at a wake and at a start while it is set; chosen, changed and turned off in Sleep.
+ * Wrong five times, it waits, longer each time. One pad for all of it. ---- */
+enum pin_ask : uint8_t { PIN_UNLOCK, PIN_NEW, PIN_AGAIN, PIN_OFF, PIN_OLD };
+static struct { enum pin_ask ask; char typed[9], first[9], note[64]; int wrong; time_t wait_until; char resume[4096]; } pin;
+static void pin_open(enum pin_ask ask) { panel = PIN_PAD, pin.ask = ask, *pin.typed = *pin.note = '\0'; }
+static void lock_now(const char *resume) /* the PIN first; a book being read comes back after it */
+{
+    if (!ereaderos_pin_set()) { (void)unlink(EREADEROS_LOCKED); return; }
+    pin_open(PIN_UNLOCK), dialog = NO_DIALOG, sheet = false, details = -1, searching = false;
+    snprintf(pin.resume, sizeof pin.resume, "%s", resume ? resume : "");
+}
+static struct ui_box pin_key(int k) /* 1 to 9, then OK, 0 and erase */
+{
+    int w = 240, h = 150, x0 = (UI_W - 3 * w - 2 * 40) / 2, y0 = 560;
+    return (struct ui_box){ x0 + k % 3 * (w + 40), y0 + k / 3 * (h + 32), w, h };
+}
+static void draw_pin(void)
+{
+    static const char *const asks[] = { "Enter your PIN", "Choose a PIN", "Enter it again", "Enter your PIN", "Enter your PIN" };
+    draw_title(pin.ask == PIN_UNLOCK ? "Locked" : "PIN", pin.ask == PIN_UNLOCK ? "" : "Sleep", nullptr);
+    if (pin.ask == PIN_UNLOCK) ui_text((struct ui_box){ 0, BAR + HEAD + 40, UI_W, 120 }, UI_LOCK, sz.large, UI_ICON, UI_CENTER, 0x33, 1);
+    ui_text((struct ui_box){ M, BAR + HEAD + 180, UI_W - 2 * M, 72 }, asks[pin.ask], sz.title, UI_BOLD, UI_CENTER, 0, 1);
+    int n = (int)strlen(pin.typed), dots = n > 4 ? n : 4;
+    for (int i = 0; i < dots; ++i) { /* a ring for each place, filled as it is typed */
+        struct ui_box d = { UI_W / 2 - dots * 36 + i * 72 + 12, BAR + HEAD + 300, 48, 48 };
+        if (i < n) ui_round(d, 24, 0); else ui_frame(d, 3, 24, 0x77);
+    }
+    time_t now = time(nullptr);
+    char note[64];
+    if (pin.wait_until > now) snprintf(note, sizeof note, "Try again in %lld s", (long long)(pin.wait_until - now));
+    else snprintf(note, sizeof note, "%s", *pin.note ? pin.note : pin.ask == PIN_NEW ? "4 to 8 digits" : "");
+    ui_text((struct ui_box){ M, BAR + HEAD + 380, UI_W - 2 * M, 56 }, note, sz.caption, UI_REGULAR, UI_CENTER, 0x33, 1);
+    static const char *const labels[] = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "OK", "0", UI_ERASE };
+    for (int k = 0; k < 12; ++k) {
+        struct ui_box b = pin_key(k);
+        ui_frame(b, 2, b.h / 2, 0xaa);
+        ui_text(b, labels[k], k == 11 ? sz.icon : sz.headline, k == 11 ? UI_ICON : k == 9 ? UI_BOLD : UI_REGULAR, UI_CENTER, 0, 1);
+    }
+    if (pin.ask == PIN_UNLOCK)
+        ui_text((struct ui_box){ M, pin_key(11).y + pin_key(11).h + 40, UI_W - 2 * M, 80 }, "Forgot it? Over USB, delete the pin line in ereaderos/config.",
+                sz.caption, UI_REGULAR, UI_CENTER, 0x55, 2);
+}
+
 static void draw_discover(void);
 static void draw_panel(void)
 {
+    if (panel == PIN_PAD) { draw_pin(); return; }
     if (panel == DISCOVER) { draw_discover(); return; }
     if (panel == PICK_ZONE) { draw_zone(); return; }
     if (panel == SETUP) { draw_setup(); return; }
@@ -3654,6 +3700,7 @@ static void discover_progress(void)
 static void close_panel(void)
 {
     if (panel == SETUP) { if (setup_step) --setup_step; return; } /* the first start is left only by its last page */
+    if (panel == PIN_PAD && pin.ask == PIN_UNLOCK) return; /* locked: no way round the PIN */
     if (panel == PICK_ZONE && zone_region >= 0) { zone_region = -1, panel_page = 0; return; }
     if (panel == PICK_ZONE && setup_on) { panel = SETUP; return; }
     if (panel == NAME_COLLECTION) panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF;
@@ -3706,11 +3753,60 @@ static void on_setup(struct ui_touch t)
     if (setup_step == 1 && press(t, setup_row())) { panel = NO_PANEL, tab = SETTINGS, settings_page = WIFI_PAGE; draw(BELOW); }
 }
 
+static void pin_done(void) /* right: the page it was asked for */
+{
+    if (pin.ask == PIN_UNLOCK) {
+        (void)unlink(EREADEROS_LOCKED);
+        panel = setup_on ? SETUP : NO_PANEL, pin.wrong = 0;
+        if (*pin.resume) { char path[4096]; snprintf(path, sizeof path, "%s", pin.resume); *pin.resume = '\0'; load(); open_path(path, format_of(path), nullptr); return; }
+        draw(SCREEN);
+        return;
+    }
+    if (pin.ask == PIN_OFF) { (void)ereaderos_config_set("pin", ""), panel = NO_PANEL; draw(BELOW); return; }
+    pin_open(PIN_NEW); /* the old one was right: a new one */
+    draw(BELOW);
+}
+static void on_pin(struct ui_touch t)
+{
+    if (pin.ask != PIN_UNLOCK && press_back(t)) { panel = NO_PANEL; draw(BELOW); return; }
+    for (int k = 0; k < 12; ++k) {
+        if (!press(t, pin_key(k))) continue;
+        if (pin.wait_until > time(nullptr)) { draw(BELOW); return; } /* the wait says how long */
+        size_t n = strlen(pin.typed);
+        *pin.note = '\0';
+        if (k == 11) { if (n) pin.typed[n - 1] = '\0'; }
+        else if (k != 9) { if (n < 8) pin.typed[n] = (char)(k == 10 ? '0' : '1' + k), pin.typed[n + 1] = '\0'; }
+        else if (n < 4) snprintf(pin.note, sizeof pin.note, "4 to 8 digits");
+        else if (pin.ask == PIN_NEW) { snprintf(pin.first, sizeof pin.first, "%s", pin.typed); pin_open(PIN_AGAIN); }
+        else if (pin.ask == PIN_AGAIN) {
+            if (strcmp(pin.first, pin.typed)) { pin_open(PIN_NEW); snprintf(pin.note, sizeof pin.note, "They differ. Choose it again."); }
+            else { /* kept as a salted hash, never its digits */
+                char salt[17], kept[64];
+                unsigned long long random = (unsigned long long)time(nullptr);
+                int noise = open("/dev/urandom", O_RDONLY | O_CLOEXEC); /* the kernel's randomness; the clock only if it had none */
+                if (noise >= 0) (void)!read(noise, &random, sizeof random), close(noise);
+                snprintf(salt, sizeof salt, "%016llx", random);
+                snprintf(kept, sizeof kept, "%s:%016llx", salt, ereaderos_pin_hash(salt, pin.typed));
+                (void)ereaderos_config_set("pin", kept), panel = NO_PANEL;
+            }
+        }
+        else if (ereaderos_pin_right(pin.typed)) { memset(pin.typed, 0, sizeof pin.typed); pin_done(); return; }
+        else {
+            *pin.typed = '\0';
+            snprintf(pin.note, sizeof pin.note, "Wrong PIN");
+            if (++pin.wrong >= 5) pin.wait_until = time(nullptr) + (30 << (pin.wrong - 5 < 5 ? pin.wrong - 5 : 5)); /* 30 s, doubling to 16 min */
+        }
+        draw(BELOW);
+        return;
+    }
+}
+
 static void on_panel(struct ui_touch t)
 {
     if (panel == DISCOVER) { on_discover(t); return; }
     if (panel == PICK_ZONE) { on_zone(t); return; }
     if (panel == SETUP) { on_setup(t); return; }
+    if (panel == PIN_PAD) { on_pin(t); return; }
     if (panel == NAME_COLLECTION) {
         if (press_back(t)) { close_panel(); draw(BELOW); return; }
         int k = key_hit(t, new_name, sizeof new_name);
@@ -4070,6 +4166,8 @@ static void on_settings(struct ui_touch t)
             break;
         case SHOW_DATE: flip("show_date", 1); draw(SCREEN); return;
         case SHOW_PERCENT: flip("show_percent", 1); draw(SCREEN); return;
+        case PIN_SWITCH: pin_open(ereaderos_pin_set() ? PIN_OFF : PIN_NEW); draw(BELOW); return;
+        case PIN_CHANGE: pin_open(PIN_OLD); draw(BELOW); return;
         case SOURCE_STANDARD: case SOURCE_GUTENBERG: /* Discover starts again from what is on */
             flip(e[i].act == SOURCE_STANDARD ? "discover_standard" : "discover_gutenberg", 1);
             discover_stop(), discover.n = 0, discover.about = SIZE_MAX, discover.telling = false;
@@ -4445,6 +4543,7 @@ static void grab_input(void)
 
 static void on_touch(struct ui_touch t)
 {
+    if (panel == PIN_PAD && pin.ask == PIN_UNLOCK) { if (t.gesture == UI_TAP) on_pin(t); return; } /* locked: only the pad */
     /* A question that waited behind another is asked before anything else is done: this touch was meant for the page before it. */
     if (receive_waiting && !dialog && t.gesture != UI_KEYUP) { receive_waiting = false; read_receive(); if (dialog == ASK_RECEIVE) { draw(BELOW); return; } }
     if (t.gesture == UI_KEYUP) { key_lifted(); return; }
@@ -4710,6 +4809,7 @@ int ereaderos_home_main(int, char **)
     ereaderos_warm_end(); /* one a shell before this one left */
     discover_init();
     setup_check();
+    if (ereaderos_pin_set()) (void)ereaderos_write_file(EREADEROS_LOCKED, "1"); /* a start asks for the PIN too */
     /* Books that arrive (LocalSend, a copy in Terminal) show up at once. */
     library_watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     (void)inotify_add_watch(library_watch, LIBRARY, IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE | IN_CLOSE_WRITE);
@@ -4737,6 +4837,7 @@ int ereaderos_home_main(int, char **)
         record_session(); /* the app's time, once Home is in sight */
         launching = sheet = searching = false;
         panel = setup_on ? SETUP : NO_PANEL; /* the first start stays until it is done, an app opened in it or not */
+        if (!access(EREADEROS_LOCKED, F_OK)) lock_now(left); /* left for the PIN: the book it was reading comes back after */
         if (ereaderos_read_file(EREADEROS_RECOVERED, recovered, sizeof recovered) < 0) *recovered = '\0';
         dialog = NO_DIALOG;
         details = -1;
@@ -4796,6 +4897,7 @@ int ereaderos_home_main(int, char **)
                     for (char *e = events; e < events + got; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len) {
                         const struct inotify_event *ev = (const struct inotify_event *)e;
                         if (ev->len && !strcmp(ev->name, "localsend-ask")) asking = !(ev->mask & IN_DELETE);
+                        if (ev->len && !strcmp(ev->name, "locked") && !(ev->mask & IN_DELETE) && panel != PIN_PAD) lock_now(nullptr), update_quietly();
                         if (ev->len && !strcmp(ev->name, "record")) ui_record(ev->mask & IN_DELETE ? nullptr : EREADEROS_RUN "/record");
                         if (ev->len && !strcmp(ev->name, "saved") && !(ev->mask & IN_DELETE)) saved = true;
                         if (ev->len && !strcmp(ev->name, "state")) discover.getting != SIZE_MAX ? discover_progress() : discover_found();
@@ -5042,6 +5144,11 @@ int ereaderos_sleep_screen(bool show)
         }
         draw_note(cover ? 968 : 480, cover ? 160 : 288, UI_ASLEEP, "Sleeping", "Press power to wake");
     shown:;
+    } else if (!access(EREADEROS_LOCKED, F_OK)) { /* locked: nothing of what was on screen until the PIN */
+        ui_fill(SCREEN, 255);
+        draw_note(480, 288, UI_LOCK, "Locked", "Enter your PIN");
+        free(saved);
+        saved = nullptr;
     } else {
         memcpy(pixels, saved, bytes);
         free(saved);
