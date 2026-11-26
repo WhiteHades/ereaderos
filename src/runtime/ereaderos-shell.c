@@ -478,6 +478,54 @@ static bool matches(struct item *it)
 
 /* The view: one pass to filter, then a sort of what remains. The Files tab
  * keeps every entry of its folder, by name. */
+/* Collections hold collections by name: "Fantasy/Tolkien" is Tolkien inside Fantasy, and KOReader keeps both
+ * as ordinary collections. The picker shows one level at a time; a shelf of a collection holds its own
+ * collections' books too. */
+static char coll_scope[128]; /* the collection whose collections the picker shows; "" the top */
+static size_t coll_find(const char *key, size_t length)
+{
+    size_t c = 0;
+    while (c < collections_count() && (strlen(collections_key(c)) != length || strncmp(collections_key(c), key, length))) ++c;
+    return c;
+}
+/* The collection a collection sits in, as a length of its key; 0 at the top (or when that one is gone). */
+static size_t coll_parent(const char *key)
+{
+    const char *slash = strrchr(key, '/');
+    return slash && coll_find(key, (size_t)(slash - key)) < collections_count() ? (size_t)(slash - key) : 0;
+}
+static bool coll_holds(size_t c, size_t inner) /* inner is c, or inside it at any depth */
+{
+    size_t n = strlen(collections_key(c));
+    return inner == c || (!strncmp(collections_key(inner), collections_key(c), n) && collections_key(inner)[n] == '/');
+}
+static bool coll_nested(size_t c)
+{
+    for (size_t i = 0; i < collections_count(); ++i) if (i != c && coll_holds(c, i)) return true;
+    return false;
+}
+/* The picker's rows at this level: the scope itself first when inside one ("All in Fantasy"), then its collections. */
+static size_t coll_rows(size_t out[], size_t most)
+{
+    size_t n = 0, scope = strlen(coll_scope);
+    if (scope && n < most) out[n++] = coll_find(coll_scope, scope);
+    for (size_t c = 0; c < collections_count() && n < most; ++c)
+        if (coll_parent(collections_key(c)) == scope && (!scope || !strncmp(collections_key(c), coll_scope, scope))) out[n++] = c;
+    return n;
+}
+/* A collection's name as its level shows it: the last part. */
+static const char *coll_leaf(size_t c)
+{
+    const char *name = collections_name(c), *slash = strrchr(name, '/');
+    return slash ? slash + 1 : name;
+}
+
+static bool in_shelf_collection(size_t c, const char *book)
+{
+    for (size_t i = 0; i < collections_count(); ++i) if (coll_holds(c, i) && collections_has(i, book)) return true;
+    return false;
+}
+
 static void refine(void)
 {
     size_t c = 0;
@@ -489,7 +537,7 @@ static void refine(void)
         struct item *it = &list.items[i];
         bool keep_it = tab == FILES || shelf == ALL || (shelf == READING && opened(it) && !it->finished) ||
                        (shelf == NEW && !opened(it) && !it->finished) || (shelf == FINISHED && it->finished) ||
-                       (shelf == NOTED && it->notes) || (shelf == COLLECTION && collections_has(c, at(it->path)));
+                       (shelf == NOTED && it->notes) || (shelf == COLLECTION && in_shelf_collection(c, at(it->path)));
         if (keep_it && (!searching || !word_count || matches(it))) list.view[list.shown++] = i;
     }
     enum order saved = order;
@@ -2673,7 +2721,7 @@ static void draw_panel(void)
         draw_title("New collection", details >= 0 ? "Collections" : "Show", nullptr);
         struct ui_box field = FIELD;
         ui_round(field, RADIUS, 0xee), typed_bottom = field.y + field.h;
-        ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *new_name ? new_name : "Collection name", sz.body, UI_REGULAR, UI_LEFT, *new_name ? 0 : 0x77, 1);
+        ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *new_name ? new_name : details < 0 && !*coll_scope ? "Name, or fiction/sea stories to nest it" : "Collection name", sz.body, UI_REGULAR, UI_LEFT, *new_name ? 0 : 0x77, 1);
         if (*panel_note) ui_text((struct ui_box){ M, field.y + field.h + 16, UI_W - 2 * M, 56 }, panel_note, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1), typed_bottom += 72;
         draw_keys("Create");
         return;
@@ -2719,21 +2767,34 @@ static void draw_panel(void)
         }
         return;
     }
-    size_t fixed = panel == PICK_SHELF ? COLLECTION : 0, n = fixed + collections_count() + 1;
-    draw_title(panel == PICK_SHELF ? "Show" : "Collections", panel == PICK_SHELF ? "Library" : "Book", nullptr);
+    bool shelves = panel == PICK_SHELF;
+    size_t rows[256], fixed = shelves && !*coll_scope ? COLLECTION : 0;
+    size_t listed = shelves ? coll_rows(rows, 256) : collections_count(), n = fixed + listed + 1;
+    for (size_t i = 0; !shelves && i < listed; ++i) rows[i] = i;
+    char inside[160];
+    if (*coll_scope) snprintf(inside, sizeof inside, "All in %s", coll_leaf(rows[0]));
+    draw_title(!shelves ? "Collections" : *coll_scope ? coll_leaf(rows[0]) : "Show", !shelves ? "Book" : *coll_scope ? "Back" : "Library", nullptr);
     size_t shown = panel_rows(n);
     for (size_t k = 0; k < shown && panel_page * shown + k < n; ++k) {
         size_t i = panel_page * shown + k;
         struct ui_box b = panel_row(k);
-        bool collection = i >= fixed && i + 1 < n, shelves = panel == PICK_SHELF, last = i + 1 == n;
+        bool collection = i >= fixed && i + 1 < n, last = i + 1 == n, all = collection && *coll_scope && i == fixed;
+        size_t c = collection ? rows[i - fixed] : 0;
+        bool opens = shelves && collection && !all && coll_nested(c); /* it holds collections: its own page */
         char count[16] = "";
-        if (collection && shelves) snprintf(count, sizeof count, "%zu", collections_size(i - fixed));
-        bool on = shelves ? (collection ? shelf == COLLECTION && !strcmp(shelf_name, collections_key(i - fixed)) : i < fixed && shelf == (enum shelf)i)
-                          : collection && collections_has(i, at(list.items[details].path));
+        if (collection && shelves && !opens && !all) snprintf(count, sizeof count, "%zu", collections_size(c));
+        else if (all) { /* its books and its collections' books, each once */
+            size_t books = 0;
+            for (uint32_t j = 0; j < list.count; ++j) books += in_shelf_collection(c, at(list.items[j].path));
+            snprintf(count, sizeof count, "%zu", books);
+        }
+        bool on = shelves ? (collection ? !opens && shelf == COLLECTION && !strcmp(shelf_name, collections_key(c)) : i < fixed && shelf == (enum shelf)i)
+                          : collection && collections_has(c, at(list.items[details].path));
         /* A mark stands in its own column, so no name runs under it. */
         struct ui_box text = b;
         if (on) text.w -= 72;
-        draw_row(text, nullptr, nullptr, last ? "New collection" : collection ? collections_name(i - fixed) : shelf_names[i], nullptr, shelves ? count : nullptr, last);
+        draw_row(text, nullptr, nullptr, last ? "New collection" : all ? inside : collection ? (shelves ? coll_leaf(c) : collections_name(c)) : shelf_names[i], nullptr,
+                 shelves ? count : nullptr, last || opens);
         if (on) ui_text((struct ui_box){ UI_W - M - 72, b.y, 72, b.h }, UI_CHECK, sz.icon, UI_ICON, UI_RIGHT, 0, 1);
     }
     draw_pages(panel_page, panel_pages(n));
@@ -3791,6 +3852,10 @@ static void close_panel(void)
     if (panel == PICK_ZONE && zone_region >= 0) { zone_region = -1, panel_page = 0; return; }
     if (panel == PICK_ZONE && setup_on) { panel = SETUP; return; }
     if (panel == NAME_COLLECTION) panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF;
+    else if (panel == PICK_SHELF && *coll_scope) { /* up one level */
+        size_t up = coll_parent(coll_scope);
+        coll_scope[up] = '\0', panel_page = 0;
+    }
     else if (panel == DISCOVER && discover.typing && discover.n) discover.typing = false; /* to the books found */
     else {
         if (panel == NOTES && notes_from_home) details = -1, notes_from_home = false;
@@ -3898,7 +3963,9 @@ static void on_panel(struct ui_touch t)
         if (press_back(t)) { close_panel(); draw(BELOW); return; }
         int k = key_hit(t, new_name, sizeof new_name);
         if (k == 2) { /* a name to fix stays, with what is wrong under it */
-            int made = *new_name ? collections_add(new_name, details >= 0 ? at(list.items[details].path) : nullptr) : -3;
+            char full[200];
+            snprintf(full, sizeof full, "%s%s%s", details < 0 && *coll_scope ? coll_scope : "", details < 0 && *coll_scope ? "/" : "", new_name); /* made where the picker stands */
+            int made = *new_name ? collections_add(full, details >= 0 ? at(list.items[details].path) : nullptr) : -3;
             snprintf(panel_note, sizeof panel_note, "%s", made == -3 ? "Type a name first." : made == -2 ? "A collection has this name." : made ? "Could not save." : "");
             if (!made) panel = details >= 0 ? PICK_COLLECTIONS : PICK_SHELF;
             draw(BELOW);
@@ -3936,23 +4003,28 @@ static void on_panel(struct ui_touch t)
             if (press(t, panel_row(i))) { order = (enum order)i, panel = NO_PANEL, page = 0; refine(); draw(BELOW); return; }
         return;
     }
-    size_t fixed = panel == PICK_SHELF ? COLLECTION : 0, n = fixed + collections_count() + 1;
+    bool shelves = panel == PICK_SHELF;
+    size_t rows[256], fixed = shelves && !*coll_scope ? COLLECTION : 0;
+    size_t listed = shelves ? coll_rows(rows, 256) : collections_count(), n = fixed + listed + 1;
+    for (size_t i = 0; !shelves && i < listed; ++i) rows[i] = i;
     if (turn(t, &panel_page, panel_pages(n))) return;
     size_t shown = panel_rows(n);
     for (size_t k = 0; k < shown && panel_page * shown + k < n; ++k) {
         size_t i = panel_page * shown + k;
         struct ui_box b = panel_row(k);
-        bool collection = i >= fixed && i + 1 < n;
+        bool collection = i >= fixed && i + 1 < n, all = collection && *coll_scope && i == fixed;
+        size_t c = collection ? rows[i - fixed] : 0;
         /* KOReader makes Favorites again on every start, so it is never offered for deletion. */
-        if (collection && strcmp(collections_key(i - fixed), "favorites") && hold(t, b)) { asked_collection = i - fixed; dialog = ASK_COLLECTION; draw(BELOW); return; }
+        if (collection && !all && strcmp(collections_key(c), "favorites") && hold(t, b)) { asked_collection = c; dialog = ASK_COLLECTION; draw(BELOW); return; }
         if (!press(t, b)) continue;
         if (i + 1 == n) { panel = NAME_COLLECTION; *new_name = *panel_note = '\0'; key_layer = 1; draw(BELOW); return; }
+        if (shelves && collection && !all && coll_nested(c)) { snprintf(coll_scope, sizeof coll_scope, "%s", collections_key(c)), panel_page = 0; draw(BELOW); return; }
         if (panel == PICK_COLLECTIONS) {
             const char *book = at(list.items[details].path);
-            if (collections_put(collections_key(i), book, !collections_has(i, book))) unsaved();
+            if (collections_put(collections_key(c), book, !collections_has(c, book))) unsaved();
         } else {
-            shelf = collection ? COLLECTION : (enum shelf)i;
-            if (collection) snprintf(shelf_name, sizeof shelf_name, "%s", collections_key(i - fixed));
+            shelf = collection ? COLLECTION : (enum shelf)i, *coll_scope = '\0';
+            if (collection) snprintf(shelf_name, sizeof shelf_name, "%s", collections_key(c));
             panel = NO_PANEL;
             page = 0;
             refine();

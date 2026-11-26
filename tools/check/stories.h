@@ -59,6 +59,13 @@ static size_t stories(void)
             if (strncmp(l, "discover_", 9)) k += (size_t)snprintf(kept_lines + k, sizeof kept_lines - k, "%.*s\n", (int)strcspn(l, "\n"), l);
         disk_put(EREADEROS_CONFIG, kept_lines, k, 0), load();
         go(APPS); tap("Discover"); tap("Popular"); gone("Most read"); see("Adventure"); }
+    STORY("a collection holds collections: its page shows them, a shelf of it holds their books, back goes up") { ++n;
+        const char *book = at(list.items[0].path), *title = at(list.items[0].title);
+        (void)collections_add("Fantasy", nullptr), (void)collections_add("Fantasy/Tolkien", book), load();
+        go(LIBRARY_TAB); tap("All books"); see("Fantasy"); gone("Tolkien"); tap("Fantasy"); see("All in Fantasy"); see("Tolkien");
+        tap("New collection"); key("dwarves"); tap("Create"); see("Dwarves"); see("Tolkien");
+        if (coll_find("Fantasy/Dwarves", 15) == collections_count()) fail("story", "%s: the new one is not inside", story);
+        tap("All in Fantasy"); see(title); tap("Fantasy"); see("All books"); tap("Fantasy"); see("All in Fantasy"); tap("Back"); see("All books"); gone("All in Fantasy"); }
     STORY("each source can be turned off, and discover shows only what is on") { ++n; go(SETTINGS); tap("Discover"); see("Standard Ebooks"); see("Project Gutenberg");
         tap("Project Gutenberg"); tap("Settings"); go(APPS); tap("Discover"); tap("Popular"); gone("Most read"); see("Adventure"); tap("Discover"); tap("Apps");
         go(SETTINGS); tap("Discover"); tap("Standard Ebooks"); tap("Settings"); go(APPS); tap("Discover"); see("Every source is off. Turn one on in Settings, under Discover.");
