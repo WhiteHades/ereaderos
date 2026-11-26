@@ -146,7 +146,7 @@ int collections_put(const char *key, const char *book, bool in) { return changed
 int collections_remove(size_t i) { return changed(change("remove", coll[i].name, nullptr, nullptr)); }
 int collections_add(const char *name, const char *book)
 {
-    for (size_t i = 0; i < colls; ++i) if (!strcasecmp(coll[i].name, name)) return -1;
+    for (size_t i = 0; i < colls; ++i) if (!strcasecmp(coll[i].name, name)) return -2; /* the name is taken */
     if (!strcasecmp(name, "favorites")) name = "favorites";
     if (!*name || changed(change("add", name, nullptr, nullptr))) return -1;
     return book ? collections_put(name, book, true) : 0;

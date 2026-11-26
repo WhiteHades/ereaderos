@@ -38,7 +38,7 @@ static size_t stories(void)
     STORY("find a book by author and title together") { ++n; go(HOME); tap_at(60, 1400); key("stoker drac"); see("Dracula"); gone("Moby Dick"); }
     STORY("a collections file cut short shows none of it") { ++n; static const char cut[] = "return {\n    [\"Poems\"] = {\n        [1] = {\n            [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n        },\n    },\n    [\"Voyages\"] = {\n        [1] = {\n"; disk_put(KO_HOME "/settings/collection.lua", cut, sizeof cut - 1, 0); collections_load(); go(LIBRARY_TAB); tap("All books"); gone("Poems"); gone("Voyages"); }
     STORY("books by one shelf") { ++n; go(LIBRARY_TAB); tap("All books"); tap("New"); gone("The Count of Monte Cristo"); see("Moby Dick"); }
-    STORY("sort books by title") { ++n; go(LIBRARY_TAB); tap("By recent"); see("By title"); }
+    STORY("sort books by title") { ++n; go(LIBRARY_TAB); tap("By recent"); tap("By title"); see("All books"); see("By title"); }
     STORY("a book's page") { ++n; go(LIBRARY_TAB); if (!find("Moby Dick")) swipe(800, 700, 200, 700); struct shown *s = need("Moby Dick"); if (s) hold_at(s->at.x + 40, s->at.y - 150); see("Read in KOReader"); see("Delete book"); tap("Library"); see("All books"); }
     STORY("finish a book and take it back") { ++n; hold_at(200, 480); tap("Mark as finished"); see("Mark as reading"); tap("Mark as reading"); see("Mark as finished"); }
     STORY("make a collection") { ++n; hold_at(200, 480); tap("Collections"); tap("New collection"); key("Classics"); tap("Create"); see("Classics"); }
