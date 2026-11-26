@@ -193,7 +193,34 @@ function M.hold(UIManager)
     if M.held then return end
     M.held = true
     local paint = UIManager._repaint
-    UIManager._repaint = function(self, ...) if not M.away then return paint(self, ...) end end
+    local refreshes = { "refreshFullImp", "refreshPartialImp", "refreshNoMergePartialImp", "refreshFlashPartialImp", "refreshUIImp",
+        "refreshNoMergeUIImp", "refreshFlashUIImp", "refreshFastImp", "refreshA2Imp" }
+    pcall(ffi.cdef, "int memcmp(const void *a, const void *b, size_t n);")
+    UIManager._repaint = function(self, ...)
+        if M.away then return end
+        if not M.quiet then return paint(self, ...) end
+        -- Drawn, so all that drawing works out is there for the next touch, but not refreshed while the panel
+        -- already shows it: the frame in memory before and after the drawing is compared row by row, and the
+        -- rows that differ (a clock that moved on, a stale picture, another book of the same name) are refreshed.
+        M.quiet = false
+        local screen, kept = require("device").screen, {}
+        local bb = screen.bb
+        local bytes = bb and tonumber(bb.stride) * tonumber(bb.h) or 0
+        local before = bytes > 0 and ffi.new("uint8_t[?]", bytes)
+        if before then ffi.copy(before, bb.data, bytes) end
+        for _, name in ipairs(refreshes) do kept[name] = rawget(screen, name) screen[name] = function() end end
+        local ok, result = pcall(paint, self, ...)
+        for _, name in ipairs(refreshes) do rawset(screen, name, kept[name]) end
+        if not ok then error(result, 0) end
+        if not before then self:setDirty(nil, "full") return result end
+        local stride, top, bottom = tonumber(bb.stride), nil, nil
+        for y = 0, tonumber(bb.h) - 1 do
+            if ffi.C.memcmp(before + y * stride, bb.data + y * stride, stride) ~= 0 then top = top or y bottom = y end
+        end
+        if top and screen:getRotationMode() ~= 0 then self:setDirty(nil, "full") -- rows of memory are not rows of the page
+        elseif top then self:setDirty(nil, "partial", require("ui/geometry"):new{ x = 0, y = top, w = screen:getWidth(), h = bottom - top + 1 }) end
+        return result
+    end
 end
 
 -- Opened hidden by the shell (EREADEROS_PREWARM): from the first module that can draw, nothing is drawn.
@@ -313,7 +340,14 @@ function M.resumed()
             if ReaderUI.instance then ReaderUI.instance:switchDocument(want, true) else ReaderUI:showReader(want) end
         else
             UIManager:broadcastEvent(Event:new("ReadingResumed"))
-            if shown ~= reading then UIManager:setDirty("all", "full") end -- the shell showed this very page already
+            if shown ~= reading then UIManager:setDirty("all", "full")
+            elseif not require("device").screen.night_mode then
+                -- The shell showed this very page already, as this reader last drew it: it is drawn again in memory,
+                -- for the taps that need what drawing works out, and refreshed only if it came out different (that
+                -- refresh held the first touch 0.9 s on a PW4). In night mode the panel inverts what the shell
+                -- inverted itself, so then the page is refreshed too.
+                M.quiet = true
+            end
             if reading then M.ready(reading) end
         end
     end)
