@@ -3668,8 +3668,12 @@ static void discover_ended(void)
         return;
     }
     if (!strncmp(discover.state, "done ", 5)) {
-        char path[640];
+        char path[640], from[64], to[700];
         snprintf(path, sizeof path, "%s", discover.state + 5);
+        /* The cover Discover already made is the book's own: it shows at once, with no wait for the reader to make one. */
+        snprintf(from, sizeof from, FOUND "%zu.gray", discover.getting);
+        snprintf(to, sizeof to, "%.*s.sdr", (int)(extension(path) - path - 1), path);
+        if (discover.getting != SIZE_MAX && (!mkdir(to, 0755) || errno == EEXIST)) strcat(to, "/ereaderos-cover-fill.gray"), (void)copy_whole(from, to);
         bool here = panel == DISCOVER && !discover.typing && !sheet && !dialog; /* opened only where it was asked for */
         discover.getting = SIZE_MAX, books_stale = true;
         if (!here) { if (tab == LIBRARY_TAB || tab == HOME) update_quietly(); return; }

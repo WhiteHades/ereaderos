@@ -185,9 +185,32 @@ void ui_picture(struct ui_box b, const uint8_t *src, int width, int height)
         for (uint8_t *p = px + (size_t)y * stride + b.x, *end = p + wide(b); p < end; ++p) *p ^= 0xff;
 }
 
+/* Shrunk by half or more: each pixel averages all of the picture under it, so nothing is skipped and
+ * edges stay smooth. Less than that: bilinear, in fixed point with 8-bit weights. */
+static void ui_image_area(struct ui_box b, const uint8_t *src, int width, int height)
+{
+    float fx = (float)width / (float)b.w, fy = (float)height / (float)b.h;
+    for (int y = 0; y < b.h && b.y + y < clip; ++y) {
+        float y0 = (float)y * fy, y1 = y0 + fy;
+        uint8_t *out = px + (size_t)(b.y + y) * stride + b.x;
+        for (int x = 0; x < wide(b); ++x) {
+            float x0 = (float)x * fx, x1 = x0 + fx, sum = 0, area = 0;
+            for (int sy = (int)y0; sy < height && (float)sy < y1; ++sy) {
+                float wy = fminf(y1, (float)sy + 1) - fmaxf(y0, (float)sy);
+                for (int sx = (int)x0; sx < width && (float)sx < x1; ++sx) {
+                    float wt = wy * (fminf(x1, (float)sx + 1) - fmaxf(x0, (float)sx));
+                    sum += wt * src[(size_t)sy * (size_t)width + (size_t)sx], area += wt;
+                }
+            }
+            out[x] = (uint8_t)lrintf(area > 0 ? sum / area : 255);
+        }
+    }
+}
+
 /* Fixed point with 8-bit weights: every product stays inside 32 bits. */
 void ui_image(struct ui_box b, const uint8_t *src, int width, int height)
 {
+    if (b.w > 0 && b.h > 0 && (width >= 2 * b.w || height >= 2 * b.h)) { ui_image_area(b, src, width, height); return; }
     uint32_t sx = ((uint32_t)(width - 1) << 16) / (uint32_t)(b.w > 1 ? b.w - 1 : 1);
     uint32_t sy = ((uint32_t)(height - 1) << 16) / (uint32_t)(b.h > 1 ? b.h - 1 : 1);
     for (int y = 0; y < b.h && b.y + y < clip; ++y) {

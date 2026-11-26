@@ -16,6 +16,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <fcntl.h>
@@ -230,11 +231,21 @@ static bool gray(const uint8_t *data, size_t size, int width, int height, bool f
     uint8_t *out = malloc((size_t)width * (size_t)height);
     double a = (double)width / w, b = (double)height / h, scale = fill == (a > b) ? a : b;
     int dx = (int)(w * scale - width) / 2, dy = (int)(h * scale - height) / 2;
+    /* Each cover pixel is the average of all the picture under it, the edge pixels by how much of them it
+     * covers: no detail skipped, so no jagged edges or moiré. Outside the picture is the page: white. */
     for (int y = 0; out && y < height; ++y)
         for (int x = 0; x < width; ++x) {
-            double fx = (x + dx) / scale, fy = (y + dy) / scale; /* outside the picture is the page: white */
-            const uint8_t *p = fx < 0 || fy < 0 || fx >= w || fy >= h ? (const uint8_t[]){ 255, 255 } : image + 2 * ((size_t)fy * (size_t)w + (size_t)fx);
-            out[(size_t)y * (size_t)width + (size_t)x] = (uint8_t)((p[0] * p[1] + 255 * (255 - p[1])) / 255);
+            double x0 = (x + dx) / scale, x1 = (x + dx + 1) / scale, y0 = (y + dy) / scale, y1 = (y + dy + 1) / scale, sum = 0, area = 0;
+            if (x1 - x0 < 1) { double c = (x0 + x1) / 2; x0 = c - 0.5, x1 = c + 0.5; } /* larger than the picture: one pixel's worth, blended */
+            if (y1 - y0 < 1) { double c = (y0 + y1) / 2; y0 = c - 0.5, y1 = c + 0.5; }
+            for (int sy = (int)floor(y0); sy < (int)ceil(y1); ++sy)
+                for (int sx = (int)floor(x0); sx < (int)ceil(x1); ++sx) {
+                    double wx = fmin(x1, sx + 1) - fmax(x0, sx), wy = fmin(y1, sy + 1) - fmax(y0, sy);
+                    if (wx <= 0 || wy <= 0) continue;
+                    const uint8_t *p = sx < 0 || sy < 0 || sx >= w || sy >= h ? (const uint8_t[]){ 255, 255 } : image + 2 * ((size_t)sy * (size_t)w + (size_t)sx);
+                    sum += wx * wy * (p[0] * p[1] + 255 * (255 - p[1])) / 255.0, area += wx * wy;
+                }
+            out[(size_t)y * (size_t)width + (size_t)x] = (uint8_t)lrint(area > 0 ? sum / area : 255);
         }
     stbi_image_free(image);
     char temp[300];
@@ -254,7 +265,7 @@ static bool cover(const char *url, const char *path)
     char key[460], version[128];
     long long age = 0;
     size_t size = 0;
-    snprintf(key, sizeof key, "gray %s", url);
+    snprintf(key, sizeof key, "cover %s", url); /* "gray" keys hold covers made by the nearest pixel: never reused */
     char *made = kept(key, &size, &age, version);
     bool ok = made && size == COVER_W * COVER_H && age < FRESH_COVER;
     if (ok) { /* pixels, zeros among them: written by length, whole or not at all */
