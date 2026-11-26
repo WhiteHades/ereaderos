@@ -41,6 +41,7 @@ static in_addr_t usb_address;
 #define ASK EREADEROS_RUN "/localsend-ask"
 #define ANSWER EREADEROS_RUN "/localsend-answer"
 static struct conn *waiting;
+static unsigned question; /* each question's number: an answer counts only for the question it answers */
 static int links[LINKS], link_count;
 
 struct file { char id[96], token[17], name[256]; int64_t size, done; bool saved; };
@@ -341,7 +342,7 @@ static bool from_cable(struct conn *c)
 static void ask(struct conn *c, const char *sender)
 {
     char text[1024], tmp[] = ASK ".new";
-    int n = snprintf(text, sizeof text, "%s\n%d\n", *sender ? sender : "A device", session.count);
+    int n = snprintf(text, sizeof text, "%u\n%s\n%d\n", ++question, *sender ? sender : "A device", session.count);
     for (int i = 0; i < session.count && i < 3 && n < (int)sizeof text; ++i)
         n += snprintf(text + n, sizeof text - (size_t)n, "%s\n", session.files[i].name);
     (void)unlink(ANSWER);
@@ -587,8 +588,10 @@ int ereaderos_localsend_main(int, char **)
                 for (ssize_t got; (got = read(asked, events_buf, sizeof events_buf)) > 0;)
                     for (char *e = events_buf; e < events_buf + got; e += sizeof(struct inotify_event) + ((struct inotify_event *)e)->len)
                         answer |= !strcmp(((struct inotify_event *)e)->name, "localsend-answer");
-                char yes[8] = "";
-                if (answer && waiting && ereaderos_read_file(ANSWER, yes, sizeof yes) > 0) answered(!strncmp(yes, "yes", 3));
+                char said[32] = "", word[4] = "";
+                unsigned to = 0;
+                if (answer && waiting && ereaderos_read_file(ANSWER, said, sizeof said) > 0 && sscanf(said, "%3s %u", word, &to) == 2 && to == question)
+                    answered(!strcmp(word, "yes")); /* an answer to an older question, or none, waits for the timer */
             } else if (tag == CONNS + 4) {
                 uint64_t expired;
                 (void)!read(ask_timer, &expired, sizeof expired);
