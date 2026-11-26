@@ -57,6 +57,8 @@ static size_t stories(void)
         tap("Next"); see("Connect to Wi-Fi"); tap("Next"); see("Add your books"); see("LocalSend"); tap("Start"); see("Continue reading");
         setup_check(); see("Continue reading"); go(SETTINGS); tap("Date and time"); see("Amsterdam"); }
     STORY("free dictionaries are a tap away in settings") { ++n; go(SETTINGS); see("Dictionaries"); tap("Dictionaries"); see("English"); see("108,121 words, 15 MB"); see("English, larger"); }
+    STORY("the reading page counts the year's finished books against a goal that steps either way") { ++n; tap("This week"); see("Finished this year"); see("0 of 12");
+        struct ui_box on = step_on(goal_row()); tap_at(on.x + on.w / 2, on.y + on.h / 2); see("0 of 13"); }
     STORY("a book's page offers the formats its source has, the first picked") { ++n; go(APPS); tap("Discover"); tap("Search"); key("alice"); key_enter();
         tap("Alice's Adventures in Wonderland"); see("EPUB"); see("AZW3"); see("MOBI"); see("Text"); gone("PDF"); tap("MOBI"); see("Add to library"); }
     STORY("a book is on this kindle by its title and author, whoever offers it and however they are written") { ++n;
