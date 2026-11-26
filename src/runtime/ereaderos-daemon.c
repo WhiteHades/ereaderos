@@ -124,17 +124,25 @@ static void memo_rewatch(void)
     memo.n = 0;
     if (!buf) return;
     crc_memo_read(MEMO_DIR, buf);
-    while (memo.n < CRC_MEMO_LINES && crc_memo_next(&at, &seen, &line, &length)) {
+    while (crc_memo_next(&at, &seen, &line, &length)) {
+        /* A line is trusted only while its folder is watched, and only for the bytes the book had once the
+         * watch stood: a folder that cannot be watched whole, or a book changed before, loses its line. */
         char dir[256];
-        snprintf(dir, sizeof dir, "%s", seen.path);
-        char *slash = strrchr(dir, '/');
-        if (!slash || slash == dir) continue;
-        *slash = '\0';
-        int k = 0;
-        while (k < memo.n && strcmp(memo.dir[k], dir)) ++k;
-        if (k < memo.n) continue;
-        int wd = inotify_add_watch(memo.fd, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE);
-        if (wd >= 0 && wd != memo.cache) memo.wd[memo.n] = wd, memcpy(memo.dir[memo.n++], dir, sizeof dir);
+        char *slash = (size_t)snprintf(dir, sizeof dir, "%s", seen.path) < sizeof dir ? strrchr(dir, '/') : nullptr;
+        bool held = slash && slash != dir;
+        if (held) {
+            *slash = '\0';
+            int k = 0;
+            while (k < memo.n && strcmp(memo.dir[k], dir)) ++k;
+            int wd = k < memo.n ? memo.wd[k] : memo.n < CRC_MEMO_LINES ? inotify_add_watch(memo.fd, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_MOVED_FROM | IN_DELETE) : -1;
+            held = wd >= 0 && wd != memo.cache;
+            if (held && k == memo.n) memo.wd[memo.n] = wd, memcpy(memo.dir[memo.n++], dir, sizeof dir);
+        }
+        struct crc_memo now;
+        int fd = held ? open(seen.path, O_RDONLY | O_CLOEXEC) : -1;
+        held = fd >= 0 && crc_memo_identity(fd, seen.path, &now) && (now.boot = seen.boot, now.crc = seen.crc, crc_memo_same(&now, &seen));
+        if (fd >= 0) close(fd);
+        if (!held) crc_memo_forget(MEMO_DIR, seen.path); /* its own write comes back here, with this line gone */
     }
     free(buf);
 }
