@@ -4008,7 +4008,7 @@ static void on_settings(struct ui_touch t)
             return;
         case REFRESH: draw(SCREEN); return;
         case RESTART: dialog = ASK_RESTART; break;
-        case BACKUP: busy(settings_backup() ? "Settings saved in ereaderos/backup" : "Could not save the settings"); draw(BELOW); return;
+        case BACKUP: busy(settings_backup() ? "Settings saved" : "Could not save settings"); draw(BELOW); return;
         case RESTORE: dialog = ASK_RESTORE; break;
         case RESET_SETTINGS: dialog = ASK_RESET; break;
         case ERASE_ALL: dialog = ASK_ERASE; break;

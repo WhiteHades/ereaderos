@@ -794,7 +794,7 @@ static void on_control(void)
             else { (void)!write(client, "ok", 2); close(client); power_down(false, KEEP_ALL); return; }
         }
         else if (!strcmp(request, "settings restore") || !strcmp(request, "settings reset") || !strcmp(request, "erase everything")) {
-            enum owner how = request[0] == 'e' ? ERASE_ALL : request[11] == 'e' ? (request[13] == 's' ? RESTORE_SETTINGS : RESET_SETTINGS) : KEEP_ALL;
+            enum owner how = !strcmp(request, "erase everything") ? ERASE_ALL : !strcmp(request, "settings restore") ? RESTORE_SETTINGS : RESET_SETTINGS;
             struct stat kept;
             if (how == RESTORE_SETTINGS && stat(EREADEROS_KEPT_SETTINGS "/config", &kept)) snprintf(reply, sizeof reply, "failed");
             else { (void)!write(client, "ok", 2); close(client); power_down(false, how); return; }
