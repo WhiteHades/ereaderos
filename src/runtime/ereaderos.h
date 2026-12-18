@@ -135,7 +135,7 @@ bool ereaderos_dark(void);
 /* The device this runs on: its names in /dev and /sys, as data. */
 enum { EREADEROS_LIGHT_MAX = 24 };
 struct ereaderos_device {
-    const char *compatible, *name, *panel, *touch, *touch_irq, *power_key, *cover, *light, *battery, *rtc, *udc;
+    const char *compatible, *name, *panel, *touch, *touch_irq, *power_key, *cover, *light, *battery, *charger, *rtc, *udc;
     const char *wifi_driver, *wifi_host, *wifi_module, *wifi_options;
     short levels[EREADEROS_LIGHT_MAX + 1];
 };
@@ -145,7 +145,7 @@ int ereaderos_light_set(int level);
 int ereaderos_light_show(int level);
 char ereaderos_process(pid_t pid, unsigned long long *since);
 extern void (*ereaderos_warm_tick)(void);
-struct ereaderos_battery { int percent, millivolts; bool charging, draining; };
+struct ereaderos_battery { int percent, millivolts; bool charging, draining, cable; };
 bool ereaderos_battery(struct ereaderos_battery *battery);
 int ereaderos_panel_portrait(int fd);
 
@@ -174,10 +174,10 @@ int ereaderos_request(const char *request, char *reply, size_t size);
 int ereaderos_wpa_open(void);
 ssize_t ereaderos_wpa(const char *command, char *reply, size_t size);
 
-/* ereaderosd only: the current book's sleep screen, then the saved screen on wake. */
-int ereaderos_sleep_screen(bool show);
-/* ereaderosd only: the screen that stays while the Kindle is off. */
-int ereaderos_off_screen(bool empty);
+/* ereaderosd only: the current book's sleep screen, or the charging one over it, then the saved screen on
+ * wake; or the screen that stays while the Kindle is off. */
+enum ereaderos_rest : uint8_t { EREADEROS_REST_AWAKE, EREADEROS_REST_ASLEEP, EREADEROS_REST_CHARGING, EREADEROS_REST_EMPTY, EREADEROS_REST_OFF };
+int ereaderos_sleep_screen(enum ereaderos_rest rest);
 /* ereaderosd only: a short notice over any app; NULL takes it away again. */
 int ereaderos_notice(const char *text);
 
