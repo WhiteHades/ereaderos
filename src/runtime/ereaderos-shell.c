@@ -172,6 +172,7 @@ static void answer_receive(bool yes)
     (void)ereaderos_write_file(RECEIVE_ANSWER, said);
 }
 static bool receive_waiting; /* LocalSend asked while another question was open: it is asked once that one is answered */
+static char receive_resume[4096]; /* the book that stepped aside for the question, opened again once it is answered */
 static int touch_input = -1; /* the touch panel, so a question that appears can let go of a finger already down */
 static char *launch_argv[16], launch_file[4096]; /* the program and the file it opens, for a warm app to take */
 
@@ -3099,6 +3100,17 @@ static void read_receive(void)
     if (touch_input >= 0) ui_input_forget(touch_input); /* a finger already down was aimed at what stood here before: it answers nothing */
 }
 
+/* The book that stepped aside for LocalSend's question opens again once it is answered or withdrawn. */
+static bool resume_after_receive(void)
+{
+    if (!*receive_resume) return false;
+    char path[4096];
+    snprintf(path, sizeof path, "%s", receive_resume);
+    *receive_resume = '\0';
+    page_unseen = true, load(), open_path(path, format_of(path), nullptr);
+    return true;
+}
+
 static void on_dialog(struct ui_touch t)
 {
     char reply[64];
@@ -3107,7 +3119,7 @@ static void on_dialog(struct ui_touch t)
         if (!yes && !press_icon(t, CANCEL)) return;
         answer_receive(yes);
         dialog = NO_DIALOG;
-        draw(BELOW);
+        if (!resume_after_receive()) draw(BELOW);
         return;
     }
     if (press_icon(t, CONFIRM)) {
@@ -4983,6 +4995,7 @@ int ereaderos_home_main(int, char **)
         launching = sheet = searching = false;
         panel = setup_on ? SETUP : NO_PANEL; /* the first start stays until it is done, an app opened in it or not */
         if (!access(EREADEROS_LOCKED, F_OK)) lock_now(left); /* left for the PIN: the book it was reading comes back after */
+        else if (!access(RECEIVE_ASK, F_OK)) snprintf(receive_resume, sizeof receive_resume, "%s", left); /* left for LocalSend's question */
         if (ereaderos_read_file(EREADEROS_RECOVERED, recovered, sizeof recovered) < 0) *recovered = '\0';
         dialog = NO_DIALOG;
         details = -1;
@@ -5060,7 +5073,7 @@ int ereaderos_home_main(int, char **)
                 /* A question being answered keeps its buttons: the same places would otherwise mean Accept. */
                 if (asking == 1 && dialog && dialog != ASK_RECEIVE) receive_waiting = true;
                 else if (asking == 1) { read_receive(); if (dialog == ASK_RECEIVE) update_quietly(); } /* no touch asked: no flash */
-                else if (asking == 0) { receive_waiting = false; if (dialog == ASK_RECEIVE) { dialog = NO_DIALOG; update_quietly(); } }
+                else if (asking == 0) { receive_waiting = false; if (dialog == ASK_RECEIVE) { dialog = NO_DIALOG; if (!resume_after_receive()) update_quietly(); } }
                 continue;
             }
             if (wpa_events >= 0 && p[4].revents) {
