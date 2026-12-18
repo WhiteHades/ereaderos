@@ -5225,19 +5225,6 @@ static void draw_note(int y, int size, const char *icon, const char *title, cons
     ui_text((struct ui_box){ 0, UI_H - 200, UI_W, 72 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 1);
 }
 
-int ereaderos_off_screen(bool empty)
-{
-    apply_settings();
-    int result = ui_open();
-    if (result < 0) return result;
-    ui_fill(SCREEN, 255);
-    if (empty) draw_note(560, 112, UI_BATTERY_0, "Battery empty", "Charge it, then press power to start");
-    else draw_note(480, 208, UI_MASCOT, "Powered off", "Press power to start");
-    result = ui_show(SCREEN, UI_FLASH);
-    ui_close();
-    return result;
-}
-
 /* A notice over whatever app is on screen. It goes away by itself, and the
  * pixels under it return only if the app has not drawn there since. */
 int ereaderos_notice(const char *text)
@@ -5301,16 +5288,25 @@ static void draw_sleeping(const struct item *book)
 /* The sleep screen: the cover of the book being read, one of the owner's
  * pictures, or a plain page with the mark, and how to wake; the saved screen
  * returns on wake. */
-int ereaderos_sleep_screen(bool show)
+int ereaderos_sleep_screen(enum ereaderos_rest rest)
 {
     static uint8_t *saved;
+    bool show = rest != EREADEROS_REST_AWAKE;
     if (!show && !saved) return 0;
     apply_settings();
     int result = ui_open();
     if (result < 0) return result;
     size_t bytes;
     uint8_t *pixels = ui_pixels(&bytes);
-    if (show) {
+    if (rest >= EREADEROS_REST_CHARGING) { /* charging keeps the page from before the sleep; off and empty end */
+        if (rest == EREADEROS_REST_CHARGING && !saved && (saved = malloc(bytes))) memcpy(saved, pixels, bytes);
+        char cell[] = UI_BATTERY_0;
+        cell[2] += 11 * (rest == EREADEROS_REST_CHARGING); /* the empty cell, charging or not */
+        ui_fill(SCREEN, 255);
+        if (rest == EREADEROS_REST_OFF) draw_note(480, 208, UI_MASCOT, "Powered off", "Press power to start");
+        else if (rest == EREADEROS_REST_EMPTY) draw_note(560, 112, cell, "Battery empty", "Charge it, then press power to start");
+        else draw_note(560, 112, cell, "Charging", "It comes back by itself once it has enough charge");
+    } else if (show) {
         free(saved);
         if (!(saved = malloc(bytes))) { ui_close(); return -1; }
         memcpy(saved, pixels, bytes);
