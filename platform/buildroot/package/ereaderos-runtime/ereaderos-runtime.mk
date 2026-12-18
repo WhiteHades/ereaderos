@@ -11,7 +11,7 @@ EREADEROS_RUNTIME_DEPENDENCIES = fbink libopenssl
 
 # The pinned Clang 23 cross compiler, against the external glibc 2.20 SDK.
 EREADEROS_RUNTIME_CLANG = /usr/bin/clang-23
-EREADEROS_RUNTIME_CLANG_SHA256 = 6acc6d2f0fdbae93e4d3b622b7a0d42cd05b036146e14193d9df40d1c0977066
+EREADEROS_RUNTIME_CLANG_SHA256 = ff89ab5fa1c49c203cd4eb4fd61acab7672fd34cd8d33762542c1e1218b4f298
 EREADEROS_RUNTIME_TC_ROOT = $(call qstrip,$(BR2_TOOLCHAIN_EXTERNAL_PATH))
 EREADEROS_RUNTIME_CC = $(EREADEROS_RUNTIME_CLANG) --target=arm-kindlehf-linux-gnueabihf \
 	--sysroot=$(EREADEROS_RUNTIME_TC_ROOT)/arm-kindlehf-linux-gnueabihf/sysroot \
