@@ -100,7 +100,7 @@ enum dialog : uint8_t { NO_DIALOG, ASK_RESTART, ASK_POWER_OFF, ASK_DELETE, ASK_F
 /* Pages that cover a tab: what the Library shows, a book's collections, a new one's name, its notes, and Home's blocks. */
 enum panel : uint8_t { NO_PANEL, PICK_SHELF, PICK_COLLECTIONS, NAME_COLLECTION, NOTES, ARRANGE, LINE_STYLE, DISCOVER, PICK_ORDER, PICK_ZONE, SETUP, PIN_PAD };
 struct item { uint32_t path, title, detail, series, marks[3]; float part; int16_t progress, rank, done_year; uint16_t notes; enum kind kind; uint8_t format, searched; bool finished; int64_t when, added; };
-struct app { char id[64], name[48], comment[80], exec[192], mime[512], logo[128]; bool terminal, warm; }; /* logo: its own, made gray */
+struct app { char id[64], name[48], exec[192], mime[512], logo[128]; bool terminal, warm; }; /* logo: its own, made gray */
 
 /* One list at a time (books or one folder); strings live in one growing arena,
  * and `view` holds the indices the current shelf, order and search show. */
@@ -163,8 +163,7 @@ static struct {
 static char receive_note[160];
 /* After a failed update: the slot that could not start, until the owner moves on. */
 static char recovered[64];
-static bool recovery_details;
-static constexpr struct ui_box GO_HOME = { 236, 1000, 600, 112 }, WHY = { 336, 1136, 400, 96 };
+static constexpr struct ui_box GO_HOME = { 236, 1000, 600, 112 };
 static unsigned receive_question; /* the number of the question shown: the answer names it, so it never reaches a later one */
 static void answer_receive(bool yes)
 {
@@ -640,7 +639,6 @@ static void read_app(const char *path, const char *id)
         char *key = trim(s), *value = trim(eq + 1);
         if (!strcmp(key, "Name")) snprintf(a.name, sizeof a.name, "%s", value);
         else if (!strcmp(key, "Exec")) snprintf(a.exec, sizeof a.exec, "%s", value);
-        else if (!strcmp(key, "Comment")) snprintf(a.comment, sizeof a.comment, "%s", value);
         else if (!strcmp(key, "Icon")) { /* a whole path, or a file beside the entry in the app's own folder */
             const char *slash = *value == '/' ? nullptr : strrchr(path, '/');
             snprintf(icon, sizeof icon, "%.*s%s", slash ? (int)(slash - path + 1) : 0, path, value);
@@ -1595,8 +1593,7 @@ static void draw_library(void)
     }
     if (!list.shown)
         ui_text((struct ui_box){ M, list_top() + 80, UI_W - 2 * M, 160 },
-                searching ? "No books match." : list.count ? "No books on this shelf." :
-                "No books yet. Send one with LocalSend or copy it into the documents folder.",
+                searching ? "No books match." : list.count ? "No books on this shelf." : "No books yet",
                 sz.body, UI_REGULAR, UI_CENTER, 0x55, 3);
     if (searching) draw_keys("Open");
     else draw_pager();
@@ -1884,8 +1881,6 @@ static void draw_home(void)
         draw_title("Home", nullptr, nullptr);
         ui_text((struct ui_box){ 0, 300, UI_W, 232 }, UI_MASCOT, 208, UI_ICON, UI_CENTER, 0x11, 1);
         ui_text((struct ui_box){ M, 520, UI_W - 2 * M, 64 }, "No books yet", sz.headline, UI_BOLD, UI_CENTER, 0, 1);
-        ui_text((struct ui_box){ 136, 600, 800, 100 }, "Send a book with LocalSend, or copy it into the documents folder.",
-                sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
         return;
     }
     home_fill();
@@ -1930,14 +1925,12 @@ static void draw_apps(void)
     if (app_page >= app_pages()) app_page = 0;
     for (size_t k = 0, i = app_page * app_rows(); k < app_rows() && i < app_count; ++k, ++i) {
         struct ui_box r = row((int)k);
-        draw_row(r, *apps[i].logo ? " " : app_icon(&apps[i]), nullptr, apps[i].name, apps[i].comment, nullptr, true); /* a logo takes the mark's place */
+        draw_row(r, *apps[i].logo ? " " : app_icon(&apps[i]), nullptr, apps[i].name, nullptr, nullptr, true); /* a logo takes the mark's place */
         int side = sz.icon * 3 / 4; /* as tall as an icon's drawing, not its whole em */
         if (*apps[i].logo && !draw_logo((struct ui_box){ M - 10 + (64 - side) / 2, r.y + (r.h - side) / 2, side, side }, &apps[i]))
             ui_text((struct ui_box){ M - 10, r.y, 64, r.h }, app_icon(&apps[i]), sz.icon, UI_ICON, UI_CENTER, 0x22, 1);
     }
     if (app_pages() > 1) draw_pages(app_page, app_pages());
-    else ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, "Add an app: copy its folder with a .desktop file into apps",
-                 sz.caption, UI_REGULAR, UI_CENTER, 0x77, 2);
 }
 
 /* A book's page: its cover and facts, then what can be done with it. */
@@ -2128,7 +2121,7 @@ static bool update_read(void)
     unsigned long long bytes = 0;
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : 1, build;
     const char *why = strstr(update.line, ": ");
-    if (code == 3) *update.found = '\0', snprintf(update.note, sizeof update.note, "This is the newest version."); /* an older find is gone */
+    if (code == 3) *update.found = '\0', snprintf(update.note, sizeof update.note, "Up to date"); /* an older find is gone */
     else if (code) snprintf(update.note, sizeof update.note, "%c%s.", why ? (char)(why[2] & ~0x20) : 'F', why ? why + 3 : "ailed");
     else if (update.checking && sscanf(update.line, "%d %31s %llu", &build, update.found, &bytes) == 3)
         snprintf(update.size, sizeof update.size, "%llu MB", (bytes + 999999) / 1000000);
@@ -2251,7 +2244,7 @@ static size_t settings_entries(struct entry e[18])
         ROW_OF("Sleep after", SLEEP_STEP, "%s", text);
         ROW_OF("Sleep screen", SLEEP_SCREEN, "%s", choice_name(SLEEP_SCREEN));
         if (setting("sleep_cover", 1) == 1) ROW_OF("Cover style", SLEEP_STYLE, "%s", choice_name(SLEEP_STYLE));
-        if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "Copy pictures into screensavers", INFO);
+        if (setting("sleep_cover", 1) == 2) ROW_OF(pictures_wait(nullptr) ? "Preparing the pictures…" : "No pictures", INFO);
         ROW_OF("Magnetic cover", COVER_SWITCH, "%s", setting("cover", 1) ? "On" : "Off");
         ROW_OF("PIN at wake", PIN_SWITCH, "%s", ereaderos_pin_set() ? "On" : "Off");
         if (ereaderos_pin_set()) ROW_OF("Change PIN", PIN_CHANGE);
@@ -2292,8 +2285,8 @@ static size_t settings_entries(struct entry e[18])
             else ROW_OF(ereaderos_dictionaries[i].name, DICT_GET, "%s", ereaderos_dictionaries[i].detail);
             e[n - 1].arg = (uint8_t)i;
         }
-        if (!wifi_on() || !*wifi_ssid) ROW_OF("Connect to Wi-Fi to download one", INFO);
-        else if (discover.job >= 0 && dict_coming < 0) ROW_OF("Waiting for Discover to finish", INFO);
+        if (!wifi_on() || !*wifi_ssid) ROW_OF("No Wi-Fi", INFO);
+        else if (discover.job >= 0 && dict_coming < 0) ROW_OF("Waiting for Discover", INFO);
         break;
     case SOURCES_PAGE: /* where Discover finds books, each its own choice */
         ROW_OF("Sources", SECTION);
@@ -2646,25 +2639,18 @@ static void draw_setup(void)
     char value[48];
     if (setup_step == 0) {
         ui_text((struct ui_box){ M, y, UI_W - 2 * M, sz.display * 3 }, "Welcome to ereaderOS", sz.display, UI_BOLD, UI_LEFT, 0, 2);
-        ui_text((struct ui_box){ M, y + 200, UI_W - 2 * M, sz.body * 3 }, "Set the clock to where you are.", sz.body, UI_REGULAR, UI_LEFT, 0x33, 2);
         zone_text(value);
         draw_row(setup_row(), UI_CLOCK, nullptr, "Time zone", city_now() >= 0 ? value : "Choose", nullptr, true);
     } else if (setup_step == 1) {
         ui_text((struct ui_box){ M, y, UI_W - 2 * M, sz.display * 3 }, "Connect to Wi-Fi", sz.display, UI_BOLD, UI_LEFT, 0, 2);
-        ui_text((struct ui_box){ M, y + 200, UI_W - 2 * M, sz.body * 3 }, "For free books in Discover and for updates. You can do this later.", sz.body, UI_REGULAR, UI_LEFT, 0x33, 3);
         draw_row(setup_row(), UI_WIFI, nullptr, "Wi-Fi", !wifi_on() ? "Off" : *wifi_ssid ? wifi_ssid : "Choose", nullptr, true);
     } else {
-        static const char *const ways[][3] = {
-            { UI_RECEIVE, "LocalSend", "From a phone or computer on the same Wi-Fi" },
-            { UI_FOLDER, "USB cable", "Copy books into the documents folder" },
-            { UI_DISCOVER, "Discover", "Free books from Standard Ebooks and Project Gutenberg" },
-        };
+        static const char *const ways[][2] = { { UI_RECEIVE, "LocalSend" }, { UI_FOLDER, "USB cable" }, { UI_DISCOVER, "Discover" } };
         ui_text((struct ui_box){ M, y, UI_W - 2 * M, sz.display * 3 }, "Add your books", sz.display, UI_BOLD, UI_LEFT, 0, 2);
         for (int i = 0; i < 3; ++i) {
             int ry = y + 200 + i * (sz.row + 40);
             ui_text((struct ui_box){ M, ry, 72, sz.row }, ways[i][0], sz.icon, UI_ICON, UI_LEFT, 0, 1);
-            ui_text((struct ui_box){ M + 96, ry + 8, UI_W - 2 * M - 96, sz.body * 3 / 2 }, ways[i][1], sz.body, UI_BOLD, UI_LEFT, 0, 1);
-            ui_text((struct ui_box){ M + 96, ry + 8 + sz.body * 3 / 2, UI_W - 2 * M - 96, sz.caption * 3 }, ways[i][2], sz.caption, UI_REGULAR, UI_LEFT, 0x55, 2);
+            ui_text((struct ui_box){ M + 96, ry, UI_W - 2 * M - 96, sz.row }, ways[i][1], sz.body, UI_BOLD, UI_LEFT, 0, 1);
         }
     }
 }
@@ -2707,9 +2693,6 @@ static void draw_pin(void)
         ui_frame(b, 2, b.h / 2, 0xaa);
         ui_text(b, labels[k], k == 11 ? sz.icon : sz.headline, k == 11 ? UI_ICON : k == 9 ? UI_BOLD : UI_REGULAR, UI_CENTER, 0, 1);
     }
-    if (pin.ask == PIN_UNLOCK)
-        ui_text((struct ui_box){ M, pin_key(11).y + pin_key(11).h + 40, UI_W - 2 * M, 80 }, "Forgot it? Over USB, delete the pin line in ereaderos/config.",
-                sz.caption, UI_REGULAR, UI_CENTER, 0x55, 2);
 }
 
 static void draw_discover(void);
@@ -2809,17 +2792,13 @@ static void draw_dialog(void)
     static const char *const titles[] = { "", "Restart ereaderOS?", "Power off?", "Delete this book?", "Forget this network?",
                                           "Receive books?", "Return to Kindle software?", "Delete this collection?",
                                           "Restore settings?", "Reset settings?", "Erase everything?", "Remove this dictionary?" },
-        *const notes[] = { "", "Your reading position is saved.", "Press the power button to turn it on again.",
-                           "Its notes, highlights and reading position go with it.", "You will need its password to join it again.",
-                           receive_note, "ereaderOS stays installed. Open KUAL to come back.", "Its books stay in the library.",
-                           "The saved settings replace the ones in use, then ereaderOS restarts.",
-                           "Books, notes and reading positions stay. Then ereaderOS restarts.",
-                           "Every book, note, setting and app goes. ereaderOS itself stays.", "It can be downloaded again here." },
         *const verbs[] = { "", "Restart", "Power off", "Delete", "Forget", "Accept", "Return", "Delete", "Restore", "Reset", "Erase", "Remove" };
     ui_round(DIALOG, CARD_RADIUS, 0x88);
     ui_round((struct ui_box){ DIALOG.x + 2, DIALOG.y + 2, DIALOG.w - 4, DIALOG.h - 4 }, CARD_RADIUS - 2, 255);
-    ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 40, DIALOG.w - 80, 64 }, titles[dialog], sz.title, UI_BOLD, UI_CENTER, 0, 1);
-    ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 112, DIALOG.w - 80, 144 }, notes[dialog], sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
+    bool sender = dialog == ASK_RECEIVE; /* who sends what is the one note: the title alone says the rest */
+    ui_text((struct ui_box){ DIALOG.x + 40, sender ? DIALOG.y + 40 : DIALOG.y + (CANCEL.y - DIALOG.y - 64) / 2, DIALOG.w - 80, 64 },
+            titles[dialog], sz.title, UI_BOLD, UI_CENTER, 0, 1);
+    if (sender) ui_text((struct ui_box){ DIALOG.x + 40, DIALOG.y + 112, DIALOG.w - 80, 144 }, receive_note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 2);
     ui_fill((struct ui_box){ DIALOG.x + 2, CANCEL.y, DIALOG.w - 4, 1 }, 0xcc);
     ui_fill((struct ui_box){ CONFIRM.x, CANCEL.y + 24, 1, CANCEL.h - 48 }, 0xcc);
     ui_text(CANCEL, dialog == ASK_RECEIVE ? "Decline" : "Cancel", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
@@ -2833,16 +2812,9 @@ static void draw_recovery(void)
     ui_text((struct ui_box){ 0, 160, UI_W, 80 }, "ereaderOS", sz.headline, UI_REGULAR, UI_CENTER, 0x33, 1);
     ui_text((struct ui_box){ 0, 360, UI_W, 200 }, UI_CHECK, 160, UI_ICON, UI_CENTER, 0x22, 1);
     ui_text((struct ui_box){ M, 620, UI_W - 2 * M, 80 }, "Previous system restored", sz.headline, UI_REGULAR, UI_CENTER, 0, 1);
-    ui_text((struct ui_box){ 136, 720, UI_W - 272, 160 }, "The last update could not start. The previous working version is ready.",
-            sz.body, UI_REGULAR, UI_CENTER, 0x55, 3);
     ui_round(GO_HOME, RADIUS, 0x55);
     ui_round((struct ui_box){ GO_HOME.x + 3, GO_HOME.y + 3, GO_HOME.w - 6, GO_HOME.h - 6 }, RADIUS - 3, 255);
     ui_text(GO_HOME, "Continue to Home", sz.body, UI_REGULAR, UI_CENTER, 0, 1);
-    char why[192];
-    snprintf(why, sizeof why, "Update %s did not run steadily, so the Kindle started the version it ran before. "
-             "Books, notes and settings are unchanged.", recovered);
-    if (recovery_details) ui_text((struct ui_box){ 136, WHY.y + WHY.h, UI_W - 272, 160 }, why, sz.caption, UI_REGULAR, UI_CENTER, 0x55, 4);
-    else ui_text(WHY, "Details", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
 }
 
 /* A page that replaces another flashes, so nothing of the old one stays on the
@@ -3518,8 +3490,6 @@ static void draw_discover(void)
         ui_round(field, RADIUS, 0xee), typed_bottom = field.y + field.h;
         ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *discover.query ? discover.query : "Title or author",
                 sz.body, UI_REGULAR, UI_LEFT, *discover.query ? 0 : 0x77, 1);
-        ui_text((struct ui_box){ M, field.y + field.h + 24, UI_W - 2 * M, 56 }, discover_busy() ? "A book is on its way. Search once it arrives."
-                : "Free books from Standard Ebooks and Project Gutenberg", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
         draw_keys("Search");
         return;
     }
@@ -3611,7 +3581,7 @@ static void draw_discover(void)
             }
         }
         if (discover.getting == a && !strncmp(discover.state, "failed", 6))
-            ui_text(discover_by(), !wifi_on() || !*wifi_ssid ? "Connect to Wi-Fi in Settings to get it." : discover.state + 7,
+            ui_text(discover_by(), !wifi_on() || !*wifi_ssid ? "No Wi-Fi" : discover.state + 7,
                     sz.caption, UI_REGULAR, UI_CENTER, 0x33, 1);
         return;
     }
@@ -3622,9 +3592,9 @@ static void draw_discover(void)
     ui_text((struct ui_box){ M + w + 12 + sz.small * 15 / 100, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
     ui_text(VIEW, grid ? UI_LIST : UI_APPS, sz.icon, UI_ICON, UI_CENTER, 0, 1); /* covers or a list, as in Library */
     int top = BAR + HEAD + CHIPS;
-    bool offline = !wifi_on() || !*wifi_ssid; /* the fix, not only the fault: no network says where to get one */
-    const char *note = !shelves_on() ? "Every source is off. Turn one on in Settings, under Discover." : !strcmp(discover.state, "searching") ? "Looking…" : !strncmp(discover.state, "failed", 6) && discover.getting == SIZE_MAX
-        ? (offline ? "Connect to Wi-Fi in Settings to find free books." : discover.state + 7) : !strncmp(discover.state, "0 found", 7) ? "No books found. Try other words." : nullptr;
+    bool offline = !wifi_on() || !*wifi_ssid;
+    const char *note = !shelves_on() ? "Every source is off" : !strcmp(discover.state, "searching") ? "Looking…" : !strncmp(discover.state, "failed", 6) && discover.getting == SIZE_MAX
+        ? (offline ? "No Wi-Fi" : discover.state + 7) : !strncmp(discover.state, "0 found", 7) ? "No books found" : nullptr;
     if (note) { ui_text((struct ui_box){ M, top + 80, UI_W - 2 * M, 160 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 3); return; }
     size_t first = discover.page * found_rows();
     for (size_t i = first; i < discover.n && i < first + found_rows(); ++i) {
@@ -3662,8 +3632,8 @@ static void draw_discover(void)
     } else {
         const char *gone = strstr(discover.state, " - "); /* a source that did not answer says so, not a shorter list alone */
         char note[96];
-        snprintf(note, sizeof note, "%s%s", gone ? gone + 3 : "Free books from Standard Ebooks and Project Gutenberg", gone ? " did not answer" : "");
-        ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, note, sz.caption, UI_REGULAR, UI_CENTER, 0x77, 1);
+        snprintf(note, sizeof note, "%s did not answer", gone ? gone + 3 : "");
+        if (gone) ui_text((struct ui_box){ M, NAV - FOOT, UI_W - 2 * M, FOOT }, note, sz.caption, UI_REGULAR, UI_CENTER, 0x77, 1);
     }
 }
 
@@ -3935,7 +3905,7 @@ static void on_pin(struct ui_touch t)
         else if (n < 4) snprintf(pin.note, sizeof pin.note, "4 to 8 digits");
         else if (pin.ask == PIN_NEW) { snprintf(pin.first, sizeof pin.first, "%s", pin.typed); pin_open(PIN_AGAIN); }
         else if (pin.ask == PIN_AGAIN) {
-            if (strcmp(pin.first, pin.typed)) { pin_open(PIN_NEW); snprintf(pin.note, sizeof pin.note, "They differ. Choose it again."); }
+            if (strcmp(pin.first, pin.typed)) { pin_open(PIN_NEW); snprintf(pin.note, sizeof pin.note, "They differ"); }
             else { /* kept as a salted hash, never its digits */
                 char salt[17], kept[64];
                 unsigned long long random = (unsigned long long)time(nullptr);
@@ -4718,7 +4688,6 @@ static void on_touch(struct ui_touch t)
     if (on_drag(t)) return;
     if (*recovered) {
         if (press(t, GO_HOME)) { (void)unlink(EREADEROS_RECOVERED); *recovered = '\0'; draw(SCREEN); }
-        else if (!recovery_details && press(t, WHY)) { recovery_details = true; draw(BELOW); }
         return;
     }
     if (dialog) { on_dialog(t); return; }
@@ -5215,14 +5184,13 @@ int ereaderos_home_main(int, char **)
     }
 }
 
-/* An icon of the given size over a title, and how to go on at the foot. */
-static void draw_note(int y, int size, const char *icon, const char *title, const char *note)
+/* An icon of the given size over a title. */
+static void draw_note(int y, int size, const char *icon, const char *title)
 {
     bool mark = !strcmp(icon, UI_MASCOT) || !strcmp(icon, UI_ASLEEP);
     int gap = mark ? 0 : 8; /* the sleeper is an icon, with an icon's margin */
     ui_text((struct ui_box){ 0, y, UI_W, size + 24 }, icon, size, UI_ICON, UI_CENTER, mark ? 0x11 : 0x33, 1);
     ui_text((struct ui_box){ 0, y + size + gap, UI_W, 72 }, title, sz.title, UI_REGULAR, UI_CENTER, 0x22, 1);
-    ui_text((struct ui_box){ 0, UI_H - 200, UI_W, 72 }, note, sz.body, UI_REGULAR, UI_CENTER, 0x55, 1);
 }
 
 /* A notice over whatever app is on screen. It goes away by itself, and the
@@ -5303,9 +5271,9 @@ int ereaderos_sleep_screen(enum ereaderos_rest rest)
         char cell[] = UI_BATTERY_0;
         cell[2] += 11 * (rest == EREADEROS_REST_CHARGING); /* the empty cell, charging or not */
         ui_fill(SCREEN, 255);
-        if (rest == EREADEROS_REST_OFF) draw_note(480, 208, UI_MASCOT, "Powered off", "Press power to start");
-        else if (rest == EREADEROS_REST_EMPTY) draw_note(560, 112, cell, "Battery empty", "Charge it, then press power to start");
-        else draw_note(560, 112, cell, "Charging", "It comes back by itself once it has enough charge");
+        if (rest == EREADEROS_REST_OFF) draw_note(480, 208, UI_MASCOT, "Powered off");
+        else if (rest == EREADEROS_REST_EMPTY) draw_note(560, 112, cell, "Battery empty");
+        else draw_note(560, 112, cell, "Charging");
     } else if (show) {
         free(saved);
         if (!(saved = malloc(bytes))) { ui_close(); return -1; }
@@ -5326,11 +5294,11 @@ int ereaderos_sleep_screen(enum ereaderos_rest rest)
             ui_fill((struct ui_box){ c.x - 2, c.y - 2, c.w + 4, c.h + 4 }, 0xcc);
             draw_cover(c, at(list.items[shelves.lead].path), at(list.items[shelves.lead].title));
         }
-        draw_note(cover ? 968 : 480, cover ? 160 : 288, UI_ASLEEP, "Sleeping", "Press power to wake");
+        draw_note(cover ? 968 : 480, cover ? 160 : 288, UI_ASLEEP, "Sleeping");
     shown:;
     } else if (!access(EREADEROS_LOCKED, F_OK)) { /* locked: nothing of what was on screen until the PIN */
         ui_fill(SCREEN, 255);
-        draw_note(480, 288, UI_LOCK, "Locked", "Enter your PIN");
+        draw_note(480, 288, UI_LOCK, "Locked");
         free(saved);
         saved = nullptr;
     } else {
