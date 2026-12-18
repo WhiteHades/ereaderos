@@ -18,6 +18,7 @@ static const struct ereaderos_device devices[] = {
         .compatible = "amzn,imx6sll-rex", .name = "Kindle Paperwhite (10th generation)",
         .panel = "mxc_epdc_fb", .touch = "Goodix", .touch_irq = "gt967", .power_key = "bd71827-power", .cover = "cover",
         .light = "/sys/class/backlight/bl/brightness", .battery = "/sys/class/power_supply/bd71827_bat/",
+        .charger = "/sys/class/power_supply/bd71827_ac/online",
         .rtc = "bd71827", .udc = "ci_hdrc.0", .wifi_driver = "/sys/bus/platform/drivers/sdhci-esdhc-imx/",
         .wifi_host = "2190000.mmc", .wifi_module = "brcmfmac",
         /* The handshake in wpa_supplicant, not the chip: its firmware reports a wrong password as a timeout. */
@@ -77,8 +78,10 @@ bool ereaderos_battery(struct ereaderos_battery *b)
         snprintf(path, sizeof path, "%s%s", ereaderos_device()->battery, files[i]);
         if (ereaderos_read_file(path, text[i], sizeof text[i]) <= 0) return false;
     }
+    char cable[4] = "";
+    (void)ereaderos_read_file(ereaderos_device()->charger, cable, sizeof cable);
     *b = (struct ereaderos_battery){ atoi(text[0]), (int)(atol(text[1]) / 1000),
-                                     !strncmp(text[2], "Charging", 8), !strncmp(text[2], "Discharging", 11) };
+                                     !strncmp(text[2], "Charging", 8), !strncmp(text[2], "Discharging", 11), *cable == '1' };
     return true;
 }
 

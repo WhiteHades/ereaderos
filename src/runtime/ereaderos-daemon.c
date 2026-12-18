@@ -483,7 +483,7 @@ static void restore_display(void)
     if (fd >= 0) close(fd);
 }
 
-enum { BATTERY_LOW = 10, BATTERY_VERY_LOW = 5, BATTERY_EMPTY = 2, LOW_SLEEP_S = 3600 };
+enum { BATTERY_LOW = 10, BATTERY_VERY_LOW = 5, BATTERY_EMPTY = 2, LOW_SLEEP_S = 3600, CHARGE_SLEEP_S = 600, CHARGED_MV = 3800 };
 
 /* Percent left while the battery drains, 100 while it charges. The gauge rests
  * in sleep and starts from zero, so the cell's live voltage has to agree: 3.8 V
@@ -498,11 +498,18 @@ static int battery_left(void)
 
 enum owner { KEEP_ALL, RESTORE_SETTINGS, RESET_SETTINGS, ERASE_ALL };
 static void power_down(bool off, enum owner how);
+/* On the cable an empty battery charges with the Kindle asleep: the PMIC will not
+ * cut power with the cable in, so a power off there restarts it, and a running
+ * system can take more than a computer's port gives. */
+static int sleep_now(unsigned wake_after_s, bool charging, char *report, size_t size);
 static void battery_empty(void)
 {
-    log_line("ereaderosd: battery empty");
-    d.empty = true;
-    power_down(true, KEEP_ALL);
+    struct ereaderos_battery b = {};
+    char report[96];
+    bool cable = ereaderos_battery(&b) && b.cable;
+    log_line("ereaderosd: battery empty%s", cable ? " on the cable, charging asleep" : "");
+    if (cable) (void)sleep_now(0, true, report, sizeof report);
+    else d.empty = true, power_down(true, KEEP_ALL);
 }
 
 /* The kernel reports every percent and every change of the charger. */
@@ -587,8 +594,9 @@ static void hold_ui(bool still)
 /* Blocks until the device wakes. The e-ink panel keeps the last frame, the
  * kernel freezes every task, and only the power key, the cover and the RTC wake
  * it. A cover that closes on a sleeping device wakes the kernel and nothing
- * else; the power key always wakes, whatever the cover's sensor says. */
-static int sleep_now(unsigned wake_after_s, char *report, size_t size)
+ * else; the power key always wakes, whatever the cover's sensor says. While it
+ * charges an empty battery, nothing but the charge or the cable coming out does. */
+static int sleep_now(unsigned wake_after_s, bool charging, char *report, size_t size)
 {
     /* The interface stops first, so a finger moving the light cannot relight it; the light wakes as remembered,
      * which Settings, quick controls and KOReader all keep, not as a slide that was still under a finger. */
@@ -599,20 +607,22 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
     if (!ereaderos_config_get("frontlight", level, sizeof level) && atoi(level) >= 0 && atoi(level) <= EREADEROS_LIGHT_MAX)
         snprintf(light, sizeof light, "%d", ereaderos_device()->levels[atoi(level)]);
     (void)ereaderos_write_file(backlight, "0");
-    if (ereaderos_sleep_screen(true) < 0) log_line("ereaderosd: sleep screen failed");
+    if (ereaderos_sleep_screen(charging ? EREADEROS_REST_CHARGING : EREADEROS_REST_ASLEEP) < 0) log_line("ereaderosd: sleep screen failed");
     if (d.wifi) wifi_power(false);
     sync();
-    /* A low battery is checked each hour, so an empty one ends in a clean power off. */
+    /* A low battery is checked each hour, so an empty one ends in a clean power off, or charges on the cable
+     * until it holds 3.8 V there, which lifts the cell a little above what it holds. */
     long before = rtc_seconds(), started;
-    bool check, shut;
+    bool check, again, empty;
     int result = -1;
     /* A cover that is not wanted never wakes the Kindle: the kernel is told, not asked after. */
     (void)ereaderos_write_file("/sys/devices/platform/cover/power/wakeup", cover_wanted() ? "enabled" : "disabled");
     do {
-        check = !wake_after_s && battery_left() <= BATTERY_LOW;
-        if (wake_after_s || check) {
+        check = !wake_after_s && (charging || battery_left() <= BATTERY_LOW);
+        unsigned period = charging ? CHARGE_SLEEP_S : check ? LOW_SLEEP_S : wake_after_s;
+        if (period) {
             char when[16];
-            snprintf(when, sizeof when, "+%u", check ? LOW_SLEEP_S : wake_after_s);
+            snprintf(when, sizeof when, "+%u", period);
             (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
             (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", when);
         }
@@ -623,17 +633,22 @@ static int sleep_now(unsigned wake_after_s, char *report, size_t size)
             nanosleep(&pause, NULL);
         }
         ping();
-        check = check && !result && rtc_seconds() - started >= LOW_SLEEP_S - 1;
-        shut = !result && !check && !wake_after_s && cover_closed() && !poll(&(struct pollfd){ d.key, POLLIN, 0 }, 1, 100);
-    } while (shut || (check && battery_left() > BATTERY_EMPTY));
-    if (check) { restore_display(); battery_empty(); return 0; }
+        struct ereaderos_battery b = {};
+        (void)ereaderos_battery(&b);
+        check = check && !result && rtc_seconds() - started >= (long)period - 1;
+        empty = (charging ? !b.cable : check) && battery_left() <= BATTERY_EMPTY;
+        /* While it charges, a press or the cover changes nothing; else a cover that woke it alone sleeps again. */
+        again = charging ? b.cable && b.millivolts < CHARGED_MV
+                         : !result && !check && !wake_after_s && cover_closed() && !poll(&(struct pollfd){ d.key, POLLIN, 0 }, 1, 100);
+    } while (again || (check && !charging && !empty));
+    if (empty) { restore_display(); battery_empty(); return 0; }
     /* Light first: the e-ink refresh that restores the screen takes ~0.4 s. */
     (void)ereaderos_write_file(backlight, light);
     restore_display();
     if (d.wifi) wifi_power(true);
     if (ereaderos_pin_set()) /* the PIN before anything: Home asks for it, the page under stays unseen */
         (void)ereaderos_write_file(EREADEROS_LOCKED ".new", "1"), (void)rename(EREADEROS_LOCKED ".new", EREADEROS_LOCKED);
-    if (ereaderos_sleep_screen(false) < 0) log_line("ereaderosd: screen restore failed");
+    if (ereaderos_sleep_screen(EREADEROS_REST_AWAKE) < 0) log_line("ereaderosd: screen restore failed");
     hold_ui(false);
     long after = rtc_seconds();
     (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
@@ -657,7 +672,7 @@ static void on_key(void)
         if (event.value != 0 || !d.key_down_ms) continue;
         d.key_down_ms = 0;
         char report[96];
-        (void)sleep_now(0, report, sizeof report);
+        (void)sleep_now(0, false, report, sizeof report);
     }
 }
 
@@ -665,7 +680,7 @@ static void on_cover(void)
 {
     drain(d.cover);
     char report[96];
-    if (cover_closed()) (void)sleep_now(0, report, sizeof report);
+    if (cover_closed()) (void)sleep_now(0, false, report, sizeof report);
 }
 
 static void on_idle(void)
@@ -674,7 +689,7 @@ static void on_idle(void)
     unsigned long irqs = touch_irqs();
     if (irqs != d.touch_irqs || usb_host_connected()) { idle_rearm(); return; }
     char report[96];
-    (void)sleep_now(0, report, sizeof report);
+    (void)sleep_now(0, false, report, sizeof report);
 }
 
 /* ---- control ----------------------------------------------------------- */
@@ -760,7 +775,7 @@ static void power_down(bool off, enum owner how)
             for (int i = 0; i < CHILDREN; ++i) if (d.child[i].pid == pid) d.child[i].pid = 0;
     }
     owner_change(how); /* every app has ended: none writes its settings back */
-    if (off) (void)ereaderos_off_screen(d.empty);
+    if (off) (void)ereaderos_sleep_screen(d.empty ? EREADEROS_REST_EMPTY : EREADEROS_REST_OFF);
     sync();
     if (mount(NULL, "/mnt/us", NULL, MS_REMOUNT | MS_RDONLY, NULL))
         log_line("ereaderosd: /mnt/us stays writable: %m");
@@ -782,8 +797,8 @@ static void on_control(void)
         request[n] = 0;
         unsigned value = 0;
         if (!strcmp(request, "status")) status(reply, sizeof reply);
-        else if (!strcmp(request, "sleep")) (void)sleep_now(0, reply, sizeof reply);
-        else if (sscanf(request, "sleep %u", &value) == 1) (void)sleep_now(value, reply, sizeof reply);
+        else if (!strcmp(request, "sleep")) (void)sleep_now(0, false, reply, sizeof reply);
+        else if (sscanf(request, "sleep %u", &value) == 1) (void)sleep_now(value, false, reply, sizeof reply);
         else if (sscanf(request, "idle %u", &value) == 1) { d.idle_minutes = value; idle_rearm(); }
         else if (!strcmp(request, "wifi on") || !strcmp(request, "wifi off")) wifi_set(request[6] == 'n');
         else if (!strcmp(request, "localsend on") || !strcmp(request, "localsend off")) receive_set(request[11] == 'n');

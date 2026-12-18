@@ -121,7 +121,7 @@ static void sleep_page(bool on)
 {
     if (on == asleep) return;
     if (on) kept_tab = tab;
-    (void)ereaderos_sleep_screen(on);
+    (void)ereaderos_sleep_screen(on ? EREADEROS_REST_ASLEEP : EREADEROS_REST_AWAKE);
     (void)ui_open(); /* on the device another process slept, and closed its own */
     asleep = on;
     if (!on) tab = kept_tab, books_stale = true, load();
@@ -362,7 +362,7 @@ void EXPORT(live_back)(int book, int page)
 void EXPORT(live_power)(void) { sleep_page(!asleep); }
 int EXPORT(live_asleep)(void) { return asleep; }
 int EXPORT(live_wish)(void) { int w = wish; wish = 0; return w; }
-void EXPORT(live_off)(void) { (void)ereaderos_off_screen(false); }
+void EXPORT(live_off)(void) { (void)ereaderos_sleep_screen(EREADEROS_REST_OFF); }
 /* Once a minute: the clock, and night mode on its schedule. */
 void EXPORT(live_tick)(void)
 {
