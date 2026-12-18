@@ -1,0 +1,21 @@
+--- a/koreader/frontend/document/documentregistry.lua
++++ b/koreader/frontend/document/documentregistry.lua
+@@ -227,11 +227,13 @@
+ 
+ --- Returns a new Document instance on success
+ function DocumentRegistry:openDocument(file, provider)
+-    -- force a GC, so that any previous document used memory can be reused
+-    -- immediately by this new document without having to wait for the
+-    -- next regular gc. The second call may help reclaming more memory.
+-    collectgarbage()
+-    collectgarbage()
++    -- ereaderOS: in the reader, the last book's memory is collected once this
++    -- one is on screen, so its first page does not wait for two full collections.
++    local UIManager = package.loaded["ui/uimanager"]
++    if UIManager then UIManager:scheduleIn(2, collectgarbage) else
++        collectgarbage()
++        collectgarbage()
++    end
+     if not self.registry[file] then
+         provider = provider or self:getProvider(file)
+ 
