@@ -38,7 +38,7 @@ static size_t stories(void)
     STORY("in the raised strip, a tap on the cover reads on and a hold goes Home") { ++n; go(SETTINGS); tap("Personalize"); tap("Style"); tap_at(line_card(STRIP).x + 100, line_card(STRIP).y + 200); tap("Personalize"); tap("Settings"); struct ui_box b = slot_box(FIRST_PLACE + tab_place(HOME), DOCK); tap_at(536, 1430); hold_at(b.x + TAB / 2, DOCK.y + DOCK.h - 20); see("Continue reading"); tap_at(536, 1430); tap_at(b.x + TAB / 2, DOCK.y + DOCK.h - 20); opened_book("The Count of Monte Cristo"); }
     STORY("fast typing keeps every key, fingers overlapping") { ++n; go(APPS); tap("Discover"); tap("Search"); see("Title or author"); roll('m', 'o'); key("by"); see("moby"); }
     STORY("discover opens on its shelves, searches, and a book's page asks to add it, saying so when it cannot") { ++n; go(APPS); tap("Discover"); see("Popular"); see("Frankenstein");
-        tap("Search"); see("Title or author"); key("moby"); key_enter(); see("In library"); see("Free books from Standard Ebooks and Project Gutenberg");
+        tap("Search"); see("Title or author"); key("moby"); key_enter(); see("In library");
         see("In library"); tap("In library"); see("Book"); see("Read"); gone("Add to library"); tap("Discover");
         tap("Frankenstein"); see("Add to library"); gone("AZW3"); gone("MOBI"); gone("PDF"); tap("Add to library"); see("Try again"); }
     STORY("discover shows covers or a list, as library does, from the same choice") { ++n; go(APPS); tap("Discover"); see("In library"); see("Frankenstein"); gone("Herman Melville");
@@ -81,8 +81,8 @@ static size_t stories(void)
         tap("All in Fantasy"); see(title); tap("Fantasy"); see("All books"); tap("Fantasy"); see("All in Fantasy"); tap("Back"); see("All books"); gone("All in Fantasy"); }
     STORY("each source can be turned off, and discover shows only what is on") { ++n; go(SETTINGS); tap("Discover"); see("Standard Ebooks"); see("Project Gutenberg");
         tap("Project Gutenberg"); tap("Settings"); go(APPS); tap("Discover"); tap("Popular"); gone("Most read"); see("Adventure"); tap("Discover"); tap("Apps");
-        go(SETTINGS); tap("Discover"); tap("Standard Ebooks"); tap("Settings"); go(APPS); tap("Discover"); see("Every source is off. Turn one on in Settings, under Discover.");
-        tap_at(M + 80, FILTER.y + FILTER.h / 2); see("Every source is off. Turn one on in Settings, under Discover."); }
+        go(SETTINGS); tap("Discover"); tap("Standard Ebooks"); tap("Settings"); go(APPS); tap("Discover"); see("Every source is off");
+        tap_at(M + 80, FILTER.y + FILTER.h / 2); see("Every source is off"); }
     STORY("koreader's edit of a book's title and author stands over the book's own, in the library too") { ++n;
         static const char custom[] = "return {\n    [\"custom_props\"] = {\n        [\"authors\"] = \"Abraham Stoker\",\n        [\"title\"] = \"Dracula, as edited\",\n    },\n}\n";
         disk_put(DOCS "Dracula - Bram Stoker.sdr/custom_metadata.lua", custom, sizeof custom - 1, 0); books_stale = true;

@@ -525,7 +525,7 @@ static void on_power(void)
     int level = left <= BATTERY_VERY_LOW ? BATTERY_VERY_LOW : left <= BATTERY_LOW ? BATTERY_LOW : 100;
     if (level < told) {
         char text[64];
-        snprintf(text, sizeof text, "Battery at %d%%. Charge your Kindle soon.", left);
+        snprintf(text, sizeof text, "Battery at %d%%", left);
         if (ereaderos_notice(text) == 0) arm(d.notice, 8000, 0);
     }
     told = level;
