@@ -3,10 +3,6 @@ title: "Install"
 description: "Put ereaderOS beside the factory software."
 ---
 
-:::caution[Alpha]
-ereaderOS is in alpha and has no public release yet. These steps apply when the first release is out.
-:::
-
 ## Before you start
 
 - A [supported Kindle](/start/devices/), charged to 40% or more.
@@ -18,7 +14,7 @@ Your books, notes and factory software stay on the Kindle.
 
 ## 1. Copy ereaderOS
 
-1. Download the installer for your computer from the project's releases, and open it.
+1. Download the installer for your computer from the [latest release](https://github.com/WhiteHades/ereaderos/releases/latest), and open it.
 2. Connect the Kindle. The installer finds it and checks it.
 3. Choose **Copy ereaderOS**. Every file is checked after it is copied.
 4. Choose **Eject the Kindle**, then unplug the cable.
