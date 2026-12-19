@@ -126,7 +126,7 @@ static size_t page;
 static bool grid, sheet, searching;
 static int refreshes, details = -1;
 static bool stats_open;
-static char folder[4096] = LIBRARY, status_text[64], query[48];
+static char folder[4096], status_text[64], query[48]; /* folder starts as zeros, so its 4 KB takes no file space: load sets it */
 static bool launching;
 static size_t coverless;
 static int cover_job = -1, library_watch = -1, picture_watch = -1, run_watch = -1;
@@ -1291,7 +1291,7 @@ static struct {
     char query[48], state[700], shelf[24], abstract[400], ease[40], subjects[300], language[24], released[24], description[6000];
     struct { char id[200], title[200], author[200]; unsigned formats; } found[EREADEROS_FOUND];
     size_t n, page, getting, about, told; int job, shown, pid, number, format; long long words, readers; bool typing, more, picking, land_last, telling, guessed;
-    uint8_t screens[1000]; /* how many screens each page of the site's filled, for "Page 7" across them */
+    uint8_t counts[1000]; /* how many books each page of the site's held, for "Page 7" across them in either view */
 } discover; /* zeroed, so its 40 KB cost the program file nothing; discover_init gives the rest */
 static void discover_init(void)
 {
@@ -2184,7 +2184,7 @@ static size_t settings_entries(struct entry e[18])
         ROW_OF("Home and Library", SECTION);
         ROW_OF("Arrange Home", HOME_BLOCKS);
         ROW_OF("Places and controls", RESET_ORDER, "%s", !strcmp(layouts[TAB_ORDER].now, layouts[TAB_ORDER].own) && !strcmp(layouts[CONTROLS].now, layouts[CONTROLS].own) ? "Hold and drag" : "Reset");
-        ROW_OF("Library", LIBRARY_VIEW, "%s", choice_name(LIBRARY_VIEW));
+        ROW_OF("Library and Discover", LIBRARY_VIEW, "%s", choice_name(LIBRARY_VIEW));
         ROW_OF("Top bar", SECTION);
         ROW_OF("Date", SHOW_DATE, "%s", setting("show_date", 1) ? "On" : "Off");
         ROW_OF("Battery percentage", SHOW_PERCENT, "%s", setting("show_percent", 1) ? "On" : "Off");
@@ -2796,7 +2796,7 @@ static void draw(struct ui_box area)
     bool turned = memcmp(was, now, sizeof now);
     if (was[1] != sheet) area = (struct ui_box){ 0, 0, UI_W, area.y + area.h };  /* the status bar's arrow turns */
     memcpy(was, now, sizeof now);
-    ui_fill(typing() ? BELOW : BELOW, 255);
+    ui_fill(BELOW, 255);
     if (panel) draw_panel();
     else if (stats_open) draw_stats();
     else if (details >= 0) draw_details();
@@ -2827,6 +2827,7 @@ static void end_search(void)
 }
 static void load(void)
 {
+    if (!*folder) memcpy(folder, LIBRARY, sizeof LIBRARY);
     apply_settings();
     if (tab != FILES && !books_stale) { refine_for_tab(); return; }
     load_apps();
@@ -3143,7 +3144,12 @@ static struct ui_box discover_format(unsigned have, int f)
     return (struct ui_box){ row.x + row.w * k / count, row.y, row.w * (k + 1) / count - row.w * k / count, row.h };
 }
 static bool discover_busy(void);
-static size_t found_rows(void) { int n = (NAV - FOOT - BAR - HEAD - CHIPS) / found_row(); return n > 0 ? (size_t)n : 1; }
+/* The books a screen holds above the pager: rows, or as covers, Library's four columns (one choice for both). */
+static size_t found_rows(void)
+{
+    int n = grid ? 4 * ((NAV - FOOT - LIST_Y - 32 + 56) / (SHELF_H + 56)) : (NAV - FOOT - LIST_Y) / found_row();
+    return n > 0 ? (size_t)n : 1;
+}
 /* The site's shelves: its own two orders, then its subjects, as it names them in its addresses. */
 static const char *const discover_shelves[] = { "popular", "newest", "most-read", "adventure", "autobiography", "biography", "childrens", "comedy",
     "drama", "fantasy", "fiction", "horror", "memoir", "mystery", "nonfiction", "philosophy", "poetry", "satire", "science-fiction",
@@ -3205,8 +3211,18 @@ static size_t found_pages(void) { return discover.n ? (discover.n + found_rows()
 static size_t discover_before(void) /* the screens of the site's pages before this one */
 {
     size_t n = 0;
-    for (int k = 1; k < discover.number && k < 1000; ++k) n += discover.screens[k] ? discover.screens[k] : found_pages();
+    for (int k = 1; k < discover.number && k < 1000; ++k) n += discover.counts[k] ? (discover.counts[k] + found_rows() - 1) / found_rows() : found_pages();
     return n;
+}
+/* The view or the text size changed, here or in Settings: the first book in view stays in view, and the
+ * screen is one that has books. */
+static void discover_relayout(void)
+{
+    static size_t seen;
+    size_t rows = found_rows();
+    if (seen && seen != rows) discover.page = discover.page * seen / rows;
+    seen = rows;
+    if (discover.page >= found_pages()) discover.page = found_pages() - 1;
 }
 
 static bool discover_run(char *const argv[])
@@ -3282,7 +3298,7 @@ static void discover_read(void)
         f->formats = formats ? (unsigned)atoi(formats) & ((1u << EREADEROS_FORMATS) - 1) : 0;
         if (!f->formats) f->formats = ereaderos_formats_of(f->id); /* a list from before formats were named */
     }
-    if (discover.number > 0 && discover.number < 1000) discover.screens[discover.number] = (uint8_t)found_pages();
+    if (discover.number > 0 && discover.number < 1000) discover.counts[discover.number] = (uint8_t)discover.n;
     if (discover.land_last) discover.land_last = false, discover.page = found_pages() - 1; /* paged back: its last screen */
 }
 
@@ -3418,6 +3434,7 @@ static void draw_way(struct ui_box row, const char *words) /* a line that leads 
 
 static void draw_discover(void)
 {
+    discover_relayout();
     char name[64];
     if (discover.typing) {
         draw_title(discover.n ? "Search" : "Discover", "Discover", nullptr);
@@ -3527,6 +3544,7 @@ static void draw_discover(void)
     else snprintf(name, sizeof name, "“%.48s”", discover.query);
     int w = ui_text((struct ui_box){ M, FILTER.y, FILTER.w - M - 56, FILTER.h }, name, sz.body, UI_REGULAR, UI_LEFT, 0, 1).w;
     ui_text((struct ui_box){ M + w + 12 + sz.small * 15 / 100, FILTER.y, 56, FILTER.h }, UI_DOWN, sz.small, UI_ICON, UI_LEFT, 0, 1);
+    ui_text(VIEW, grid ? UI_LIST : UI_APPS, sz.icon, UI_ICON, UI_CENTER, 0, 1); /* covers or a list, as in Library */
     int top = BAR + HEAD + CHIPS;
     bool offline = !wifi_on() || !*wifi_ssid; /* the fix, not only the fault: no network says where to get one */
     const char *note = !shelves_on() ? "Every source is off. Turn one on in Settings, under Discover." : !strcmp(discover.state, "searching") ? "Looking…" : !strncmp(discover.state, "failed", 6) && discover.getting == SIZE_MAX
@@ -3537,12 +3555,20 @@ static void draw_discover(void)
         int y = top + (int)(i - first) * found_row();
         char cover[64], path[640];
         snprintf(cover, sizeof cover, FOUND "%zu.gray", i);
+        if (grid) { /* Library's cell: the cover and one line under it, its title, or for a book here already "In library",
+             * the words the list says (the cover names it): every tile Library's height, none reaching the pager */
+            struct ui_box b = cell(i - first);
+            bool here = discover_have(i, path, sizeof path);
+            draw_gray((struct ui_box){ b.x, b.y, COVER_W, COVER_H }, cover, discover.found[i].title);
+            ui_text((struct ui_box){ b.x, b.y + COVER_H + 16, COVER_W, sz.caption + 1 }, here ? "In library" : discover.found[i].title, sz.caption, UI_REGULAR, UI_LEFT, here ? 0x55 : 0x22, 1);
+            continue;
+        }
         draw_gray((struct ui_box){ M, y + 20, 120, 160 }, cover, discover.found[i].title);
         struct ui_box title = ui_text((struct ui_box){ M + 152, y + 20, UI_W - 2 * M - 152 - 56, 2 * (sz.body + 1) }, discover.found[i].title, sz.body, UI_BOLD, UI_LEFT, 0, 2);
         struct ui_box by = ui_text((struct ui_box){ M + 152, title.y + title.h + 12, UI_W - 2 * M - 152 - 56, sz.caption + 1 }, discover.found[i].author, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
         struct ui_box mark = { M + 152, by.y + by.h + 8, 0, sz.caption + 1 }; /* on this Kindle, and where it is from */
         bool here = discover_have(i, path, sizeof path);
-        if (here) mark = ui_text((struct ui_box){ mark.x, mark.y, 400, mark.h }, "On this Kindle", sz.caption, UI_BOLD, UI_LEFT, 0x33, 1);
+        if (here) mark = ui_text((struct ui_box){ mark.x, mark.y, 400, mark.h }, "In library", sz.caption, UI_BOLD, UI_LEFT, 0x33, 1);
         char from[48];
         snprintf(from, sizeof from, "%s%s", here ? " \u00b7 " : "", discover_source(discover.found[i].id));
         ui_text((struct ui_box){ mark.x + mark.w, mark.y, UI_W - M - 56 - mark.x - mark.w, mark.h }, from, sz.caption, UI_REGULAR, UI_LEFT, 0x77, 1);
@@ -3590,6 +3616,7 @@ static void discover_open(void)
 
 static void on_discover(struct ui_touch t)
 {
+    discover_relayout();
     if (discover.typing) {
         if (press_back(t)) { discover.typing = false; if (!discover.n && discover.job < 0) panel = NO_PANEL; draw(BELOW); return; }
         int k = key_hit(t, discover.query, sizeof discover.query);
@@ -3656,6 +3683,12 @@ static void on_discover(struct ui_touch t)
     }
     if (press_back(t)) { panel = NO_PANEL; draw(BELOW); return; }
     if (press_icon(t, DONE)) { discover.typing = true, key_layer = 0; draw(BELOW); return; }
+    if (press_icon(t, VIEW)) { /* Library's choice too; the first book in view stays in view */
+        grid = !grid, set_setting("library_grid", grid);
+        discover_relayout();
+        draw(BELOW);
+        return;
+    }
     if (press_shape(t, FILTER, (struct ui_box){ M - 16, FILTER.y + 8, 340, FILTER.h - 16 }, RADIUS)) {
         size_t shown = panel_rows(shelves_on()), at = 0;
         while (at < shelves_on() && strcmp(on_shelves[at], discover.shelf)) ++at;
@@ -3670,8 +3703,9 @@ static void on_discover(struct ui_touch t)
     if (back && discover.number > 1 && !discover_busy()) { discover.land_last = true; discover_fetch(discover.number - 1); draw(BELOW); return; }
     if (next || back) return;
     size_t first = discover.page * found_rows();
-    for (size_t i = first; i < discover.n && i < first + found_rows(); ++i)
-        if (press(t, (struct ui_box){ 0, BAR + HEAD + CHIPS + (int)(i - first) * found_row(), UI_W, found_row() })) {
+    for (size_t i = first; i < discover.n && i < first + found_rows(); ++i) {
+        struct ui_box b = grid ? cell(i - first) : (struct ui_box){ 0, BAR + HEAD + CHIPS + (int)(i - first) * found_row(), UI_W, found_row() };
+        if (grid ? press_cover(t, b, b.x, b.y, COVER_W, COVER_H) : press(t, b)) {
             char *argv[] = { "ereaderos-discover", "about", discover.found[i].id, nullptr };
             discover.about = i, discover.telling = false, discover.words = discover.readers = 0;
             *discover.abstract = *discover.ease = *discover.subjects = *discover.language = *discover.released = *discover.description = '\0';
@@ -3685,6 +3719,7 @@ static void on_discover(struct ui_touch t)
             draw(BELOW);
             return;
         }
+    }
 }
 
 /* The worker ended: a search shows its books; a book that arrived opens at once. */

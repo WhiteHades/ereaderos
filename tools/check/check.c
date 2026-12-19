@@ -216,8 +216,8 @@ static void check_text(const struct shown *s)
     }
     if (s->gray % 0x11) fail("gray", "\"%s\" in 0x%02x", s->text, s->gray);
     if (a.x < 16 || a.x + a.w > UI_W - 16 || a.y < 0 || a.y + a.h > UI_H) fail("margin", "\"%s\" at %d to %d", s->text, a.x, a.x + a.w);
-    /* The bottom bar keeps the page's 48 px margins, at both ends. */
-    if (a.y >= NAV && !typing() && (a.x < M - 8 || a.x + a.w > UI_W - M + 8)) fail("margin", "\"%s\" in the bottom bar at %d to %d", s->text, a.x, a.x + a.w);
+    /* The page and the bottom bar keep the 48 px margins, at both ends. */
+    if (a.y >= BAR && !typing() && (a.x < M - 8 || a.x + a.w > UI_W - M + 8)) fail("margin", "\"%s\" past the page's margin at %d to %d", s->text, a.x, a.x + a.w);
     if (s->cut && !icon(s) && !from_books(s->text)) fail("cut", "\"%s\" does not fit its %dx%d", s->text, s->in.w, s->in.h);
     if (icon(s)) return;
     /* Words: plain, quiet, sentence case. */
@@ -226,7 +226,7 @@ static void check_text(const struct shown *s)
     static const char *const heavy[] = { "please", "Please", "simply", "Oops", "Sorry", "successfully", "in order to", "Are you sure", "Bottom line", "Status bar", "on the line" };
     for (size_t i = 0; i < sizeof heavy / sizeof *heavy; ++i) if (strstr(s->text, heavy[i])) fail("wording", "\"%s\" says \"%s\"", s->text, heavy[i]);
     if (from_books(s->text) || strlen(s->text) < 3) return;
-    static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Files", "Apps", "Settings", "UTC", "EPUB",
+    static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Discover", "Files", "Apps", "Settings", "UTC", "EPUB",
                                          "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM", "Standard Ebooks", "Ebooks", "Project Gutenberg", "Gutenberg", "EPUB", "AZW3", "MOBI", "PDF", "PIN" };
     int capitals = 0;
     for (const char *c = strchr(s->text, ' '); c && c[1]; c = strchr(c + 1, ' ')) {
@@ -499,7 +499,7 @@ static void shots(void)
         go(SETTINGS), shot("book-home-settings");
         start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
         start_over(), go(APPS), tap("Discover"), shot("discover-shelf"), tap("Search"), key("moby"), shot("discover-search");
-        key_enter(), shot("discover-results"), tap("Moby Dick"), shot("discover-book"), tap("Discover"), tap("Frankenstein"), shot("discover-formats"), tap("More about this book"), shot("discover-about"), swipe(900, 700, 150, 700), shot("discover-about2"), tap("Book"), tap("AZW3"), shot("discover-azw3"), tap("Discover"), tap("Alice's Adventures in Wonderland"), tap("MOBI"), shot("discover-gutenberg"),
+        key_enter(), shot("discover-results"), tap("In library"), shot("discover-book"), tap("Discover"), tap("Frankenstein"), shot("discover-formats"), tap("More about this book"), shot("discover-about"), swipe(900, 700, 150, 700), shot("discover-about2"), tap("Book"), tap("AZW3"), shot("discover-azw3"), tap("Discover"), tap("Alice's Adventures in Wonderland"), tap("MOBI"), shot("discover-gutenberg"),
             tap("Discover"), tap_at(M + 80, FILTER.y + FILTER.h / 2), shot("discover-shelves");
         start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection"), tap("123"), tap("#+="), shot("symbols");
     }
