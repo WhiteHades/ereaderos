@@ -3039,6 +3039,10 @@ static bool go_back(bool right)
     return true;
 }
 
+/* Holding lifts a block, a tab or a quick control; dragging shows where it
+ * would go, and letting go puts it there. A hold that does not move stays one. */
+static struct { struct layout *over; struct ui_box box[12], mark; uint8_t place[12]; size_t n, from, to; bool across, moved; } drag;
+
 /* The sender and its files, from the question LocalSend left in /run. */
 static void read_receive(void)
 {
@@ -3052,6 +3056,7 @@ static void read_receive(void)
     else snprintf(receive_note, sizeof receive_note, "%s wants to send %d files, starting with %s.", sender, n, first);
     glide_stop();
     strip = (typeof(strip)){ .under = -1 }; /* a release under the question picks nothing */
+    drag.over = nullptr, drag.mark = (struct ui_box){}; /* nor finishes a move begun under it */
     sheet = dock = false;
     dialog = ASK_RECEIVE;
     if (touch_input >= 0) ui_input_forget(touch_input); /* a finger already down was aimed at what stood here before: it answers nothing */
@@ -4417,10 +4422,6 @@ static void on_home(struct ui_touch t)
     }
 }
 
-/* Holding lifts a block, a tab or a quick control; dragging shows where it
- * would go, and letting go puts it there. A hold that does not move stays one. */
-static struct { struct layout *over; struct ui_box box[12], mark; uint8_t place[12]; size_t n, from, to; bool across, moved; } drag;
-
 static void drag_over(struct layout *o, size_t n, bool across) { drag.over = o, drag.n = n, drag.across = across; }
 
 static void drag_sources(struct ui_touch t)
@@ -4459,10 +4460,11 @@ static bool on_drag(struct ui_touch t)
         return true;
     }
     if (!drag.over) return t.gesture == UI_DRAG;
+    /* Where the finger is now, the lift included: a last quick move before it is not lost. */
+    drag.moved |= abs(t.to_x - t.x) >= 40 || abs(t.to_y - t.y) >= 40;
+    size_t to = 0;
+    while (to < drag.n && (drag.across ? t.to_x > drag.box[to].x + drag.box[to].w / 2 : t.to_y > drag.box[to].y + drag.box[to].h / 2)) ++to;
     if (t.gesture == UI_DRAG) {
-        drag.moved |= abs(t.to_x - t.x) >= 40 || abs(t.to_y - t.y) >= 40;
-        size_t to = 0;
-        while (to < drag.n && (drag.across ? t.to_x > drag.box[to].x + drag.box[to].w / 2 : t.to_y > drag.box[to].y + drag.box[to].h / 2)) ++to;
         if (!drag.moved || to == drag.to) return true;
         drag.to = to;
         if (drag.mark.w) ui_fill(drag.mark, 255), (void)ui_show(drag.mark, UI_FAST);
@@ -4478,8 +4480,8 @@ static bool on_drag(struct ui_touch t)
     struct layout *o = drag.over;
     drag.over = nullptr;
     if (!drag.moved) { if (t.gesture == UI_NONE) draw(sheet ? OPEN_SHEET : SCREEN); return t.gesture == UI_NONE; } /* a cancel takes the outline away */
-    if (t.gesture != UI_NONE && drag.to != drag.from && drag.to != drag.from + 1)
-        layout_move(o, drag.place[drag.from], drag.to < drag.n ? drag.place[drag.to] : (size_t)drag.place[drag.n - 1] + 1);
+    if (t.gesture != UI_NONE && to != drag.from && to != drag.from + 1) /* dropped where it was let go */
+        layout_move(o, drag.place[drag.from], to < drag.n ? drag.place[to] : (size_t)drag.place[drag.n - 1] + 1);
     draw(sheet ? OPEN_SHEET : SCREEN);
     return true;
 }
