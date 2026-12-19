@@ -3,7 +3,7 @@ title: "Status"
 description: "What works, what does not."
 ---
 
-ereaderOS is in **alpha** on one device. There is no public release yet.
+ereaderOS is in **alpha** on one device. The first release is [0.0.1 alpha](https://github.com/WhiteHades/ereaderos/releases/tag/v0.0.1-alpha).
 
 | Works on the Kindle Paperwhite 4 | Not yet |
 | --- | --- |

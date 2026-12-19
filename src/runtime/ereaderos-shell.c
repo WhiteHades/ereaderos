@@ -1526,12 +1526,22 @@ static constexpr struct ui_box SHIFT = { 0, KEYS_Y + 3 * KEYCAP, 160, KEYCAP }, 
     ENTER = { UI_W - 216, KEYS_Y + 4 * KEYCAP, 216, KEYCAP };
 static struct ui_box key_face(struct ui_box k) { return (struct ui_box){ k.x + 6, k.y + 8, k.w - 12, k.h - 16 }; }
 
+static int64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 static struct ui_box key_down; /* the key under a finger now: drawn the other way round until it lifts */
+static bool keys_turned; /* the last key changed the layer: every key's face is new */
+static int64_t erase_again_at; /* a held delete deletes again */
 static void draw_key(struct ui_box k, const char *label, enum ui_font font, bool dark)
 {
     if (key_down.w && k.x == key_down.x && k.y == key_down.y) dark = !dark;
     ui_round(key_face(k), 12, dark ? 0x33 : 255);
     ui_text(k, label, font == UI_ICON ? sz.icon : sz.body, font, UI_CENTER, dark ? 255 : 0, 1);
+}
+
+/* A text field: white inside a gray line, so what the fast refresh draws in it, letters and their removal, is exact. */
+static void draw_field(struct ui_box f)
+{
+    ui_round(f, RADIUS, 0x99);
+    ui_round((struct ui_box){ f.x + 3, f.y + 3, f.w - 6, f.h - 6 }, RADIUS - 3, 255);
 }
 
 static const char *keys_enter = "Done"; /* the action key's word on this page */
@@ -1567,7 +1577,7 @@ static void draw_library(void)
         /* Back closes the search, to the page it began on; the results follow each letter, and Open opens the best. */
         struct ui_box field = FIELD;
         draw_title("Search", tab_names[search_from.tab], nullptr);
-        ui_round(field, RADIUS, 0xee), typed_bottom = field.y + field.h;
+        draw_field(field), typed_bottom = field.y + field.h;
         ui_text((struct ui_box){ field.x + 24, field.y, 56, field.h }, UI_SEARCH, sz.small, UI_ICON, UI_LEFT, 0x55, 1);
         ui_text((struct ui_box){ field.x + 88, field.y, field.w - 112, field.h }, *query ? query : "Search books",
                 sz.body, UI_REGULAR, UI_LEFT, *query ? 0 : 0x77, 1);
@@ -1589,7 +1599,7 @@ static void draw_library(void)
     }
     if (searching && list.shown > rows) { /* every match is counted, and a few more letters reach it */
         char more[64];
-        snprintf(more, sizeof more, "%zu more match. Type more to find them.", list.shown - rows);
+        snprintf(more, sizeof more, "%zu more", list.shown - rows);
         ui_text((struct ui_box){ M, list_top() + (int)rows * row_h(), UI_W - 2 * M, 64 }, more, sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
     }
     if (!list.shown)
@@ -2124,8 +2134,11 @@ static bool update_read(void)
     const char *why = strstr(update.line, ": ");
     if (code == 3) *update.found = '\0', snprintf(update.note, sizeof update.note, "Up to date"); /* an older find is gone */
     else if (code) snprintf(update.note, sizeof update.note, "%c%s.", why ? (char)(why[2] & ~0x20) : 'F', why ? why + 3 : "ailed");
-    else if (update.checking && sscanf(update.line, "%d %31s %llu", &build, update.found, &bytes) == 3)
+    else if (update.checking && sscanf(update.line, "%d %15s %llu", &build, update.found, &bytes) == 3) { /* named as This version is */
+        size_t n = strlen(update.found);
+        snprintf(update.found + n, sizeof update.found - n, ", build %d", build);
         snprintf(update.size, sizeof update.size, "%llu MB", (bytes + 999999) / 1000000);
+    }
     else if (!update.checking) update.ready = true;
     return true;
 }
@@ -2428,7 +2441,7 @@ static void draw_join(void)
     else { for (size_t i = 0; i < n && i < 21; ++i) memcpy(shown + 3 * i, "\u2022", 3); shown[3 * (n < 21 ? n : 21)] = '\0'; }
     ui_text((struct ui_box){ M, BAR + HEAD, UI_W - 2 * M, 64 }, join_ssid, sz.title, UI_BOLD, UI_LEFT, 0, 1);
     ui_text((struct ui_box){ M, BAR + HEAD + 72, UI_W - 2 * M, 56 }, "Password", sz.caption, UI_REGULAR, UI_LEFT, 0x55, 1);
-    ui_round(SECRET, RADIUS, 0xee);
+    draw_field(SECRET);
     ui_text((struct ui_box){ SECRET.x + 24, SECRET.y, SECRET.w - SHOW.w - 24, SECRET.h }, n ? shown : "", sz.body, UI_REGULAR, UI_LEFT, 0, 1);
     ui_text(SHOW, show_password ? "Hide" : "Show", sz.body, UI_REGULAR, UI_CENTER, 0x33, 1);
     if (*wifi_note) ui_text((struct ui_box){ M, SECRET.y + SECRET.h + 16, UI_W - 2 * M, 56 }, wifi_note, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1);
@@ -2707,7 +2720,7 @@ static void draw_panel(void)
         /* Back leaves it unsaved; Create makes it. One control each. */
         draw_title("New collection", details >= 0 ? "Collections" : "Show", nullptr);
         struct ui_box field = FIELD;
-        ui_round(field, RADIUS, 0xee), typed_bottom = field.y + field.h;
+        draw_field(field), typed_bottom = field.y + field.h;
         ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *new_name ? new_name : details < 0 && !*coll_scope ? "Name, or fiction/sea stories to nest it" : "Collection name", sz.body, UI_REGULAR, UI_LEFT, *new_name ? 0 : 0x77, 1);
         if (*panel_note) ui_text((struct ui_box){ M, field.y + field.h + 16, UI_W - 2 * M, 56 }, panel_note, sz.caption, UI_REGULAR, UI_LEFT, 0x33, 1), typed_bottom += 72;
         draw_keys("Create");
@@ -2818,16 +2831,16 @@ static void draw_recovery(void)
     ui_text(GO_HOME, "Continue to Home", sz.body, UI_REGULAR, UI_CENTER, 0, 1);
 }
 
-/* A page that replaces another flashes, so nothing of the old one stays on the
- * panel; a change within a page does not, until the sixth. */
+/* A change shows in grayscale without a flash; a new screen, and every sixth page that replaces
+ * another, flashes to clear what ghosts. */
 static bool hushed; /* drawn, not shown: the screen's own picture is already up */
-static void show(struct ui_box area, bool turned)
+static void show(struct ui_box area, bool whole, bool turned)
 {
     if (hushed) return;
     /* The bottom bar's words change quietly, beside the page's own refresh. */
     int top = dock ? DOCK.y : NAV;
     if (area.y > 0 && area.y + area.h > NAV && !typing()) (void)ui_show((struct ui_box){ 0, top, UI_W, UI_H - top }, UI_SETTLE), area.h = top - area.y;
-    (void)ui_show(area, turned || ++refreshes % 6 == 0 ? UI_FLASH : UI_CLEAN);
+    (void)ui_show(area, whole || (turned && ++refreshes % 6 == 0) ? UI_FLASH : UI_CLEAN);
 }
 
 /* Draws the body, then the bars the area reaches, and refreshes the area. */
@@ -2852,7 +2865,7 @@ static void draw(struct ui_box area)
     if (dialog) draw_dialog();
     if (area.y < BAR) draw_status();
     if (!typing() && !*recovered) draw_nav();
-    show(area, turned || area.h == UI_H);
+    show(area, area.h == UI_H, turned);
 }
 
 /* Reads settings, apps and KOReader's history, then the books or a folder. */
@@ -3499,7 +3512,7 @@ static void draw_discover(void)
     if (discover.typing) {
         draw_title(discover.n ? "Search" : "Discover", "Discover", nullptr);
         struct ui_box field = FIELD;
-        ui_round(field, RADIUS, 0xee), typed_bottom = field.y + field.h;
+        draw_field(field), typed_bottom = field.y + field.h;
         ui_text((struct ui_box){ field.x + 24, field.y, field.w - 48, field.h }, *discover.query ? discover.query : "Title or author",
                 sz.body, UI_REGULAR, UI_LEFT, *discover.query ? 0 : 0x77, 1);
         draw_keys("Search");
@@ -4052,26 +4065,31 @@ static int key_hit(struct ui_touch t, char *text, size_t size)
     size_t n = strlen(text);
     char c = key_at(t.x, t.y, &key_down);
     draw_keys(keys_enter), (void)ui_show(key_down, UI_FAST); /* the press shows before anything else is drawn */
+    uint8_t was = key_layer;
+    keys_turned = false, erase_again_at = 0;
     if (c == '\n') return 2;
-    if (c == '\b') { if (n) text[n - 1] = '\0'; return 1; }
-    if (c == '\x0e') { key_layer ^= 1; return 1; } /* shift, or one symbols layer to the other */
-    if (c == '\x0f') { key_layer = key_layer >= 2 ? 0 : 2; return 1; }
-    if (n + 1 < size) text[n] = c, text[n + 1] = '\0';
-    if (key_layer == 1) key_layer = 0;
+    if (c == '\b') { erase_again_at = now_ms() + (t.to_y < 0 ? 90 : 500); if (n) text[n - 1] = '\0'; return 1; }
+    if (c == '\x0e') key_layer ^= 1; /* shift, or one symbols layer to the other */
+    else if (c == '\x0f') key_layer = key_layer >= 2 ? 0 : 2;
+    else {
+        if (n + 1 < size) text[n] = c, text[n + 1] = '\0';
+        if (key_layer == 1) key_layer = 0;
+    }
+    keys_turned = key_layer != was;
     return 1;
 }
 
-/* After a key: the page is drawn again. The words typed show in the fast black and white mode, what they
- * change below settles behind, and nothing is waited on, so typing never stalls. Once the keys rest, the
- * field and keyboard settle to their true grays. */
+/* After a key: the page is drawn again and only what changed is refreshed. The words typed show in the fast
+ * black and white mode, what they change below settles behind, the keys only when the layer changed, and
+ * nothing is waited on, so typing never stalls. Once the keys rest, the field and keyboard settle to their
+ * true grays. */
 static int64_t typing_rests_at;
-static int64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000; }
 static void typed(void)
 {
     hushed = true, draw(BELOW), hushed = false;
     (void)ui_show((struct ui_box){ 0, BAR, UI_W, typed_bottom - BAR }, UI_FAST);
     if (typed_bottom < KEYS_Y) (void)ui_show((struct ui_box){ 0, typed_bottom, UI_W, KEYS_Y - typed_bottom }, UI_SETTLE);
-    (void)ui_show((struct ui_box){ 0, KEYS_Y, UI_W, UI_H - KEYS_Y }, UI_FAST);
+    if (keys_turned) (void)ui_show((struct ui_box){ 0, KEYS_Y, UI_W, UI_H - KEYS_Y }, UI_FAST);
     typing_rests_at = now_ms() + 600;
 }
 static void typing_rest(void)
@@ -4087,7 +4105,7 @@ static void key_lifted(void)
 {
     if (!key_down.w) return;
     struct ui_box b = key_down;
-    key_down = (struct ui_box){};
+    key_down = (struct ui_box){}, erase_again_at = 0;
     if (typing()) hushed = true, draw(BELOW), hushed = false, (void)ui_show(b, UI_FAST), typing_rests_at = now_ms() + 600;
 }
 
@@ -5021,6 +5039,11 @@ int ereaderos_home_main(int, char **)
             int still = ui_input_lift((int64_t)at_now.tv_sec * 1000000 + at_now.tv_nsec / 1000, &lift);
             if (!still) { on_touch(lift); continue; }
             if (still > 0 && still < wait) wait = still;
+            if (erase_again_at && key_down.w && typing()) { /* the held delete again, as a key that was never lifted */
+                int64_t rest = erase_again_at - now_ms();
+                if (rest <= 0) { on_touch((struct ui_touch){ UI_KEY, ERASE.x + ERASE.w / 2, ERASE.y + ERASE.h / 2, 0, -1 }); continue; }
+                if (rest < wait) wait = (int)rest;
+            }
             if (typing_rests_at) { int64_t rest = typing_rests_at - now_ms(); if (rest <= 0) { typing_rest(); continue; } if (rest < wait) wait = (int)rest; }
             int ready = poll(p, 8, wait);
             if (ready < 0) continue;
@@ -5127,7 +5150,7 @@ int ereaderos_home_main(int, char **)
                     memcpy(was, status_text, sizeof was);
                     if (tab == SETTINGS && (settings_page == WIFI_PAGE || settings_page == TOP) && !sheet && !dialog && details < 0) update_quietly();
                     if (!*recovered) draw_status(); /* the top bar's mark follows the network, on every page */
-                    if (!*recovered && strcmp(was, status_text)) show(STATUS, false);
+                    if (!*recovered && strcmp(was, status_text)) show(STATUS, false, false);
                 }
                 continue;
             }
@@ -5167,7 +5190,7 @@ int ereaderos_home_main(int, char **)
                 memcpy(before, status_text, sizeof before);
                 if (ereaderos_dark() != night_shown) { apply_settings(); draw(SCREEN); continue; }
                 draw_status();
-                if (strcmp(before, status_text)) show(STATUS, false);
+                if (strcmp(before, status_text)) show(STATUS, false, false);
                 /* The time on Date and time moves with the top bar's. */
                 if (tab == SETTINGS && settings_page == TIME && !sheet && !dialog && !panel && details < 0) update_quietly();
                 /* Midnight starts a new day of reading. */
