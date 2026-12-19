@@ -258,6 +258,22 @@ int ui_text_lines(const char *text, int width, int size, enum ui_font font)
     return fbink_print_ot(fb, text, &ot, &c, &fit) >= 0 ? (int)fit.computed_lines : 99; /* more than a page holds */
 }
 
+/* FBInk's line, as it sets it: the baseline the ascent below the top (rounded up), then the descent (rounded
+ * down), at 1069 and 293 of 1362 units, Noto's metrics and the icons' alike. */
+static int ascent_px(int size) { return (int)ceilf((float)size * 1069.0f / 1362.0f); }
+int ui_baseline(struct ui_box b, int size)
+{
+    int line = ascent_px(size) + (int)((float)size * 293.0f / 1362.0f);
+    return b.y + (b.h - line) / 2 + ascent_px(size);
+}
+
+struct ui_box ui_mark(struct ui_box b, int middle, const char *mark, int low, int high, int height, enum ui_align align, uint8_t gray)
+{
+    int size = height * 1362 / (high - low), above = (int)lroundf((float)(low + high) * (float)size / 2724.0f); /* the ink's middle, over the baseline */
+    /* Two lines allowed, so the line starts at the box's top instead of centring: its baseline is then exact. */
+    return ui_text((struct ui_box){ b.x, middle + above - ascent_px(size), b.w, 2 * size }, mark, size, UI_ICON, align, gray, 2);
+}
+
 struct ui_box ui_text(struct ui_box b, const char *text, int size, enum ui_font font,
                      enum ui_align align, uint8_t gray, int lines)
 {
