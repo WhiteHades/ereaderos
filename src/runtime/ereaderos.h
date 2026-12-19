@@ -44,12 +44,12 @@ static inline void ereaderos_book_key(const char *text, bool title, char out[256
     out[n] = '\0';
 }
 
-/* The formats Discover offers, the ones readers use most, all of which KOReader opens here; a book has some
+/* The formats Discover offers, the four readers use most (never plain text, which has no chapters or cover), all of which KOReader opens here; a book has some
  * of them, one bit each, shown in this order and the first it has picked. Each source's EPUB is the one it
  * advises; a Gutenberg "Kindle" file is KF8, which is AZW3. */
-enum { EREADEROS_EPUB, EREADEROS_AZW3, EREADEROS_MOBI, EREADEROS_PDF, EREADEROS_TEXT, EREADEROS_FORMATS };
+enum { EREADEROS_EPUB, EREADEROS_AZW3, EREADEROS_MOBI, EREADEROS_PDF, EREADEROS_FORMATS };
 static const struct { const char *code, *label, *ext; } ereaderos_formats[EREADEROS_FORMATS] = {
-    { "epub", "EPUB", "epub" }, { "azw3", "AZW3", "azw3" }, { "mobi", "MOBI", "mobi" }, { "pdf", "PDF", "pdf" }, { "txt", "Text", "txt" },
+    { "epub", "EPUB", "epub" }, { "azw3", "AZW3", "azw3" }, { "mobi", "MOBI", "mobi" }, { "pdf", "PDF", "pdf" },
 };
 /* What a book has when its source did not say: every Standard Ebooks book comes as EPUB and AZW3. */
 static inline unsigned ereaderos_formats_of(const char *id) { return !strncmp(id, "pg:", 3) ? 1u : 3u; }
