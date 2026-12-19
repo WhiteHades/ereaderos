@@ -2134,8 +2134,11 @@ static bool update_read(void)
     const char *why = strstr(update.line, ": ");
     if (code == 3) *update.found = '\0', snprintf(update.note, sizeof update.note, "Up to date"); /* an older find is gone */
     else if (code) snprintf(update.note, sizeof update.note, "%c%s.", why ? (char)(why[2] & ~0x20) : 'F', why ? why + 3 : "ailed");
-    else if (update.checking && sscanf(update.line, "%d %31s %llu", &build, update.found, &bytes) == 3)
+    else if (update.checking && sscanf(update.line, "%d %15s %llu", &build, update.found, &bytes) == 3) { /* named as This version is */
+        size_t n = strlen(update.found);
+        snprintf(update.found + n, sizeof update.found - n, ", build %d", build);
         snprintf(update.size, sizeof update.size, "%llu MB", (bytes + 999999) / 1000000);
+    }
     else if (!update.checking) update.ready = true;
     return true;
 }
