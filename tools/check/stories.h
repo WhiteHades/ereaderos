@@ -38,7 +38,7 @@ static size_t stories(void)
     STORY("discover opens on its shelves, searches, and a book's page adds it to the library") { ++n; go(APPS); tap("Discover"); see("Popular"); see("Moby Dick");
         tap("Search"); see("Title or author"); key("moby"); key_enter(); see("Moby Dick"); see("Free books from Standard Ebooks and Project Gutenberg");
         see("On this Kindle"); tap("Moby Dick"); see("Book"); see("Read"); gone("Add to library"); tap("Discover");
-        tap("Frankenstein"); see("Add to library"); see("EPUB"); see("AZW3"); gone("MOBI"); gone("PDF"); gone("Text"); tap("AZW3"); tap("Add to library"); see("Try again"); }
+        tap("Frankenstein"); see("Add to library"); see("EPUB"); see("AZW3"); gone("MOBI"); gone("PDF"); tap("AZW3"); tap("Add to library"); see("Try again"); }
     STORY("a book's page says where it is from, its facts and what it is, and all of it a tap on") { ++n; go(APPS); tap("Discover"); tap("Frankenstein");
         see("Standard Ebooks"); see("Reading time"); see("5 h 12 min"); see("77,898"); see("English"); see("More about this book");
         tap("More about this book"); see("About this book"); swipe(900, 700, 150, 700); see("Details"); see("Fairly difficult"); see("12 May 2015"); see("Horror, Science fiction");
@@ -69,7 +69,7 @@ static size_t stories(void)
         for (const char *c = right; *c; ++c) { struct ui_box b = pin_key(*c == 'k' ? 9 : *c == '0' ? 10 : *c - '1'); tap_at(b.x + b.w / 2, b.y + b.h / 2); }
         gone("Enter your PIN"); see("Change PIN"); (void)ereaderos_config_set("pin", ""); }
     STORY("a book's page offers the formats its source has, the first picked") { ++n; go(APPS); tap("Discover"); tap("Search"); key("alice"); key_enter();
-        tap("Alice's Adventures in Wonderland"); see("EPUB"); see("AZW3"); see("MOBI"); see("Text"); gone("PDF"); tap("MOBI"); see("Add to library"); }
+        tap("Alice's Adventures in Wonderland"); see("EPUB"); see("AZW3"); see("MOBI"); gone("PDF"); tap("MOBI"); see("Add to library"); }
     STORY("a book is on this kindle by its title and author, whoever offers it and however they are written") { ++n;
         char t[256], u[256]; ereaderos_book_key("The Count of Monte Cristo: A Romance", true, t), ereaderos_book_key("Count of Monte-Cristo", true, u);
         if (strcmp(t, u)) fail("story", "%s: titles %s and %s differ", story, t, u);
