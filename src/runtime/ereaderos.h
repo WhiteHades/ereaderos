@@ -44,15 +44,15 @@ static inline void ereaderos_book_key(const char *text, bool title, char out[256
     out[n] = '\0';
 }
 
-/* The formats Discover offers, the four readers use most (never plain text, which has no chapters or cover), all of which KOReader opens here; a book has some
+/* The formats Discover offers, the ones readers use most (never plain text, which has no chapters or cover), all of which KOReader opens here; a book has some
  * of them, one bit each, shown in this order and the first it has picked. Each source's EPUB is the one it
- * advises; a Gutenberg "Kindle" file is KF8, which is AZW3. */
-enum { EREADEROS_EPUB, EREADEROS_AZW3, EREADEROS_MOBI, EREADEROS_PDF, EREADEROS_FORMATS };
+ * advises. */
+enum { EREADEROS_EPUB, EREADEROS_MOBI, EREADEROS_PDF, EREADEROS_FORMATS };
 static const struct { const char *code, *label, *ext; } ereaderos_formats[EREADEROS_FORMATS] = {
-    { "epub", "EPUB", "epub" }, { "azw3", "AZW3", "azw3" }, { "mobi", "MOBI", "mobi" }, { "pdf", "PDF", "pdf" },
+    { "epub", "EPUB", "epub" }, { "mobi", "MOBI", "mobi" }, { "pdf", "PDF", "pdf" },
 };
-/* What a book has when its source did not say: every Standard Ebooks book comes as EPUB and AZW3. */
-static inline unsigned ereaderos_formats_of(const char *id) { return !strncmp(id, "pg:", 3) ? 1u : 3u; }
+/* What a book has when its source did not say: every book, from either source, comes as EPUB. */
+static inline unsigned ereaderos_formats_of(const char *id) { (void)id; return 1u << EREADEROS_EPUB; }
 enum { EREADEROS_FOUND = 56 }; /* one page of Discover at most: Standard Ebooks' 24 and Gutenberg's 32 */
 
 /* A book Discover gets, named "Title - Author" with the marks a FAT card refuses made plain: the worker
@@ -135,7 +135,7 @@ bool ereaderos_dark(void);
 /* The device this runs on: its names in /dev and /sys, as data. */
 enum { EREADEROS_LIGHT_MAX = 24 };
 struct ereaderos_device {
-    const char *compatible, *name, *panel, *touch, *touch_irq, *power_key, *cover, *light, *battery, *rtc, *udc;
+    const char *compatible, *name, *panel, *touch, *touch_irq, *power_key, *cover, *light, *battery, *charger, *rtc, *udc;
     const char *wifi_driver, *wifi_host, *wifi_module, *wifi_options;
     short levels[EREADEROS_LIGHT_MAX + 1];
 };
@@ -145,7 +145,7 @@ int ereaderos_light_set(int level);
 int ereaderos_light_show(int level);
 char ereaderos_process(pid_t pid, unsigned long long *since);
 extern void (*ereaderos_warm_tick)(void);
-struct ereaderos_battery { int percent, millivolts; bool charging, draining; };
+struct ereaderos_battery { int percent, millivolts; bool charging, draining, cable; };
 bool ereaderos_battery(struct ereaderos_battery *battery);
 int ereaderos_panel_portrait(int fd);
 
@@ -174,10 +174,10 @@ int ereaderos_request(const char *request, char *reply, size_t size);
 int ereaderos_wpa_open(void);
 ssize_t ereaderos_wpa(const char *command, char *reply, size_t size);
 
-/* ereaderosd only: the current book's sleep screen, then the saved screen on wake. */
-int ereaderos_sleep_screen(bool show);
-/* ereaderosd only: the screen that stays while the Kindle is off. */
-int ereaderos_off_screen(bool empty);
+/* ereaderosd only: the current book's sleep screen, or the charging one over it, then the saved screen on
+ * wake; or the screen that stays while the Kindle is off. */
+enum ereaderos_rest : uint8_t { EREADEROS_REST_AWAKE, EREADEROS_REST_ASLEEP, EREADEROS_REST_CHARGING, EREADEROS_REST_EMPTY, EREADEROS_REST_OFF };
+int ereaderos_sleep_screen(enum ereaderos_rest rest);
 /* ereaderosd only: a short notice over any app; NULL takes it away again. */
 int ereaderos_notice(const char *text);
 

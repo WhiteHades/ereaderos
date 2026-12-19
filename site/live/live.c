@@ -121,7 +121,7 @@ static void sleep_page(bool on)
 {
     if (on == asleep) return;
     if (on) kept_tab = tab;
-    (void)ereaderos_sleep_screen(on);
+    (void)ereaderos_sleep_screen(on ? EREADEROS_REST_ASLEEP : EREADEROS_REST_AWAKE);
     (void)ui_open(); /* on the device another process slept, and closed its own */
     asleep = on;
     if (!on) tab = kept_tab, books_stale = true, load();
@@ -243,7 +243,7 @@ void EXPORT(live_start)(int width, int height, int zone)
                                           "/ebooks/bram-stoker/dracula\tDracula\tBram Stoker\n"
                                           "/ebooks/jane-austen/pride-and-prejudice\tPride and Prejudice\tJane Austen\n"
                                           "/ebooks/mary-shelley/frankenstein\tFrankenstein\tMary Shelley\n" /* one not in the library */
-                                          "pg:11\tAlice's Adventures in Wonderland\tLewis Carroll\t23\n" }, /* and one of Gutenberg's */
+                                          "pg:11\tAlice's Adventures in Wonderland\tLewis Carroll\t3\n" }, /* and one of Gutenberg's */
     };
     for (size_t i = 0; i < sizeof seed / sizeof *seed; ++i) disk_put(seed[i].path, seed[i].text, strlen(seed[i].text), 0);
     /* KOReader's own logo, made gray on the device by ereaderos-gray, which the page cannot run: older than its gray copy. */
@@ -362,7 +362,7 @@ void EXPORT(live_back)(int book, int page)
 void EXPORT(live_power)(void) { sleep_page(!asleep); }
 int EXPORT(live_asleep)(void) { return asleep; }
 int EXPORT(live_wish)(void) { int w = wish; wish = 0; return w; }
-void EXPORT(live_off)(void) { (void)ereaderos_off_screen(false); }
+void EXPORT(live_off)(void) { (void)ereaderos_sleep_screen(EREADEROS_REST_OFF); }
 /* Once a minute: the clock, and night mode on its schedule. */
 void EXPORT(live_tick)(void)
 {

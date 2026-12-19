@@ -37,23 +37,52 @@ static size_t stories(void)
     STORY("a slide up from the light closes quick controls and leaves the light") { ++n; tap_at(536, 40); int y = SLIDER.y + 60, was = setting("frontlight", -1); touch_at(0, SLIDER.x + SLIDER.w - 30, y); touch_at(1, SLIDER.x + SLIDER.w - 30, y - 200); touch_at(2, SLIDER.x + SLIDER.w - 30, y - 300); if (sheet || setting("frontlight", -1) != was || ereaderos_light_get() != was) fail("story", "%s", story); }
     STORY("in the raised strip, a tap on the cover reads on and a hold goes Home") { ++n; go(SETTINGS); tap("Personalize"); tap("Style"); tap_at(line_card(STRIP).x + 100, line_card(STRIP).y + 200); tap("Personalize"); tap("Settings"); struct ui_box b = slot_box(FIRST_PLACE + tab_place(HOME), DOCK); tap_at(536, 1430); hold_at(b.x + TAB / 2, DOCK.y + DOCK.h - 20); see("Continue reading"); tap_at(536, 1430); tap_at(b.x + TAB / 2, DOCK.y + DOCK.h - 20); opened_book("The Count of Monte Cristo"); }
     STORY("fast typing keeps every key, fingers overlapping") { ++n; go(APPS); tap("Discover"); tap("Search"); see("Title or author"); roll('m', 'o'); key("by"); see("moby"); }
-    STORY("discover opens on its shelves, searches, and a book's page adds it to the library") { ++n; go(APPS); tap("Discover"); see("Popular"); see("Frankenstein");
-        tap("Search"); see("Title or author"); key("moby"); key_enter(); see("In library"); see("Free books from Standard Ebooks and Project Gutenberg");
+    STORY("discover opens on its shelves, searches, and a book's page asks to add it, saying so when it cannot") { ++n; go(APPS); tap("Discover"); see("Popular"); see("Frankenstein");
+        tap("Search"); see("Title or author"); key("moby"); key_enter(); see("In library");
         see("In library"); tap("In library"); see("Book"); see("Read"); gone("Add to library"); tap("Discover");
-        tap("Frankenstein"); see("Add to library"); see("EPUB"); see("AZW3"); gone("MOBI"); gone("PDF"); tap("AZW3"); tap("Add to library"); see("Try again"); }
+        tap("Frankenstein"); see("Add to library"); gone("AZW3"); gone("MOBI"); gone("PDF"); tap("Add to library"); see("Try again"); }
     STORY("discover shows covers or a list, as library does, from the same choice") { ++n; go(APPS); tap("Discover"); see("In library"); see("Frankenstein"); gone("Herman Melville");
         tap_at(VIEW.x + VIEW.w / 2, VIEW.y + VIEW.h / 2); see("Herman Melville"); see("In library"); tap("Apps"); go(SETTINGS); tap("Personalize"); see("Library and Discover"); see("List");
         tap("Library and Discover"); tap("Covers"); tap("Personalize"); see("Covers"); }
-    STORY("discover keeps its books in view when the view changes in settings") { ++n; go(APPS); tap("Discover"); discover.page = 4; /* a later screen of a long list */
+    STORY("discover keeps its books in view when the view changes in settings") { ++n; /* a shelf of 30, its third screen of covers */
+        char many[2048], was[2048] = "";
+        size_t k = 0;
+        ssize_t had = ereaderos_read_file(EREADEROS_RUN "/discover/list", was, sizeof was); /* the other stories' list, put back after */
+        for (int b = 1; b <= 30; ++b) k += (size_t)snprintf(many + k, sizeof many - k, "/ebooks/a-writer/book-%d\tBook %d\tA Writer\n", b, b);
+        disk_put(EREADEROS_RUN "/discover/list", many, k, 0);
+        go(APPS); tap("Discover"); swipe(900, 700, 150, 700); swipe(900, 700, 150, 700); see("Book 25");
         tap("Apps"); go(SETTINGS); tap("Personalize"); tap("Library and Discover"); tap("List"); tap("Personalize"); tap("Settings"); go(APPS); tap("Discover");
-        see("Frankenstein"); see("Herman Melville"); }
+        see("Book 25");
+        if (had > 0) disk_put(EREADEROS_RUN "/discover/list", was, (size_t)had, 0); }
+    STORY("back from a collection's page returns to the page it was opened from") { ++n;
+        char name[16];
+        for (int c = 1; c <= 20; ++c) snprintf(name, sizeof name, "Shelf %02d", c), (void)collections_add(name, nullptr);
+        (void)collections_add("Zeta", nullptr), (void)collections_add("Zeta/Inner", nullptr), load();
+        go(LIBRARY_TAB); tap("All books"); for (int k = 0; k < 4 && !find("Zeta"); ++k) swipe(900, 700, 150, 700);
+        tap("Zeta"); see("All in Zeta"); tap("Back"); see("Zeta"); gone("All in Zeta"); }
     STORY("a book's page says where it is from, its facts and what it is, and all of it a tap on") { ++n; go(APPS); tap("Discover"); tap("Frankenstein");
         see("Standard Ebooks"); see("Reading time"); see("5 h 12 min"); see("77,898"); see("English"); see("More about this book");
         tap("More about this book"); see("About this book"); swipe(900, 700, 150, 700); see("Details"); see("Fairly difficult"); see("12 May 2015"); see("Horror, Science fiction");
         tap("Book"); see("Add to library"); tap("More by Mary Shelley"); see("“Mary Shelley”"); }
+    STORY("a new kindle finds books on standard ebooks, and gutenberg waits to be turned on") { ++n; /* the config without either switch */
+        char was[2048] = "", kept_lines[2048];
+        size_t k = 0;
+        (void)ereaderos_read_file(EREADEROS_CONFIG, was, sizeof was);
+        for (const char *l = was; *l; l += strcspn(l, "\n") + (l[strcspn(l, "\n")] != 0))
+            if (strncmp(l, "discover_", 9)) k += (size_t)snprintf(kept_lines + k, sizeof kept_lines - k, "%.*s\n", (int)strcspn(l, "\n"), l);
+        disk_put(EREADEROS_CONFIG, kept_lines, k, 0), load();
+        go(APPS); tap("Discover"); tap("Popular"); gone("Most read"); see("Adventure"); }
+    STORY("a collection holds collections: its page shows them, a shelf of it holds their books, back goes up") { ++n;
+        const char *book = at(list.items[0].path), *title = at(list.items[0].title);
+        (void)collections_add("Fantasy", nullptr), (void)collections_add("Fantasy/Tolkien", book), load();
+        go(LIBRARY_TAB); tap("All books"); see("Fantasy"); gone("Tolkien"); tap("Fantasy"); see("All in Fantasy"); see("Tolkien");
+        tap("New collection"); key("dwarves"); tap("Create"); see("Dwarves"); see("Tolkien");
+        if (coll_find("Fantasy/Dwarves", 15) == collections_count()) fail("story", "%s: the new one is not inside", story);
+        tap("All in Fantasy"); see(title); tap("Fantasy"); see("All books"); tap("Fantasy"); see("All in Fantasy"); tap("Back"); see("All books"); gone("All in Fantasy"); }
     STORY("each source can be turned off, and discover shows only what is on") { ++n; go(SETTINGS); tap("Discover"); see("Standard Ebooks"); see("Project Gutenberg");
         tap("Project Gutenberg"); tap("Settings"); go(APPS); tap("Discover"); tap("Popular"); gone("Most read"); see("Adventure"); tap("Discover"); tap("Apps");
-        go(SETTINGS); tap("Discover"); tap("Standard Ebooks"); tap("Settings"); go(APPS); tap("Discover"); see("Every source is off. Turn one on in Settings, under Discover."); }
+        go(SETTINGS); tap("Discover"); tap("Standard Ebooks"); tap("Settings"); go(APPS); tap("Discover"); see("Every source is off");
+        tap_at(M + 80, FILTER.y + FILTER.h / 2); see("Every source is off"); }
     STORY("koreader's edit of a book's title and author stands over the book's own, in the library too") { ++n;
         static const char custom[] = "return {\n    [\"custom_props\"] = {\n        [\"authors\"] = \"Abraham Stoker\",\n        [\"title\"] = \"Dracula, as edited\",\n    },\n}\n";
         disk_put(DOCS "Dracula - Bram Stoker.sdr/custom_metadata.lua", custom, sizeof custom - 1, 0); books_stale = true;
@@ -77,7 +106,7 @@ static size_t stories(void)
         for (const char *c = right; *c; ++c) { struct ui_box b = pin_key(*c == 'k' ? 9 : *c == '0' ? 10 : *c - '1'); tap_at(b.x + b.w / 2, b.y + b.h / 2); }
         gone("Enter your PIN"); see("Change PIN"); (void)ereaderos_config_set("pin", ""); }
     STORY("a book's page offers the formats its source has, the first picked") { ++n; go(APPS); tap("Discover"); tap("Search"); key("alice"); key_enter();
-        tap("Alice's Adventures in Wonderland"); see("EPUB"); see("AZW3"); see("MOBI"); gone("PDF"); tap("MOBI"); see("Add to library"); }
+        tap("Alice's Adventures in Wonderland"); see("EPUB"); gone("AZW3"); see("MOBI"); gone("PDF"); tap("MOBI"); see("Add to library"); }
     STORY("a book is on this kindle by its title and author, whoever offers it and however they are written") { ++n;
         char t[256], u[256]; ereaderos_book_key("The Count of Monte Cristo: A Romance", true, t), ereaderos_book_key("Count of Monte-Cristo", true, u);
         if (strcmp(t, u)) fail("story", "%s: titles %s and %s differ", story, t, u);

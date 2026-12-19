@@ -145,8 +145,8 @@ static int zone = 360, text_size, line_style, night;
 
 static void start_over(void)
 {
-    char config[96];
-    snprintf(config, sizeof config, "library_grid=1\nwifi=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\nline=%d\ndark=%d\n", zone, text_size, line_style, night);
+    char config[192];
+    snprintf(config, sizeof config, "library_grid=1\nwifi=1\ndiscover_gutenberg=1\nfrontlight=12\nutc_minutes=%d\ninterface_size=%d\nline=%d\ndark=%d\n", zone, text_size, line_style, night);
     disk_put(EREADEROS_CONFIG, config, strlen(config), 0);
     disk_put(KO_HOME "/settings/collection.lua", "return {\n}\n", 11, 0);
     static const char opened_books[] = "return {\n    [1] = {\n        [\"file\"] = \"" DOCS "The Count of Monte Cristo - Alexandre Dumas.epub\",\n    },\n    [2] = {\n        [\"file\"] = \"" DOCS "Dracula - Bram Stoker.epub\",\n    },\n}\n";
@@ -227,7 +227,7 @@ static void check_text(const struct shown *s)
     for (size_t i = 0; i < sizeof heavy / sizeof *heavy; ++i) if (strstr(s->text, heavy[i])) fail("wording", "\"%s\" says \"%s\"", s->text, heavy[i]);
     if (from_books(s->text) || strlen(s->text) < 3) return;
     static const char *const names[] = { "Wi-Fi", "LocalSend", "KOReader", "Terminal", "Linux", "Kindle", "Home", "Library", "Discover", "Files", "Apps", "Settings", "UTC", "EPUB",
-                                         "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM", "Standard Ebooks", "Ebooks", "Project Gutenberg", "Gutenberg", "EPUB", "AZW3", "MOBI", "PDF", "PIN" };
+                                         "MB", "GB", "KB", "Cafe", "ID", "IP", "SSH", "USB", "OK", "CPU", "Page", "KUAL", "Start ereaderOS", "AM", "PM", "Standard Ebooks", "Ebooks", "Project Gutenberg", "Gutenberg", "EPUB", "MOBI", "PDF", "PIN" };
     int capitals = 0;
     for (const char *c = strchr(s->text, ' '); c && c[1]; c = strchr(c + 1, ' ')) {
         bool named = c[1] < 'A' || c[1] > 'Z' || (c > s->text && strchr(".:,?", c[-1]));
@@ -499,7 +499,7 @@ static void shots(void)
         go(SETTINGS), shot("book-home-settings");
         start_over(), swipe(500, 1100, 500, 500), shot("shelf-arrows");
         start_over(), go(APPS), tap("Discover"), shot("discover-shelf"), tap("Search"), key("moby"), shot("discover-search");
-        key_enter(), shot("discover-results"), tap("In library"), shot("discover-book"), tap("Discover"), tap("Frankenstein"), shot("discover-formats"), tap("More about this book"), shot("discover-about"), swipe(900, 700, 150, 700), shot("discover-about2"), tap("Book"), tap("AZW3"), shot("discover-azw3"), tap("Discover"), tap("Alice's Adventures in Wonderland"), tap("MOBI"), shot("discover-gutenberg"),
+        key_enter(), shot("discover-results"), tap("In library"), shot("discover-book"), tap("Discover"), tap("Frankenstein"), shot("discover-formats"), tap("More about this book"), shot("discover-about"), swipe(900, 700, 150, 700), shot("discover-about2"), tap("Book"), tap("Discover"), tap("Alice's Adventures in Wonderland"), tap("MOBI"), shot("discover-gutenberg"),
             tap("Discover"), tap_at(M + 80, FILTER.y + FILTER.h / 2), shot("discover-shelves");
         start_over(), go(LIBRARY_TAB), tap("All books"), tap("New collection"), key("poems"), shot("new-collection"), tap("123"), tap("#+="), shot("symbols");
     }
