@@ -15,6 +15,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <ftw.h>
 #include <limits.h>
 #include <math.h>
 #include <signal.h>
@@ -231,6 +232,23 @@ static bool text_at(const char *from, const char *end, char *out, size_t size)
     return *p == '<';
 }
 
+/* One axis of a scale: output pixel i covers source pixels first[i] onwards, the k-th by w[i * most + k] 256ths
+ * of it; a picture smaller than its box is spread, each output pixel one source pixel's worth, blended. */
+static int *axis(int n, double scale, int offset, int most, uint16_t *w)
+{
+    int *first = w ? malloc(sizeof *first * (size_t)n) : nullptr;
+    for (int i = 0; first && i < n; ++i) {
+        double a = (i + offset) / scale, b = (i + offset + 1) / scale;
+        if (b - a < 1) { double c = (a + b) / 2; a = c - 0.5, b = c + 0.5; }
+        first[i] = (int)floor(a);
+        for (int k = 0; k < most; ++k) {
+            double lo = fmax(a, first[i] + k), hi = fmin(b, first[i] + k + 1);
+            w[i * most + k] = hi > lo ? (uint16_t)lrint((hi - lo) * 256) : 0;
+        }
+    }
+    return first;
+}
+
 /* A picture as Home draws it: gray, WIDTH x HEIGHT, its clear parts white. `fill` crops evenly to fill the
  * box (a cover); else the whole picture fits inside it (a logo). Written whole, then put in place. */
 static bool gray(const uint8_t *data, size_t size, int width, int height, bool fill, const char *path)
@@ -238,28 +256,44 @@ static bool gray(const uint8_t *data, size_t size, int width, int height, bool f
     int w, h, channels;
     uint8_t *image = size < INT_MAX ? stbi_load_from_memory(data, (int)size, &w, &h, &channels, 2) : nullptr;
     if (!image) return false;
-    uint8_t *out = malloc((size_t)width * (size_t)height);
     double a = (double)width / w, b = (double)height / h, scale = fill == (a > b) ? a : b;
-    int dx = (int)(w * scale - width) / 2, dy = (int)(h * scale - height) / 2;
+    int dx = (int)(w * scale - width) / 2, dy = (int)(h * scale - height) / 2, most = (int)ceil(1 / scale) + 2;
     /* Each cover pixel is the average of all the picture under it, the edge pixels by how much of them it
-     * covers: no detail skipped, so no jagged edges or moiré. Outside the picture is the page: white. */
-    for (int y = 0; out && y < height; ++y)
+     * covers: no detail skipped, so no jagged edges or moiré. Outside the picture is the page: white. Done
+     * one axis at a time in whole numbers (256ths of a pixel), a cover from a 1400 x 2100 picture in tens of ms. */
+    uint16_t *wx = calloc((size_t)width * (size_t)most, sizeof *wx), *wy = calloc((size_t)height * (size_t)most, sizeof *wy);
+    int *fx = axis(width, scale, dx, most, wx), *fy = axis(height, scale, dy, most, wy);
+    uint32_t *across = malloc((size_t)h * (size_t)width * sizeof *across), *sx = calloc((size_t)width, sizeof *sx);
+    uint8_t *out = malloc((size_t)width * (size_t)height);
+    bool made = wx && wy && fx && fy && across && sx && out;
+    for (int x = 0; made && x < width; ++x) for (int k = 0; k < most; ++k) sx[x] += wx[x * most + k];
+    for (int y = 0; made && y < h; ++y) { /* each picture row, across: the page's white under clear parts */
+        const uint8_t *row = image + 2 * (size_t)y * (size_t)w;
         for (int x = 0; x < width; ++x) {
-            double x0 = (x + dx) / scale, x1 = (x + dx + 1) / scale, y0 = (y + dy) / scale, y1 = (y + dy + 1) / scale, sum = 0, area = 0;
-            if (x1 - x0 < 1) { double c = (x0 + x1) / 2; x0 = c - 0.5, x1 = c + 0.5; } /* larger than the picture: one pixel's worth, blended */
-            if (y1 - y0 < 1) { double c = (y0 + y1) / 2; y0 = c - 0.5, y1 = c + 0.5; }
-            for (int sy = (int)floor(y0); sy < (int)ceil(y1); ++sy)
-                for (int sx = (int)floor(x0); sx < (int)ceil(x1); ++sx) {
-                    double wx = fmin(x1, sx + 1) - fmax(x0, sx), wy = fmin(y1, sy + 1) - fmax(y0, sy);
-                    if (wx <= 0 || wy <= 0) continue;
-                    const uint8_t *p = sx < 0 || sy < 0 || sx >= w || sy >= h ? (const uint8_t[]){ 255, 255 } : image + 2 * ((size_t)sy * (size_t)w + (size_t)sx);
-                    sum += wx * wy * (p[0] * p[1] + 255 * (255 - p[1])) / 255.0, area += wx * wy;
-                }
-            out[(size_t)y * (size_t)width + (size_t)x] = (uint8_t)lrint(area > 0 ? sum / area : 255);
+            uint32_t sum = 0;
+            for (int k = 0, at = fx[x]; k < most; ++k, ++at) {
+                unsigned alpha = at < 0 || at >= w ? 0 : row[2 * at + 1], v = alpha == 255 ? row[2 * at] /* opaque, as a JPEG is */
+                    : (((at < 0 || at >= w ? 0 : row[2 * at] * alpha) + 255 * (255 - alpha)) * 257 + 32896) >> 16; /* x / 255, rounded, with no divide: the A9 has none */
+                sum += wx[x * most + k] * v;
+            }
+            across[(size_t)y * (size_t)width + (size_t)x] = sum;
         }
+    }
+    for (int y = 0; made && y < height; ++y) /* then down */
+        for (int x = 0; x < width; ++x) {
+            uint64_t sum = 0, area = 0;
+            for (int k = 0, at = fy[y]; k < most; ++k, ++at) {
+                uint16_t weight = wy[y * most + k];
+                sum += (uint64_t)weight * (at < 0 || at >= h ? 255u * sx[x] : across[(size_t)at * (size_t)width + (size_t)x]), area += weight;
+            }
+            area *= sx[x];
+            out[(size_t)y * (size_t)width + (size_t)x] = (uint8_t)(area ? (sum + area / 2) / area : 255);
+        }
+    free(wx), free(wy), free(fx), free(fy), free(across), free(sx);
+    if (!made) free(out), out = nullptr;
     stbi_image_free(image);
-    char temp[300];
-    snprintf(temp, sizeof temp, "%s.part", path);
+    char temp[PATH_MAX];
+    if ((size_t)snprintf(temp, sizeof temp, "%s.part", path) >= sizeof temp) { free(out); return false; }
     int fd = out ? open(temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
     size_t bytes = (size_t)width * (size_t)height;
     bool ok = fd >= 0 && write(fd, out, bytes) == (ssize_t)bytes;
@@ -300,16 +334,131 @@ static bool cover(const char *url, const char *path)
 }
 
 /* ereaderos-gray PICTURE OUT SIZE: an app's own logo, PNG or JPEG, fitted in a gray square for Home. */
+static int epub_visit(const char *path, const struct stat *st, int type, struct FTW *walk);
 int ereaderos_gray(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "covers")) return nftw(argv[2], epub_visit, 16, FTW_PHYS | FTW_ACTIONRETVAL) < 0;
     int side = argc == 4 ? atoi(argv[3]) : 0, fd = side > 0 && side <= 512 ? open(argv[1], O_RDONLY | O_CLOEXEC) : -1;
     struct stat st;
     uint8_t *data = fd >= 0 && !fstat(fd, &st) && st.st_size > 0 && st.st_size <= 4 << 20 ? malloc((size_t)st.st_size) : nullptr;
     bool ok = data && read(fd, data, (size_t)st.st_size) == st.st_size && gray(data, (size_t)st.st_size, side, side, false, argv[2]);
     if (fd >= 0) close(fd);
     free(data);
-    if (!ok) fputs("usage: ereaderos-gray PICTURE OUT SIZE (a PNG or JPEG)\n", stderr);
+    if (!ok) fputs("usage: ereaderos-gray PICTURE OUT SIZE | covers LIBRARY\n", stderr);
     return !ok;
+}
+
+static unsigned u16(const uint8_t *p) { return (unsigned)p[0] | (unsigned)p[1] << 8; }
+static size_t u32(const uint8_t *p) { return (size_t)p[0] | (size_t)p[1] << 8 | (size_t)p[2] << 16 | (size_t)p[3] << 24; }
+
+/* A file inside a zip, by name, whole: stored or deflated. The central directory is believed only within the
+ * archive; anything that points outside it, or a file over 16 MB, is no file. */
+static uint8_t *zip_file(const uint8_t *z, size_t size, const char *name, size_t *got)
+{
+    const size_t want = strlen(name);
+    size_t end = size >= 22 ? size - 22 : 0;
+    while (end > 0 && size - end < 65557 && memcmp(z + end, "PK\5\6", 4)) --end;
+    if (size < 22 || memcmp(z + end, "PK\5\6", 4)) return nullptr;
+    size_t at = u32(z + end + 16), n = u16(z + end + 10);
+    for (size_t i = 0; i < n && at + 46 <= size && !memcmp(z + at, "PK\1\2", 4); ++i) {
+        size_t method = u16(z + at + 10), packed = u32(z + at + 20), whole = u32(z + at + 24), length = u16(z + at + 28);
+        size_t skip = 46 + length + u16(z + at + 30) + u16(z + at + 32), local = u32(z + at + 42);
+        if (at + 46 + length <= size && length == want && !memcmp(z + at + 46, name, want) && local + 30 <= size && whole <= 16 << 20) {
+            size_t data = local + 30 + u16(z + local + 26) + u16(z + local + 28);
+            if (data > size || packed > size - data) return nullptr;
+            uint8_t *out = nullptr;
+            int length_out = 0;
+            if (method == 0 && (out = malloc(packed + 1))) memcpy(out, z + data, packed), length_out = (int)packed;
+            else if (method == 8 && packed < INT_MAX && (out = (uint8_t *)stbi_zlib_decode_noheader_malloc((const char *)z + data, (int)packed, &length_out))) {
+                uint8_t *ended = realloc(out, (size_t)length_out + 1); /* text is read as a string: it ends */
+                if (ended) out = ended, out[length_out] = '\0';
+                else free(out), out = nullptr;
+            }
+            if (out && method == 0) out[packed] = '\0';
+            *got = (size_t)length_out;
+            return out;
+        }
+        at += skip;
+    }
+    return nullptr;
+}
+
+/* An attribute's value inside one tag (from < to >), into out; false when the tag has none. */
+static bool attribute(const char *tag, const char *end, const char *name, char *out, size_t size)
+{
+    size_t n = strlen(name);
+    for (const char *p = tag; p + n + 2 < end; ++p)
+        if ((p[-1] == ' ' || p[-1] == '\n' || p[-1] == '\t') && !strncmp(p, name, n) && p[n] == '=' && (p[n + 1] == '"' || p[n + 1] == '\'')) {
+            const char *v = p + n + 2, *close = memchr(v, p[n + 1], (size_t)(end - v));
+            if (!close || (size_t)(close - v) >= size) return false;
+            memcpy(out, v, (size_t)(close - v)), out[close - v] = '\0';
+            return true;
+        }
+    return false;
+}
+
+/* The next tag of this name, not one whose name only starts with it (<rootfile, not <rootfiles>). */
+static const char *tag_named(const char *from, const char *name)
+{
+    size_t n = strlen(name);
+    for (const char *t = from; (t = strstr(t, name)); t += n)
+        if (t[n] == ' ' || t[n] == '\n' || t[n] == '\t' || t[n] == '\r' || t[n] == '/' || t[n] == '>') return t;
+    return nullptr;
+}
+
+/* An EPUB's cover picture, as its package names it: the item marked cover-image (EPUB 3), else the one its
+ * cover meta names (EPUB 2). Its path inside the zip goes to out. */
+static bool epub_cover(const char *opf, const char *dir, char *out, size_t size)
+{
+    char id[200] = "", value[300], href[300] = "";
+    for (const char *m = opf; (m = tag_named(m, "<meta")); ++m) {
+        const char *end = strchr(m, '>');
+        if (end && attribute(m + 1, end, "name", value, sizeof value) && !strcmp(value, "cover") && attribute(m + 1, end, "content", id, sizeof id)) break;
+    }
+    for (int pass = 0; pass < 2 && !*href; ++pass) /* the item marked cover-image first, wherever it is; then the meta's */
+        for (const char *t = opf; !*href && (t = tag_named(t, "<item")); ++t) {
+            const char *end = strchr(t, '>');
+            if (!end) break;
+            bool wanted = pass == 0 ? attribute(t + 1, end, "properties", value, sizeof value) && strstr(value, "cover-image")
+                                    : *id && attribute(t + 1, end, "id", value, sizeof value) && !strcmp(value, id);
+            if (wanted && !attribute(t + 1, end, "href", href, sizeof href)) *href = '\0';
+        }
+    if (!*href) return false;
+    size_t n = (size_t)snprintf(out, size, "%s%s", dir, href);
+    char *w = out;
+    for (const char *r = out; *r; ++r) /* %20 and its kind, as the href escapes them */
+        if (*r == '%' && isxdigit((unsigned char)r[1]) && isxdigit((unsigned char)r[2])) *w++ = (char)strtol((char[3]){ r[1], r[2], 0 }, nullptr, 16), r += 2;
+        else *w++ = *r;
+    *w = '\0';
+    return n < size;
+}
+
+/* Each EPUB in the library without Home's cover gets one, read straight from the book: its package names the
+ * picture, no reader is started. A book whose cover is not found is left to the reader's own pass. */
+static int epub_visit(const char *path, const struct stat *st, int type, struct FTW *walk)
+{
+    const char *name = path + walk->base, *dot = strrchr(name, '.');
+    if (type == FTW_D) return walk->level && (*name == '.' || (dot && !strcasecmp(dot, ".sdr")) || !strcmp(name, "dictionaries")) ? FTW_SKIP_SUBTREE : FTW_CONTINUE;
+    if (type != FTW_F || *name == '.' || !dot || strcasecmp(dot, ".epub") || st->st_size < 22) return FTW_CONTINUE;
+    char sidecar[4200], made[4240], opf_name[600] = "", cover[1000];
+    snprintf(sidecar, sizeof sidecar, "%.*s.sdr", (int)(dot - path), path);
+    snprintf(made, sizeof made, "%s/ereaderos-cover-fill.gray", sidecar);
+    if (!access(made, F_OK)) return FTW_CONTINUE;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    uint8_t *z = fd >= 0 ? mmap(nullptr, (size_t)st->st_size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+    if (fd >= 0) close(fd);
+    if (z == MAP_FAILED) return FTW_CONTINUE;
+    size_t got = 0, size = (size_t)st->st_size;
+    char *container = (char *)zip_file(z, size, "META-INF/container.xml", &got), *opf = nullptr;
+    const char *rootfile = container ? tag_named(container, "<rootfile") : nullptr, *end = rootfile ? strchr(rootfile, '>') : nullptr;
+    if (end && attribute(rootfile + 1, end, "full-path", opf_name, sizeof opf_name)) opf = (char *)zip_file(z, size, opf_name, &got);
+    char dir[600];
+    snprintf(dir, sizeof dir, "%.*s", strrchr(opf_name, '/') ? (int)(strrchr(opf_name, '/') - opf_name + 1) : 0, opf_name);
+    uint8_t *picture = opf && epub_cover(opf, dir, cover, sizeof cover) ? zip_file(z, size, cover, &got) : nullptr;
+    if (picture) (void)mkdir(sidecar, 0755), (void)gray(picture, got, 240, 320, true, made);
+    free(picture), free(opf), free(container);
+    munmap(z, size);
+    return FTW_CONTINUE;
 }
 
 
