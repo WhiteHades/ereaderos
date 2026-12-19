@@ -746,8 +746,11 @@ static bool copy_whole(const char *from, const char *to)
 static void owner_change(enum owner how)
 {
     char kept[128];
+    /* A setting not kept was not there, so it goes; one that will not copy stays as it is, and the
+     * collections, the library's, stay whatever was kept. */
     for (size_t i = 0; how == RESTORE_SETTINGS && i < EREADEROS_SETTINGS_FILES; ++i)
-        if (ereaderos_kept_setting(i, kept), !copy_whole(kept, ereaderos_settings_files[i])) (void)unlink(ereaderos_settings_files[i]); /* kept as it was: none */
+        if (ereaderos_kept_setting(i, kept), !copy_whole(kept, ereaderos_settings_files[i]) && i + 1 < EREADEROS_SETTINGS_FILES && access(kept, F_OK) && errno == ENOENT)
+            (void)unlink(ereaderos_settings_files[i]);
     for (size_t i = 0; how == RESET_SETTINGS && i + 1 < EREADEROS_SETTINGS_FILES; ++i) (void)unlink(ereaderos_settings_files[i]);
     static const char *const owners[] = { "/mnt/us/documents", "/mnt/us/koreader", "/mnt/us/ereaderos", "/mnt/us/screensavers", "/mnt/us/apps",
                                           "/mnt/us/.config", "/mnt/us/.local/share", "/mnt/us/.cache" };
