@@ -49,6 +49,9 @@ function M.install(Device)
     -- here changes it there, and a scheduled change arrives with the next touch,
     -- when the screen draws anyway.
     local screen = Device.screen
+    -- The panel's waveform holds modes 0 to 9, and the display driver takes a mode as an index into it:
+    -- the night page turn KOReader asks of a PW4, GL16_INV (11), lies past its end. GC16 is in it.
+    if screen.waveform_full then screen.waveform_night, screen.night_is_reagl = screen.waveform_full, false end
     local night, looked = screen.toggleNightMode, 0
     if screen.night_mode ~= native.ereaderos_dark() then night(screen) end
     if G_reader_settings then G_reader_settings:saveSetting("night_mode", screen.night_mode) end
