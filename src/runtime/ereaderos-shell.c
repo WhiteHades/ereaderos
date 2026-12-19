@@ -2965,6 +2965,8 @@ static bool press_cover(struct ui_touch t, struct ui_box hit, int x, int y, int 
 }
 
 static bool hold(struct ui_touch t, struct ui_box b) { return t.gesture == UI_HOLD && press(t, b); }
+/* A book row's arrow opens its page, as a hold on the row does: the tap that does what the hold does. */
+static bool book_page(struct ui_touch t, struct ui_box b) { return t.gesture == UI_HOLD ? press(t, b) : t.x >= UI_W - M - 104 && press(t, b); }
 static bool hold_cover(struct ui_touch t, struct ui_box hit, int x, int y, int w, int h)
 {
     return t.gesture == UI_HOLD && press_cover(t, hit, x, y, w, h);
@@ -4116,7 +4118,7 @@ static void on_keys(struct ui_touch t)
     if (k == 2) { if (list.shown) open_book(&list.items[list.view[0]], nullptr); return; }
     if (!k) { /* a hold first, as in the Library: the press under it would open the book */
         for (size_t i = 0; i < list.shown && i < search_rows(); ++i)
-            if (hold(t, row((int)i))) { show_details(list.view[i]); return; }
+            if (book_page(t, row((int)i))) { show_details(list.view[i]); return; }
             else if (press(t, row((int)i))) { open_book(&list.items[list.view[i]], nullptr); return; }
         return;
     }
@@ -4146,7 +4148,7 @@ static void on_library(struct ui_touch t)
     size_t first = page * per_page();
     for (size_t i = first; i < list.shown && i < first + per_page(); ++i) {
         struct ui_box b = grid ? cell(i - first) : row((int)(i - first));
-        if (grid ? hold_cover(t, b, b.x, b.y, COVER_W, COVER_H) : hold(t, b)) { show_details(list.view[i]); return; }
+        if (grid ? hold_cover(t, b, b.x, b.y, COVER_W, COVER_H) : book_page(t, b)) { show_details(list.view[i]); return; }
         if (grid ? press_cover(t, b, b.x, b.y, COVER_W, COVER_H) : press(t, b)) { open_book(&list.items[list.view[i]], nullptr); return; }
     }
 }
@@ -4160,7 +4162,7 @@ static void on_files(struct ui_touch t)
         struct ui_box b = row((int)(i - first));
         const struct item *it = &list.items[list.view[i]];
         if (it->kind == OTHER) continue; /* not a book: nothing to open, so no press shows */
-        if (hold(t, b)) { show_details(list.view[i]); return; }
+        if (it->kind == BOOK && book_page(t, b)) { show_details(list.view[i]); return; }
         if (!press(t, b)) continue;
         if (it->kind == BOOK) open_book(it, nullptr);
         else if (it->kind == FOLDER) { snprintf(folder, sizeof folder, "%s", at(it->path)); page = 0; load(); draw(BELOW); }
