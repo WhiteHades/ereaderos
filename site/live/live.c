@@ -371,7 +371,7 @@ void EXPORT(live_tick)(void)
     memcpy(before, status_text, sizeof before);
     if (ereaderos_dark() != night_shown) { apply_settings(); draw(SCREEN); return; }
     draw_status();
-    if (strcmp(before, status_text)) show(STATUS, false);
+    if (strcmp(before, status_text)) show(STATUS, false, false);
 }
 int EXPORT(live_light)(void) { return ereaderos_light_get(); }
 int EXPORT(live_dark)(void) { return ereaderos_dark(); }
