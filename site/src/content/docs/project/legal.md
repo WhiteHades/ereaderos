@@ -30,7 +30,7 @@ ereaderOS is an independent, free and open source project. It is not affiliated 
 | The running Kindle on the front page | The runtime above, with stb_truetype and stb_image (public domain), wasi-libc ([MIT](/licenses/wasi-libc.txt)) and KOReader's logo ([AGPL-3.0](/licenses/koreader-AGPL-3.0.txt)) |
 | The books and covers in its pictures, from Standard Ebooks, The Count of Monte Cristo first | Public domain in the United States; Standard Ebooks' own work CC0 |
 
-The source for every release is published with it.
+For a release, use the matching source archive and check the license notices included with each component.
 
 ## Your responsibility
 
