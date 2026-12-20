@@ -1,5 +1,5 @@
 // The Kindle on the page runs ereaderOS's own interface, compiled to
-// WebAssembly. It loads once the page is idle, draws only what a touch
+// WebAssembly. It loads when the reader comes into view, draws only what a touch
 // changed, and does nothing in between.
 import wasm from '../assets/live/ereaderos.wasm?url';
 
@@ -14,7 +14,8 @@ const pagesOf = (name: string) => {
 };
 const pages = names.map(pagesOf);
 const menu = pictures['../assets/live/pages/menu.avif'], terminal = pictures['../assets/live/pages/terminal.avif'];
-const W = 1072, H = 1448, LINE = 1396, PLACES = ['Home', 'Library', 'Files', 'Apps', 'Settings']; // the shell's own order of places
+const W = 1072, H = 1448, LINE = 1396;
+export const places = ['Home', 'Library', 'Files', 'Apps', 'Settings', 'Search']; // the shell's own order of places
 const CUE = 'This one is running. Try it.';
 
 type Live = Record<'live_start' | 'live_shelve' | 'live_home' | 'live_reset' | 'live_books' | 'live_touch' | 'live_lift' | 'live_book' | 'live_open' | 'live_says' | 'live_page' | 'live_place' | 'live_line' | 'live_pages' | 'live_back' | 'live_power' | 'live_asleep' | 'live_wish' | 'live_off' | 'live_tick' | 'live_light' | 'live_dark' | 'live_size' | 'live_whole' | 'live_changed' | 'live_pixels' | 'live_boxes' | '_initialize', (...n: number[]) => number> & { memory: WebAssembly.Memory };
@@ -186,6 +187,8 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
     if (a.y >= (H * 15) / 16 && -dy > 60 && -dy > Math.abs(dx)) leave(); // up from the bottom edge: Home, as on the device
     else if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
       if (dx > 0 && a.x < 64) leave(); else if (r.book >= 0) void turn(r.page + (dx < 0 ? 1 : -1));
+    } else if (r.book < 0) {
+      if (a.x >= 950 && a.y >= 790 && a.y < 878) leave(); // the close button on Terminal's extra row
     } else if (r.menu) {
       if (a.y > H * 0.07 && a.y < H * 0.13) leave(); else void turn(r.page); // the menu's own row for Home
     } else if (a.y < H * 0.12 || dy > 120) {
@@ -255,9 +258,9 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
       const n = Number(e.key);
       const keys: Record<string, () => void> = {
         ArrowRight: () => tap(300, 700, undefined, { x: 760, y: 700 }), ArrowLeft: () => tap(760, 700, undefined, { x: 300, y: 700 }),
-        ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => (os?.live_asleep() ? press() : reading ? leave() : tap(os ? os.live_place(0) : 536, LINE)), p: press,
+        ArrowDown: () => tap(536, 40), ArrowUp: () => tap(536, 1000), h: () => demo.show('Home'), p: press,
       };
-      const act = n >= 1 && n <= 5 ? () => { if (!reading) tap(196 + (n - 1) * 169, LINE); } : keys[e.key]; // the bar's slots, left to right
+      const act = n >= 1 && n <= places.length ? () => demo.show(places[n - 1]) : keys[e.key];
       if (!act) return;
       e.preventDefault();
       cancel();
@@ -269,21 +272,27 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
   power.addEventListener('click', async () => { if (!os) await start(); press(); });
 
   const data = (navigator as { connection?: { saveData?: boolean } }).connection;
-  if (!data?.saveData) addEventListener('load', () => void idle().then(() => setTimeout(start, 400)), { once: true });
-  if (document.readyState === 'complete' && !data?.saveData) void idle().then(start);
+  if (!data?.saveData) {
+    const visible = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      visible.disconnect();
+      void start();
+    });
+    visible.observe(screen);
+  }
 
   // Takes the running Kindle to one of its screens, the way a finger would.
   // Places are found where they stand now, so a reordered bar still leads to the right page.
   // A strip raises the bar with a first tap, and its places stand higher.
   const onBar = (x: number) => (os && os.live_line() >= 2 ? [[536, LINE], [x, 1368]] : [[x, LINE]]);
-  const place = (name: string) => onBar(os ? os.live_place(PLACES.indexOf(name)) : 536);
+  const place = (name: string) => onBar(os ? os.live_place(places.indexOf(name)) : 536);
   const ways: Record<string, () => number[][]> = {
     Library: () => place('Library'), List: () => [...place('Library'), [1000, 160]], Show: () => [...place('Library'), [113, 160]],
     Search: () => onBar(60), Book: () => [...place('Library'), [129, 350, 700]], Reading: () => [[215, 380]], 'Quick controls': () => [[536, 40]],
     'Reading time': () => [[200, 1110]], Files: () => place('Files'), Apps: () => place('Apps'),
     Settings: () => place('Settings'), LocalSend: () => [...place('Settings'), [322, 345]],
   };
-  return {
+  const demo = {
     canvas, bind, press, cancel, start,
     /** Draws at the panel's own pixels while the device is looked at closely. */
     crisp(on: boolean) { native = on; if (os) fit(); },
@@ -305,7 +314,7 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
       if (off) restart();
       const r = reading; // the page being read is kept, as leaving the book keeps it
       reading = null;
-      os!.live_back(r ? r.book : -1, r ? r.page : 0);
+      if (r) os.live_back(r.book, r.page);
       os!.live_reset();
       flush();
       let t = performance.now();
@@ -313,4 +322,5 @@ export function live(screen: HTMLElement, power: HTMLButtonElement, hint: HTMLEl
       if (name === 'Sleep') press();
     },
   };
+  return demo;
 }

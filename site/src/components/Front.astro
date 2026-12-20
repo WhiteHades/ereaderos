@@ -1,8 +1,8 @@
 ---
 import { Image } from 'astro:assets';
 import Icon from './Icon.astro';
-import { titles } from '../scripts/live';
-import Mascot from './Mascot.astro';
+import { places, titles } from '../scripts/live';
+import Showcase from './Showcase.astro';
 import home from '../assets/screens/home.png';
 import library from '../assets/screens/library.png';
 import list from '../assets/screens/list.png';
@@ -18,7 +18,6 @@ import settings from '../assets/screens/settings.png';
 import localsend from '../assets/screens/localsend.png';
 import sleep from '../assets/screens/sleep.png';
 const homeAlt = 'ereaderOS Home: the current book, its progress and recent books';
-const headline = 'Your e‑reader, finally yours.'.split(' ');
 const screens = [
   { src: library, name: 'Library', text: 'Every book as a cover, with its progress. Sort by recent, title or author.' },
   { src: list, name: 'List', text: 'The same library as a list, with author and progress.' },
@@ -58,21 +57,21 @@ const facts = [
 ];
 ---
 <div class="front not-content">
-  <section class="opening">
+  <Showcase />
+  <section class="opening" id="demo" aria-labelledby="demo-title">
     <div class="flow">
-      <p class="greet"><Mascot size="3.5rem" label="The ereaderOS mascot" /></p>
-      <h1 id="_top" class="arrive">{headline.map((w, i) => <><span style={`--i: ${i}`}>{w}</span>{i < headline.length - 1 && ' '}</>)}</h1>
-      <p class="lead">A small and fast, open operating system that starts on your books, runs your apps, and answers to nobody else.</p>
+      <h2 id="demo-title">Try ereaderOS.</h2>
+      <p class="lead">Open a book, pull down the quick controls or browse the sample library. Tap the frame to turn the reader in 3D.</p>
       <p class="actions">
-        <a class="action main" href="/start/install/">Install</a>
-        <a class="action" href="/start/devices/">Check your device</a>
+        <a class="action main" href="/start/install/">Installation guide</a>
+        <a class="action" href="/start/first-steps/">First steps</a>
       </p>
     </div>
     <div class="reader">
       <div class="seat"><div class="face" data-device>
         <button class="frame" type="button" data-look aria-haspopup="dialog" aria-label="Look closer"></button>
-        <div class="screen" tabindex="0" role="application" aria-label="ereaderOS, running. Keys 1 to 5 open the five places, the arrows turn pages, h is Home and p is power. Buttons for the places and the books follow." data-screen>
-          <Image src={home} alt={homeAlt} widths={[400, 700, 1072]} sizes="(max-width: 30rem) 90vw, 23rem" loading="eager" fetchpriority="high" quality={85} />
+        <div class="screen" tabindex="0" role="application" aria-label="ereaderOS, running. Keys 1 to 5 open Home, Library, Files, Apps and Settings, 6 opens Search, the arrows turn pages, h is Home and p is power. Buttons for the places and the books follow." data-screen>
+          <Image src={home} alt={homeAlt} widths={[400, 700, 1072]} sizes="(max-width: 30rem) 90vw, 23rem" loading="lazy" quality={85} />
           <canvas aria-hidden="true"></canvas>
           <i class="hold" aria-hidden="true"></i>
           <i class="edge" aria-hidden="true"></i>
@@ -82,7 +81,7 @@ const facts = [
       <p class="hint" role="status" data-hint></p>
       <p class="unseen" role="status" data-aloud></p>
       <ul class="unseen" aria-label="On the Kindle above" data-keys>
-        {['Home', 'Library', 'Files', 'Apps', 'Settings'].map((name) => <li><button type="button" data-place={name}>Show {name}</button></li>)}
+        {places.map((name) => <li><button type="button" data-place={name}>Show {name}</button></li>)}
         {titles.map((title, i) => <li><button type="button" data-book={i}>Read {title}</button></li>)}
       </ul>
     </div>
@@ -94,7 +93,7 @@ const facts = [
   </section>
 
   <section class="flow">
-    <h2>Everything a reader needs, and nothing that pulls you away.</h2>
+    <h2>Explore the screens.</h2>
     <div class="reel">
       <ul tabindex="0" role="list" aria-label="Screens" data-reel>
         {screens.map((s) => (
@@ -110,7 +109,7 @@ const facts = [
   </section>
 
   <section class="flow">
-    <h2>What readers ask for, built in.</h2>
+    <h2>From the shelf to the page.</h2>
     <ul class="wants">{features.map(([icon, name, text]) => <li><Icon name={icon} /><div><strong>{name}</strong><span>{text}</span></div></li>)}</ul>
   </section>
 
@@ -121,14 +120,14 @@ const facts = [
 
   <section class="flow">
     <h2>One device today. More with help.</h2>
-    <p class="lead">The Kindle Paperwhite 4 runs today. Every kind of help is welcome: code, designs, words, a device of yours, and most of all test results, so ereaderOS works for everyone.</p>
+    <p class="lead">The first alpha runs on the Wi-Fi Kindle Paperwhite 4. Help bring ereaderOS to another e-reader by sharing its hardware details or testing a port.</p>
     <p class="actions"><a class="action main" href="/contribute/help/">Ways to help</a> <a class="action" href="https://github.com/WhiteHades/ereaderos">GitHub</a></p>
   </section>
 </div>
 
 <dialog class="viewer" aria-label="ereaderOS on a Kindle Paperwhite">
   <div class="stage">
-    <div class="model" tabindex="0" role="application" aria-label="ereaderOS on a Kindle Paperwhite, running. Drag its body or press Shift and an arrow to turn it. Touch its screen to use it; keys 1 to 5 open the five places, the arrows turn pages, h is Home and p is power."></div>
+    <div class="model" tabindex="0" role="application" aria-label="ereaderOS on a Kindle Paperwhite, running. Drag its body or press Shift and an arrow to turn it. Touch its screen to use it; keys 1 to 5 open Home, Library, Files, Apps and Settings, 6 opens Search, the arrows turn pages, h is Home and p is power."></div>
   </div>
   <form method="dialog"><button class="close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button></form>
 </dialog>
