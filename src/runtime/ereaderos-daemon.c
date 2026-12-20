@@ -449,14 +449,17 @@ static unsigned long touch_irqs(void)
     return count;
 }
 
-/* A computer that enumerated the USB gadget keeps the Kindle awake, as a
- * connected drive does; a wall charger never configures it. */
+/* A PC may suspend the bus between transfers. ChipIdea retains the negotiated
+ * speed then, while a charger can report suspended without negotiating one. */
 static bool usb_host_connected(void)
 {
     char path[64], state[16];
     snprintf(path, sizeof path, "/sys/class/udc/%s/state", ereaderos_device()->udc);
-    return ereaderos_read_file(path, state, sizeof state) > 0 &&
-           !strncmp(state, "configured", 10);
+    if (ereaderos_read_file(path, state, sizeof state) <= 0) return false;
+    if (!strncmp(state, "configured", 10)) return true;
+    if (strncmp(state, "suspended", 9)) return false;
+    snprintf(path, sizeof path, "/sys/class/udc/%s/current_speed", ereaderos_device()->udc);
+    return ereaderos_read_file(path, state, sizeof state) > 0 && strstr(state, "-speed");
 }
 
 static void idle_rearm(void)
