@@ -3,7 +3,7 @@ title: "Build from source"
 description: "The inputs, then one command, no root."
 ---
 
-The source is on [GitHub](https://github.com/WhiteHades/ereaderos); it opens with the first release. A build runs on a Linux computer. It needs these host tools: `clang` 23, `make`, `fakeroot`, `dtc`, `rsync`, `xz`, `zstd`, `cpio`, `depmod`, `mkfs.erofs` and `qemu-arm-static`.
+Build the [ereaderOS source](https://github.com/WhiteHades/ereaderos) on Linux. Install `clang` 23, `make`, `fakeroot`, `dtc`, `rsync`, `xz`, `zstd`, `cpio`, `depmod`, `mkfs.erofs` and `qemu-arm-static`.
 
 ## Inputs
 
@@ -30,7 +30,7 @@ scripts/install.sh my1    # on a connected Kindle, as a trial
 scripts/package.sh my1    # the owner's ZIP
 ```
 
-The [simulator](https://github.com/WhiteHades/ereader-simulator) runs a release on your computer.
+Before installing on a Kindle, put the [simulator](https://github.com/WhiteHades/ereader-simulator) beside the ereaderOS checkout and prepare its sample books. Run `scripts/gate.sh my1` to check first start, reading and navigation without connecting the Kindle. The install script runs these checks before it starts a trial.
 
 ## The Kindle on this site
 
