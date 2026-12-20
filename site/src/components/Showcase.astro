@@ -1,0 +1,499 @@
+---
+import day from '../assets/reader/day.webp?url';
+import night from '../assets/reader/night.webp?url';
+import library from '../assets/reader/library.webp?url';
+import book from '../assets/reader/book.webp?url';
+import settings from '../assets/reader/settings.webp?url';
+import devices from '../content/docs/start/devices.md?raw';
+
+const codes = devices.match(/(?:[A-Z0-9]{3} ){5,}[A-Z0-9]{3}/)?.[0];
+if (!codes) throw new Error('Missing supported device codes');
+const entries = [
+  [day, 'Reader', 'A page from The Count of Monte Cristo'],
+  [library, 'Library', 'Your books by cover'],
+  [book, 'Book details', 'The Count of Monte Cristo'],
+  [settings, 'Settings', 'Display and device'],
+];
+const waves = Array.from({ length: 88 }, (_, i) => {
+  const t = i / 87;
+  return (
+    'M-50 ' +
+    (339 + 262 * t) +
+    ' C 287 ' +
+    (761 - 592 * t) +
+    ' 383 ' +
+    (-34 + 765 * t) +
+    ' 580 ' +
+    (303 + 53 * t) +
+    ' S 822 ' +
+    (643 - 691 * t) +
+    ' 1250 ' +
+    (13 + 150 * t)
+  );
+});
+---
+
+<div class="spread">
+  <div class="intro">
+    <h1 id="_top">ereaderOS</h1>
+    <p>
+      An open Linux OS for e-readers.
+      <br />
+      <span>First on Kindle Paperwhite 4 Wi-Fi.</span>
+    </p>
+  </div>
+  <div class="choices" role="group" aria-label="Explore screens">
+    {entries.map(([src, label, caption], i) => (
+      <button class="entry" data-src={src} data-caption={caption} aria-pressed={i === 0}>
+        <span>0{i + 1}</span>
+        {label}
+      </button>
+    ))}
+  </div>
+  <figure class="art">
+    <svg
+      class="engraving"
+      viewBox="0 0 1200 650"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      stroke-width=".92"
+    >
+      <path d={waves.join(' ')} />
+    </svg>
+    <div class="plate">
+      <img src={day} width="950" height="1262" alt={entries[0][2]} fetchpriority="high" />
+    </div>
+    <figcaption class="detail">
+      <div class="modes" role="group" aria-label="Reading mode">
+        <button data-src={day} aria-pressed="true">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true">
+            <circle cx="10" cy="10" r="3.9" />
+            <path d="M10 1v3m0 12v3M1 10h3m12 0h3M3.6 3.6l2.2 2.2m8.4 8.4 2.2 2.2m0-12.8-2.2 2.2m-8.4 8.4-2.2 2.2" />
+          </svg>
+          Day
+        </button>
+        <button data-src={night} aria-pressed="false">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true">
+            <path d="M16.9 13a7.7 7.7 0 0 1-10-10 7.7 7.7 0 1 0 10 10Z" />
+          </svg>
+          Night
+        </button>
+      </div>
+      <span class="caption" hidden></span>
+    </figcaption>
+  </figure>
+</div>
+<dialog class="compat" data-codes={codes} aria-labelledby="compat-title">
+  <div class="dialog-head">
+    <h2 id="compat-title">Check your Kindle</h2>
+    <button class="close" aria-label="Close compatibility check">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8">
+        <path d="M3 3l14 14M17 3 3 17" />
+      </svg>
+    </button>
+  </div>
+  <div class="check">
+    <p>The first alpha is for the Wi-Fi Kindle Paperwhite 4 (10th generation, 2018).</p>
+    <p>
+      On your Kindle, open <strong>Settings</strong>, then <strong>Device Options</strong> and{' '}
+      <strong>Device Info</strong>.
+    </p>
+    <label>
+      Enter characters 4 to 6 of the serial number
+      <input
+        autofocus
+        maxlength="3"
+        autocomplete="off"
+        autocapitalize="characters"
+        spellcheck="false"
+        placeholder="0PP"
+        aria-describedby="result"
+      />
+    </label>
+    <output id="result" aria-live="polite">
+      Use just those three characters. They stay on this page.
+    </output>
+    <p>
+      The 4G model and other e-readers are outside this alpha. <a href="/start/devices/">Supported devices</a>
+    </p>
+  </div>
+</dialog>
+
+<script>
+  const plate = document.querySelector<HTMLImageElement>('.plate img')!;
+  const modes = document.querySelector<HTMLElement>('.modes')!;
+  const caption = document.querySelector<HTMLElement>('.caption')!;
+  const entries = [...document.querySelectorAll<HTMLButtonElement>('.entry')];
+  const buttons = [...modes.querySelectorAll('button')];
+  let current = entries[0],
+    mode = buttons[0];
+
+  function show() {
+    const reading = current === entries[0];
+    modes.hidden = !reading;
+    caption.hidden = reading;
+    caption.textContent = current.dataset.caption!;
+    plate.src = (reading ? mode : current).dataset.src!;
+    plate.alt = current.dataset.caption!;
+    for (const b of [...entries, ...buttons]) b.setAttribute('aria-pressed', String(b === current || b === mode));
+  }
+  entries.forEach((b, i) =>
+    b.addEventListener('click', () => {
+      current = b;
+      document.querySelector<SVGElement>('.engraving')!.style.setProperty('--shift', [0, -5, 4, -2][i] + '%');
+      show();
+      plate.scrollIntoView({ block: 'nearest' });
+    }),
+  );
+  for (const b of buttons)
+    b.addEventListener('click', () => {
+      mode = b;
+      show();
+    });
+
+  const check = document.querySelector<HTMLDialogElement>('.compat')!;
+  const codes = new Set(check.dataset.codes!.split(' '));
+  const input = check.querySelector('input')!,
+    result = check.querySelector('output')!;
+  const hint = result.textContent;
+  document.querySelector('[data-check]')!.addEventListener('click', (e) => {
+    if (!(e instanceof MouseEvent) || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    check.showModal();
+  });
+  check.querySelector('button')!.addEventListener('click', () => check.close());
+  check.setAttribute('closedby', 'any');
+  check.addEventListener('close', () => {
+    input.value = '';
+    result.textContent = hint;
+  });
+  input.addEventListener('input', () => {
+    const value = input.value.toUpperCase().trim();
+    result.textContent =
+      value.length !== 3
+        ? hint
+        : codes.has(value)
+          ? 'This code matches the Wi-Fi Paperwhite 4 supported in the alpha.'
+          : 'No match for this alpha. Check characters 4 to 6 again.';
+  });
+</script>
+<style>
+  button,
+  input {
+    color: inherit;
+    font: inherit;
+  }
+  button {
+    border: 0;
+    padding: 0;
+    background: none;
+    cursor: pointer;
+    min-block-size: 44px;
+    min-inline-size: 44px;
+    letter-spacing: inherit;
+  }
+  button:active {
+    opacity: 0.65;
+  }
+  .entry,
+  .modes,
+  .detail,
+  .close {
+    display: flex;
+    align-items: center;
+  }
+  .check a {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+    color: inherit;
+  }
+  .spread {
+    inline-size: min(100%, 120rem);
+    margin-inline: auto;
+    padding-inline: var(--gutter);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-areas: 'intro art' 'list art';
+    align-content: center;
+    align-items: center;
+    row-gap: clamp(2.3rem, 6svh, 6rem);
+    min-block-size: calc(100svh - var(--sl-nav-height));
+    padding-block: clamp(1.75rem, 3.5svh, 5rem) clamp(2rem, 4svh, 5rem);
+  }
+  .intro {
+    grid-area: intro;
+    align-self: end;
+  }
+  .intro h1 {
+    font-size: clamp(5rem, 9.58vw, 11.2rem);
+    line-height: 0.99;
+    font-weight: 565;
+    letter-spacing: -0.054em;
+    margin-inline-start: -0.049em;
+  }
+  .intro p {
+    margin-block-start: clamp(1rem, 2.9svh, 2.8rem);
+    font-size: clamp(1.18rem, 1.81vw, 2.15rem);
+    letter-spacing: -0.034em;
+    line-height: 1.24;
+    text-wrap: pretty;
+  }
+  .intro p span {
+    color: var(--ink-soft);
+  }
+  .choices {
+    grid-area: list;
+    align-self: start;
+    inline-size: clamp(21rem, 31.4vw, 39rem);
+    max-inline-size: 100%;
+    border-block-end: 1px solid var(--rule);
+  }
+  .entry {
+    inline-size: 100%;
+    justify-content: start;
+    gap: clamp(1.25rem, 2vw, 2.6rem);
+    min-block-size: clamp(3.35rem, 7.7svh, 5.65rem);
+    border-block-start: 1px solid var(--rule);
+    font-size: clamp(1.25rem, 1.85vw, 2.45rem);
+    letter-spacing: -0.035em;
+    color: var(--ink-soft);
+  }
+  .entry span {
+    font: var(--micro);
+    letter-spacing: 0;
+  }
+  .entry[aria-pressed='true'] {
+    color: var(--ink);
+    font-weight: 585;
+    border-color: currentColor;
+  }
+  .entry::after {
+    content: '';
+    inline-size: 0.81em;
+    aspect-ratio: 1;
+    margin-inline-start: auto;
+    background: currentColor;
+    clip-path: polygon(0 41%, 58% 41%, 32% 15%, 43% 4%, 89% 50%, 43% 96%, 32% 85%, 58% 59%, 0 59%);
+    opacity: 0;
+  }
+  .entry[aria-pressed='true']::after {
+    opacity: 1;
+  }
+  .art {
+    margin: 0;
+    grid-area: art;
+    isolation: isolate;
+    display: grid;
+    justify-items: center;
+    gap: clamp(1rem, 3.2svh, 2.75rem);
+    position: relative;
+  }
+  .plate {
+    position: relative;
+    inline-size: clamp(20rem, min(35.5vw, 51svh), 43rem);
+    aspect-ratio: 950/1262;
+    filter: drop-shadow(0.4rem 1rem 1.65rem oklch(0% 0 none/.24));
+  }
+  .plate img {
+    display: block;
+    inline-size: 100%;
+    block-size: auto;
+  }
+  .engraving {
+    position: absolute;
+    z-index: -1;
+    pointer-events: none;
+    inline-size: 225%;
+    inset-inline-start: -60%;
+    inset-block-start: 46%;
+    translate: 0 -50%;
+    mask-image: linear-gradient(90deg, transparent 14.5%, oklch(0% 0 none) 33%);
+    color: var(--ink);
+    opacity: 0.83;
+  }
+  .detail {
+    min-block-size: 46px;
+    justify-content: center;
+  }
+  .modes {
+    border: 1px solid var(--rule);
+    border-radius: 4rem;
+    padding: 3px;
+  }
+  .modes button {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    justify-content: center;
+    padding-inline: 1.18rem;
+    font: var(--micro);
+    border-radius: 4rem;
+  }
+  .modes svg {
+    inline-size: 1.27em;
+    block-size: 1.27em;
+  }
+  .modes [aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--paper);
+  }
+  .modes button:focus-visible {
+    outline-color: var(--ink);
+  }
+  .caption {
+    font: var(--micro);
+    min-block-size: 52px;
+    align-content: center;
+  }
+  [hidden] {
+    display: none;
+  }
+  dialog {
+    margin: auto;
+    background: var(--paper);
+    color: var(--ink);
+    padding: 0;
+    border: 1px solid var(--rule);
+    border-radius: 1rem;
+    inline-size: min(32rem, 92vw);
+    max-block-size: 92dvh;
+  }
+  dialog::backdrop {
+    background: oklch(0% 0 none/.78);
+  }
+  :global(html:has(.compat[open])) {
+    overflow: hidden;
+  }
+  .dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1rem 1.25rem 1rem 1.75rem;
+    border-block-end: 1px solid var(--rule);
+  }
+  .dialog-head h2 {
+    font-size: 1.4rem;
+    font-weight: 550;
+    letter-spacing: -0.035em;
+  }
+  .close {
+    justify-content: center;
+    border-radius: 100%;
+  }
+  .close svg {
+    inline-size: 20px;
+    block-size: 20px;
+  }
+  .check {
+    padding: 1.75rem;
+    display: grid;
+    gap: 1.08rem;
+    font-size: 1.075rem;
+    line-height: 1.43;
+    letter-spacing: -0.013em;
+  }
+  .check p {
+    max-inline-size: 40ch;
+  }
+  input::placeholder {
+    opacity: 1;
+    color: var(--ink-soft);
+  }
+  .check p:last-child {
+    color: var(--ink-soft);
+    font-size: 0.95rem;
+  }
+  label {
+    display: grid;
+    gap: 0.6rem;
+  }
+  input {
+    block-size: 3rem;
+    inline-size: 7.5rem;
+    background: var(--paper);
+    border: 1px solid var(--ink-soft);
+    border-radius: 0.42rem;
+    font:
+      1.25rem Departure,
+      monospace;
+    letter-spacing: 0.15em;
+    text-align: center;
+    text-transform: uppercase;
+  }
+  output {
+    min-block-size: 3em;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .entry:hover {
+      color: var(--ink);
+    }
+    .modes button[aria-pressed='false']:hover,
+    .close:hover {
+      background: color-mix(in oklch, var(--ink) 14%, var(--paper));
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .entry {
+      transition:
+        color 145ms ease-out,
+        background-color 145ms ease-out;
+    }
+    .entry::after {
+      transition:
+        opacity 150ms ease-out,
+        translate 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+      translate: -6px 0;
+    }
+    .entry[aria-pressed='true']::after {
+      translate: 0;
+    }
+    .engraving {
+      transition: transform 460ms cubic-bezier(0.19, 0.85, 0.23, 1);
+      transform: translateY(var(--shift, 0));
+    }
+  }
+  @media (max-width: 49rem) {
+    .spread {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: 'intro' 'art' 'list';
+      padding-block: 1.5rem 1rem;
+      row-gap: 1.05rem;
+    }
+    .intro,
+    .choices {
+      inline-size: min(100%, 34rem);
+      justify-self: center;
+    }
+    .intro h1 {
+      font-size: clamp(3.95rem, 20.6vw, 7.3rem);
+    }
+    .intro p {
+      font-size: clamp(1.07rem, 4.7vw, 1.38rem);
+      margin-block-start: 0.9rem;
+    }
+    .art {
+      gap: 0.9rem;
+    }
+    .plate {
+      inline-size: clamp(13.7rem, min(58.5vw, 26svh), 19rem);
+    }
+    .engraving {
+      inline-size: 190%;
+      inset-inline-start: -46%;
+      inset-block-start: 44%;
+      mask-image: none;
+    }
+    .entry {
+      min-block-size: 3rem;
+      font-size: 1.21rem;
+    }
+    .dialog-head {
+      padding-inline: 1.25rem 0.625rem;
+    }
+    .check {
+      padding: 1.25rem;
+    }
+  }
+</style>

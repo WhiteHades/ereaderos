@@ -343,7 +343,7 @@ const char *EXPORT(live_says)(void)
 {
     static char says[200];
     if (asleep) return "Asleep";
-    snprintf(says, sizeof says, "%s%s%s", sheet ? "Quick controls over " : "", page_back && page_title && *page_title ? page_title : details >= 0 ? at(list.items[details].title) : tab_names[tab], page_back ? ", a page inside" : "");
+    snprintf(says, sizeof says, "%s%s%s", sheet ? "Quick controls over " : "", page_back && page_title && *page_title ? page_title : details >= 0 ? at(list.items[details].title) : searching ? "Search" : tab_names[tab], page_back ? ", a page inside" : "");
     return says;
 }
 /* Where a place stands in the bottom bar now: places move by hold and drag. */

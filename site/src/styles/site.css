@@ -3,7 +3,39 @@
 .sl-markdown-content table { font-variant-numeric: tabular-nums; }
 .sl-markdown-content :is(h2, h3) { scroll-margin-block-start: calc(var(--sl-nav-height) + 1.5rem); text-wrap: balance; }
 .sl-markdown-content p { text-wrap: pretty; }
-.site-title { font-weight: 600; letter-spacing: -0.01em; }
+.site-title { min-block-size: 2.75rem; font-weight: 600; letter-spacing: -0.01em; }
+.sl-skip-link:focus-visible, .sidebar :is(summary, a), nav[aria-labelledby^="starlight__on-this-page"] a {
+  display: flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+}
+.sidebar .sl-menu-button {
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  inset-block-start: calc((var(--sl-nav-height) - 2.75rem) / 2);
+  padding: 0.75rem;
+}
+.sl-heading-wrapper :is(h2, h3, h4, h5, h6) { padding-inline-end: calc(2.75rem + 0.25em); }
+.sl-heading-wrapper .sl-anchor-link {
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  margin-inline-start: -2.75rem;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+:is(.made, .note, .sl-markdown-content) a:not(.sl-anchor-link) {
+  display: inline-flex;
+  min-block-size: 2.75rem;
+  min-inline-size: 2.75rem;
+  max-inline-size: 100%;
+  align-items: center;
+  justify-content: center;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.expressive-code .copy button { min-inline-size: 2.75rem; min-block-size: 2.75rem; }
+:is(.sidebar, .sl-markdown-content, .note, .made) :is(a, button, summary):active { opacity: 0.8; }
 
 .made { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem var(--space-m); margin-block-start: var(--space-l); padding-block-start: var(--space-m); border-block-start: 1px solid var(--line); color: var(--ink-soft); font-size: 0.875rem; }
 .made svg { inline-size: 1em; block-size: 1em; vertical-align: -0.12em; fill: currentColor; }
@@ -15,7 +47,6 @@
 [data-has-hero] .sl-container { max-inline-size: min(72rem, 100%); }
 .front { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: var(--space-xl); }
 .front :is(h1, h2, p, ul) { margin: 0; }
-.front h1 { font-size: var(--text-display); font-weight: 560; letter-spacing: -0.022em; line-height: 1.02; text-wrap: balance; }
 .front h2 { font-size: var(--text-title); font-weight: 560; letter-spacing: -0.012em; line-height: 1.15; text-wrap: balance; }
 .front .lead { font-size: var(--text-lead); line-height: 1.5; color: var(--ink-soft); max-inline-size: 46ch; text-wrap: pretty; }
 .front .flow > * + * { margin-block-start: var(--space-m); }
@@ -33,10 +64,10 @@
    rounds by the screen's radius and its own thickness, so the gap is even around a corner, at any size. */
 .reader { justify-self: center; inline-size: min(100%, 25rem, max(13rem, 62svh)); }
 .seat { aspect-ratio: 1 / 1.3872; }
-.face { position: relative; inline-size: 100%; padding: 5.5% 5.5% 13%; border-radius: calc(6.9% + 1px) / calc(4.974% + 1px); background: var(--bezel); border: 1px solid var(--bezel-edge); overflow: clip; }
-.frame { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; cursor: zoom-in; touch-action: manipulation; }
-.frame:focus-visible { outline-offset: -4px; }
-.frame:active { background: oklch(1 0 none / 0.04); }
+.face { --power-size: max(44px, 2.75rem); position: relative; inline-size: 100%; padding-inline: 5.5%; padding-block: 5.5% max(13%, var(--power-size)); border-radius: calc(6.9% + 1px) / calc(4.974% + 1px); background: var(--bezel); border: 1px solid var(--bezel-edge); overflow: clip; }
+.face > .frame { position: absolute; inset: 0; inset-block-end: var(--power-size); inline-size: 100%; block-size: auto; padding: 0; border: 0; border-radius: inherit; background: transparent; cursor: zoom-in; touch-action: manipulation; }
+.face > .frame:focus-visible { outline-offset: -4px; }
+.face > .frame:active { background: oklch(1 0 none / 0.04); }
 .viewer .frame { cursor: default; }
 .screen { position: relative; aspect-ratio: 1072 / 1448; border-radius: 1.573% / 1.165%; overflow: clip; background: var(--bezel); cursor: pointer; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .viewer .screen { touch-action: none; }
@@ -50,8 +81,9 @@
 .screen canvas { visibility: hidden; }
 .screen.on canvas { visibility: visible; }
 .screen::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: oklch(0 0 none); opacity: var(--dim, 0); }
-.power { position: absolute; inset-block-end: 0; inset-inline-start: 50%; translate: -50% 0; inline-size: 4rem; block-size: 2rem; padding: 0; border: 0; background: transparent; cursor: pointer; touch-action: manipulation; }
+.power { position: absolute; inset-block-end: 0; inset-inline-start: 50%; translate: -50% 0; inline-size: 4rem; block-size: var(--power-size); padding: 0; border: 0; background: transparent; cursor: pointer; touch-action: manipulation; }
 .power::after { content: ""; position: absolute; inset-inline: 22%; inset-block-end: 0; block-size: 0.3rem; border-radius: 0.3rem 0.3rem 0 0; background: oklch(0.45 0 none); }
+.power:focus-visible { outline-offset: -3px; }
 .power:active::after { background: oklch(0.6 0 none); }
 .unseen:not(:focus-within) { position: absolute; inline-size: 1px; block-size: 1px; margin: 0; padding: 0; overflow: clip; clip-path: inset(50%); white-space: nowrap; }
 ul.unseen:focus-within { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; margin-block-start: var(--space-s); padding: 0; list-style: none; }
@@ -140,9 +172,8 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
 .mascot .body { transform-box: view-box; transform-origin: 24px 39px; }
 .mascot .tail { transform-box: view-box; transform-origin: 24.3px 37px; }
 .mascot .eyes ellipse { transform-box: fill-box; transform-origin: center; }
-.front .greet { line-height: 0; }
 @media (prefers-reduced-motion: no-preference) {
-  .greet .mascot .body, .mascot.hop .body { animation: hop 520ms var(--spring) both; }
+  .mascot.hop .body { animation: hop 520ms var(--spring) both; }
   .mascot.blink .eyes ellipse { animation: blink 150ms var(--ease-out); }
   .mascot.wave .tail { animation: wave 900ms var(--ease-out); }
 }
@@ -150,39 +181,60 @@ html:has(dialog.viewer:modal) { overflow: hidden; }
 @keyframes blink { 50% { scale: 1 0.12; } }
 @keyframes wave { 25% { rotate: -22deg; } 50% { rotate: 14deg; } 75% { rotate: -8deg; } }
 
-/* The headline arrives a word at a time, once, as text settles in the reference clip. */
-@keyframes arrive { from { opacity: 0; translate: 0 0.3em; filter: blur(4px); } }
-@keyframes arrive-still { from { opacity: 0; } }
-.arrive span { display: inline-block; animation: arrive-still 300ms var(--ease-out) both; animation-delay: calc(var(--i) * 40ms); }
-@media (prefers-reduced-motion: no-preference) {
-  .arrive span { animation: arrive 520ms var(--ease-out) both; animation-delay: calc(var(--i) * 70ms); }
+@font-face {
+  font-family: Departure;
+  src: url('../assets/fonts/departure.woff2') format('woff2');
+  font-display: swap;
 }
-
-/* The front page's one bar: a pill of glass, centered, over the page. It fits the room it has: spacing and text
-   flex, the name steps aside (it stays the link's name for a screen reader), and the narrowest bar swipes. */
-[data-has-hero] .page > .header { container-type: inline-size; background: transparent; border: 0; padding-inline: 1rem; }
-.pill { display: flex; align-items: center; justify-content: safe center; gap: clamp(0rem, 1cqi - 0.1rem, 0.25rem); inline-size: fit-content; max-inline-size: 100%; margin-inline: auto; padding: 0.2rem; border-radius: 999px;
-  background: color-mix(in oklch, var(--paper) 72%, transparent); border: 1px solid color-mix(in oklch, var(--ink) 10%, transparent);
-  box-shadow: inset 0 1px 0 light-dark(oklch(1 0 none / 0.9), oklch(1 0 none / 0.12)), 0 0.5rem 1.5rem -0.5rem oklch(0 0 none / 0.18);
-  backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4); }
-.pill a { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 0.45rem; min-inline-size: 2.75rem; min-block-size: 2.75rem; padding-inline: clamp(0.35rem, 4.8cqi - 0.55rem, 0.95rem); border-radius: 999px; color: var(--ink); font-size: clamp(0.875rem, 0.62rem + 1.4cqi, 1rem); font-weight: 520; text-decoration: none; white-space: nowrap; touch-action: manipulation; }
-.pill .brand { font-weight: 620; }
-.pill a:focus-visible { outline-offset: -3px; }
-.pill a:active { transform: scale(0.97); }
-@media (hover: hover) and (pointer: fine) { .pill a:hover { background: color-mix(in oklch, var(--ink) 7%, transparent); } }
-@media (prefers-reduced-motion: no-preference) { .pill a { transition: transform var(--press), background-color 150ms ease; } }
-@media (prefers-reduced-transparency: reduce) { .pill { background: var(--paper); backdrop-filter: none; -webkit-backdrop-filter: none; } }
-@media (prefers-contrast: more) { .pill { background: var(--paper); border-color: var(--ink); } }
-.pill .theme { flex: none; display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink); cursor: pointer; touch-action: manipulation; }
+[data-has-hero] {
+  --gutter: clamp(1.25rem, 5vw, 6rem);
+  --micro: 400 clamp(.75rem, .94vw, .9375rem)/1.25 Departure, monospace;
+  --rule: color-mix(in oklch, var(--ink) 33%, var(--paper));
+  --sl-nav-height: clamp(5rem, 10svh, 7.5rem);
+}
+[data-has-hero] .page > .header { padding: 0; background: var(--paper); border: 0; }
+[data-has-hero] .content-panel:has(.front) { padding-block-start: 0; padding-inline: 0; overflow: clip; }
+[data-has-hero] .sl-container:has(.front) { max-inline-size: none; }
+.front > section { inline-size: min(72rem, 100% - var(--gutter) * 2); justify-self: center; }
+.front #demo { scroll-margin-block-start: var(--sl-nav-height); }
+.mast {
+  display: flex;
+  align-items: center;
+  inline-size: min(108rem, 100% - var(--gutter) * 2);
+  block-size: var(--sl-nav-height);
+  gap: clamp(1rem, 2.6vw, 3.75rem);
+  margin-inline: auto;
+  font-size: clamp(.94rem, 1.14vw, 1.25rem);
+  letter-spacing: -.022em;
+  font-weight: 510;
+  border-block-end: 1px solid var(--rule);
+}
+.mast a { display: inline-flex; align-items: center; min-block-size: 44px; min-inline-size: 44px; color: var(--ink); text-decoration: none; }
+.mast .brand { margin-inline-end: auto; gap: 1rem; font: var(--micro); }
+.mast .demo-link { background: var(--ink); color: var(--paper); padding-inline: 1.32em; border-radius: 4rem; }
+.mast a:active { opacity: .7; }
+@media (hover: hover) and (pointer: fine) {
+  .mast a:not(.brand):hover { text-decoration: underline; text-underline-offset: .23em; }
+}
+@media (max-width: 49rem) {
+  [data-has-hero] { --sl-nav-height: 4.5rem; }
+  [data-has-hero] .page:has(.front) > .header { position: static; }
+  [data-has-hero] .main-frame:has(.front) { padding-block-start: 0; }
+  .mast { gap: .8rem; font-size: .875rem; }
+  .mast .demo-link { padding-inline: 1em; }
+  .mast .brand span, .mast a[href="/start/install/"] { display: none; }
+}
+@media (max-width: 23rem) {
+  .mast { inline-size: calc(100% - 1rem); gap: .25rem; font-size: .8rem; }
+  .mast .demo-link { padding-inline: .68rem; }
+}
+.mast .theme { flex: none; display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--ink); cursor: pointer; touch-action: manipulation; }
 .theme svg { inline-size: 1.25rem; block-size: 1.25rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .theme .half { fill: currentColor; stroke: none; }
 .theme:not([data-now='light']) :is(.rays, .sun), .theme:not([data-now='dark']) .moon, .theme:is([data-now='light'], [data-now='dark']) :is(.auto, .half) { display: none; }
-.pill .theme:active { transform: scale(0.97); }
-.pill .theme:focus-visible { outline-offset: -3px; }
-@media (hover: hover) and (pointer: fine) { .pill .theme:hover { background: color-mix(in oklch, var(--ink) 7%, transparent); } }
-@container (width < 34rem) { .pill .brand span { position: absolute; inline-size: 1px; block-size: 1px; overflow: clip; clip-path: inset(50%); white-space: nowrap; } }
-@container (width < 24rem) { .pill a[href='/start/first-steps/'] { display: none; } }
-@container (width < 18rem) { .pill { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } }
+.mast .theme:active { opacity: .7; }
+.mast .theme:focus-visible { outline-offset: -3px; }
+@media (hover: hover) and (pointer: fine) { .mast .theme:hover { background: color-mix(in oklch, var(--ink) 7%, transparent); } }
 
 /* Docs: headings step up gently, and notices stay in the gray scale. */
 .sl-markdown-content { --sl-text-h2: 1.5rem; --sl-text-h3: 1.2rem; }
