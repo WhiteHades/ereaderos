@@ -176,10 +176,12 @@ static void on_memo(void)
     if (again) memo_rewatch();
 }
 
-static void drain(int fd)
+static bool drain(int fd)
 {
     uint64_t buffer[8];
-    while (read(fd, buffer, sizeof buffer) > 0) {}
+    bool any = false;
+    while (read(fd, buffer, sizeof buffer) > 0) any = true;
+    return any;
 }
 
 static void ping(void)
@@ -551,14 +553,18 @@ static bool cover_wanted(void)
     char wanted[8];
     return ereaderos_config_get("cover", wanted, sizeof wanted) || *wanted != '0';
 }
+static int cover_state(void)
+{
+    unsigned long on = 0;
+    if (d.cover < 0 || ioctl(d.cover, EVIOCGSW(sizeof on), &on) < 0) return -1;
+    return !!(on & 1UL << SW_LID);
+}
 static bool cover_closed(void)
 {
     static bool opened;
-    unsigned long on = 0;
-    if (d.cover < 0 || ioctl(d.cover, EVIOCGSW(sizeof on), &on) < 0) return false;
-    bool closed = on & 1UL << SW_LID;
-    opened |= !closed;
-    return cover_wanted() && opened && closed;
+    int state = cover_state();
+    opened |= state == 0;
+    return opened && state == 1 && cover_wanted();
 }
 
 /* The interface holds still while the sleep screen is up, so nothing draws over it: Home's group, then every
@@ -594,6 +600,16 @@ static void hold_ui(bool still)
     if (proc) closedir(proc);
 }
 
+/* The release that started sleep can still have a trailing SYN_REPORT.
+ * Only a fresh press during the display refresh should cancel suspension. */
+static bool power_pressed(void)
+{
+    struct input_event event;
+    while (read(d.key, &event, sizeof event) == sizeof event)
+        if (event.type == EV_KEY && event.code == KEY_POWER && event.value == 1) return true;
+    return false;
+}
+
 /* Blocks until the device wakes. The e-ink panel keeps the last frame, the
  * kernel freezes every task, and only the power key, the cover and the RTC wake
  * it. A cover that closes on a sleeping device wakes the kernel and nothing
@@ -627,10 +643,18 @@ static int sleep_now(unsigned wake_after_s, bool charging, char *report, size_t 
             char when[16];
             snprintf(when, sizeof when, "+%u", period);
             (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
-            (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", when);
+            if (ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", when) && wake_after_s)
+                goto resume;
         }
         started = rtc_seconds();
-        for (int attempt = 0; attempt < 3 && (result = ereaderos_write_file("/sys/power/state", "mem")); ++attempt) {
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            if (!charging && (power_pressed() ||
+                (d.cover >= 0 && drain(d.cover) && cover_wanted() && cover_state() == 0))) {
+                result = 0;
+                goto resume;
+            }
+            result = ereaderos_write_file("/sys/power/state", "mem");
+            if (!result) break;
             ping();
             struct timespec pause = { 0, 300000000 };
             nanosleep(&pause, NULL);
@@ -638,13 +662,14 @@ static int sleep_now(unsigned wake_after_s, bool charging, char *report, size_t 
         ping();
         struct ereaderos_battery b = {};
         (void)ereaderos_battery(&b);
-        check = check && !result && rtc_seconds() - started >= (long)period - 1;
+        check = check && !result && started >= 0 && rtc_seconds() - started >= (long)period - 1;
         empty = (charging ? !b.cable : check) && battery_left() <= BATTERY_EMPTY;
-        /* While it charges, a press or the cover changes nothing; else a cover that woke it alone sleeps again. */
+        /* A power press wins even if the hourly alarm went off at the same time. */
         again = charging ? b.cable && b.millivolts < CHARGED_MV
-                         : !result && !check && !wake_after_s && cover_closed() && !poll(&(struct pollfd){ d.key, POLLIN, 0 }, 1, 100);
-    } while (again || (check && !charging && !empty));
+                         : !empty && !result && !wake_after_s && (check || cover_closed()) && !poll(&(struct pollfd){ d.key, POLLIN, 0 }, 1, 100);
+    } while (again);
     if (empty) { restore_display(); battery_empty(); return 0; }
+resume:
     /* Light first: the e-ink refresh that restores the screen takes ~0.4 s. */
     (void)ereaderos_write_file(backlight, light);
     restore_display();
@@ -656,6 +681,7 @@ static int sleep_now(unsigned wake_after_s, bool charging, char *report, size_t 
     long after = rtc_seconds();
     (void)ereaderos_write_file("/sys/class/rtc/rtc0/wakealarm", "0");
     drain(d.key);
+    d.key_down_ms = 0;
     if (d.cover >= 0) drain(d.cover);
     d.key_ignore_until_ms = ereaderos_now_ms() + 800;
     idle_rearm();
@@ -679,16 +705,17 @@ static void on_key(void)
     }
 }
 
+/* A wake can drain the cover and rearm the timer before their turn in the same epoll batch. */
 static void on_cover(void)
 {
-    drain(d.cover);
+    if (!drain(d.cover)) return;
     char report[96];
     if (cover_closed()) (void)sleep_now(0, false, report, sizeof report);
 }
 
 static void on_idle(void)
 {
-    drain(d.idle);
+    if (!drain(d.idle)) return;
     unsigned long irqs = touch_irqs();
     if (irqs != d.touch_irqs || usb_host_connected()) { idle_rearm(); return; }
     char report[96];
@@ -715,9 +742,11 @@ static void status(char *out, size_t size)
 {
     struct ereaderos_battery b = {};
     (void)ereaderos_battery(&b);
-    snprintf(out, size, "battery=%d%% %s ui=%d ssh=%d idle_minutes=%u watchdog=%s wifi=%s",
+    int lid = cover_state();
+    snprintf(out, size, "battery=%d%% %s ui=%d ssh=%d idle_minutes=%u watchdog=%s wifi=%s cover=%s",
              b.percent, b.charging ? "charging" : b.draining ? "draining" : "full", d.child[UI].pid, d.child[SSH].pid, d.idle_minutes,
-             d.watchdog >= 0 ? "owned" : "none", d.wifi ? "on" : "off");
+             d.watchdog >= 0 ? "owned" : "none", d.wifi ? "on" : "off",
+             lid < 0 ? "unavailable" : !cover_wanted() ? "off" : lid ? "closed" : "open");
 }
 
 /* A warm app has its own group, so the shell's signals miss it: it ends with the shell. */

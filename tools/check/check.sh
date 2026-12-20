@@ -9,6 +9,18 @@ root=../..; bad=0
 run() { mise x wasmtime@51.0.0 -- wasmtime run "$root/.tmp/check.wasm" "$@"; }
 stb=$(ls -d "$root"/build/kindle-paperwhite-4/buildroot/build/fbink-*/stb)
 mkdir -p "$root/.tmp"
+board=$(mktemp "$root/.tmp/board.XXXXXX")
+trap 'rm -f "$board"' EXIT
+dtc -q -I dts -O dtb -o "$board" "$root/kernel/kindle-paperwhite-4/board.dts"
+gpio4=$(fdtget -t u "$board" /soc/bus@2000000/gpio@20a8000 phandle)
+switch=/cover/cover-switch
+if [ "$(fdtget -t u "$board" "$switch" gpios)" != "$gpio4 14 0" ] ||
+   [ "$(fdtget -t u "$board" "$switch" wakeup-event-action)" != 2 ] ||
+   [ "$(fdtget -t x "$board" /soc/bus@2000000/pinctrl@20e0000/covergrp fsl,pins)" != "1c4 48c 0 5 0 100b0" ] ||
+   ! fdtget "$board" "$switch" wakeup-source >/dev/null; then
+    echo "Paperwhite 4 cover must wake on GPIO4_IO14 (ECSPI2_MISO), active high" >&2
+    exit 1
+fi
 key=$( { find . "$root/site/live" "$root/src/runtime" "$stb" -type f -print0 | sort -z | xargs -0 sha256sum
          "$root/build/wasi-sdk/bin/clang" --version; mise x wasmtime@51.0.0 -- wasmtime --version
          find "$root/build/wasi-sdk/bin" "$root/build/wasi-sdk/share/wasi-sysroot/lib" "$root/build/wasi-sdk/share/wasi-sysroot/include" -printf '%p %s %T@\n' | sort; } | sha256sum)
